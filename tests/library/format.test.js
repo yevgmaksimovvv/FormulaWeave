@@ -190,3 +190,55 @@ test('ошибка оформления оставляет исходную фо
   }
   assert.equal(editor.current.draft.context, 'word.2');
 });
+
+test('привязка Word переходит на основу оформления и не затрагивает старые записи истории', () => {
+  const editor = session();
+  const api = createFormatting(editor, editorDraft);
+  editor.setDraft(sample, 'latex');
+  const previous = editor.current.draft;
+  editor.setAppearance({variant:'bold', color:'#245BBC'});
+  const before = editor.revision;
+  const formatted = editor.current.draft.tree;
+  assert.equal(editor.bindDraftContext(before - 1, 'word.stale'), false);
+  assert.equal(editor.bindDraftContext(before, 'word.2'), true);
+  assert.equal(editor.bindDraftContext(before, 'word.3'), false);
+  assert.equal(editor.current.draft.tree, formatted);
+  assert.equal(editor.current.draft.appearance.base.context, 'word.2');
+  assert.equal(editor.revision, before);
+  assert.equal(previous.context, null);
+  const item = api.capture(editor.getDraft());
+  assert.deepEqual(item, {source:sample, format:'latex', variant:'bold', color:'#245BBC'});
+  editor.undo();
+  assert.equal(editor.current.draft, previous);
+  assert.equal(editor.current.draft.context, null);
+  editor.redo();
+  editor.setAppearance({});
+  assert.equal(editor.current.draft.source, sample);
+  assert.equal(editor.current.draft.context, 'word.2');
+  editor.undo();
+  editor.edit(sample.trim().replace('2', '5'), true);
+  assert.equal(editor.current.draft.context, 'word.2');
+  assert.equal(editor.getAppearance().variant, 'bold');
+  api.insert(item);
+  assert.equal(editor.current.draft.context, null);
+  assert.equal(editor.current.draft.appearance.base.context, null);
+  assert.equal(editor.getAppearance().base.source, sample);
+  editor.undo();
+  assert.equal(editor.current.draft.context, 'word.2');
+  editor.redo();
+  assert.equal(editor.current.draft.context, null);
+});
+
+test('привязка текущей формулы не передаётся более раннему исходнику MathML', () => {
+  const editor = createSession();
+  const original = '<math><mi>AB</mi><mo>+</mo><mi>x</mi></math>';
+  editor.setDraft(original, 'mathml');
+  editor.edit('AB+x+1', true);
+  editor.setAppearance({color:'#245BBC'});
+  assert.equal(editor.bindDraftContext(editor.revision, 'word.4'), true);
+  editor.setAppearance({});
+  assert.equal(editor.current.draft.context, 'word.4');
+  assert.equal(editor.restore(), true);
+  assert.equal(editor.current.draft.source, original);
+  assert.equal(editor.current.draft.context, null);
+});

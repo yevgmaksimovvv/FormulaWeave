@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {freshProfile, run} from './driver.mjs';
 import {appearanceChecks} from './appearance.mjs';
+import {installHost, wordAndLibrary} from './word.mjs';
 import {encodeLibrary} from '../../src/library/catalog.js';
 import {parseFormula} from '../../src/core/index.js';
 
@@ -353,3 +354,4 @@ async function simulatedHost(ui) {
 await freshProfile(profile => run(profile, simulatedHost, {virtual:true}));
 
 await freshProfile(profile => run(profile, appearanceChecks));
+await freshProfile(profile => run(profile, wordAndLibrary, {virtual:true, init:installHost}));
