@@ -1,4 +1,4 @@
-import { parseFormula, serializeFormula } from '../core/index.js';
+import { mathLiveDraftSource, parseFormula, serializeFormula } from '../core/index.js';
 import { checkString, checkTree } from '../core/tree.js';
 
 export const formats = Object.freeze({
@@ -29,7 +29,7 @@ function blank(node) {
 export function inspectTree(tree, supplied=false) {
   const missing = [];
   const kinds = new Set();
-  let cells = 0, count = 0, emptyCell = false, separateBody = false;
+  let cells = 0, count = 0, emptyCell = false, emptyLastLine = false, separateBody = false;
   function visit(node, followed=false) {
     if (!node) return;
     count++;
@@ -66,10 +66,14 @@ export function inspectTree(tree, supplied=false) {
         if (node.sup) required(node.sup, 'Заполните верхний индекс.');
         break;
       case 'matrix':
-        for (const line of node.rows) for (const item of line) {
+        if (node.layout==='equations' && blank(node.rows.at(-1)[0])) emptyLastLine=true;
+        for (const [index,line] of node.rows.entries()) for (const item of line) {
           cells++;
-          if (blank(item)) emptyCell = true;
-          visit(item);
+          if (node.layout==='equations') required(item, `Заполните строку ${index+1} многострочного выражения.`);
+          else {
+            if (blank(item)) emptyCell = true;
+            visit(item);
+          }
         }
         break;
       case 'function':
@@ -86,7 +90,7 @@ export function inspectTree(tree, supplied=false) {
   }
   visit(tree);
   if (!missing.length && blank(tree)) missing.push('Введите выражение.');
-  return { missing, emptyCell, separateBody, kinds, cells, count };
+  return { missing, emptyCell, emptyLastLine, separateBody, kinds, cells, count };
 }
 
 export function emptyDraft(context = null) {
@@ -189,9 +193,13 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
   const group = visual && source.includes('\\mleft.') ? templateGroups(parsed,slots) : null;
   const tree = group?.tree ?? parsed.tree;
   const inspection = inspectTree(tree,!!provided);
-  // MathLive writes x^23 for an exponent 2 followed by a separate 3.
-  // Show explicit LaTeX boundaries and keep visual editing in that language.
-  if (visual && (group || !slots && /[\^_]/.test(source))) {
+  if (!visual && inspection.emptyLastLine &&
+      (parsed.format==='mathlive' || provided && ['auto','latex'].includes(parsed.format))) {
+    source=mathLiveDraftSource(source,tree);
+  }
+  // MathLive can omit the braces around an exponent or a final empty row.
+  // Restore them in the LaTeX shown in the source field, including standalone gathered.
+  if (visual && (group || inspection.emptyLastLine || !slots && /[\^_]/.test(source))) {
     const canonical=serializeFormula(tree,'latex');
     source=slots?restoreSlots(tree,canonical.text):canonical.text;
     if (!slots) extra.push(...canonical.warnings);

@@ -64,6 +64,26 @@ export async function extensions(browser,browserPage) {
   assert.equal(await page.locator('#dialog textarea').inputValue(),imported.source);
   await press('Escape');
   await click('read-test');
+  await button('Документ');
+  await click('rows-test');
+  const initial=await state();
+  assert.equal(initial.format,'latex');
+  assert.equal(initial.ready,false);
+  assert.equal(initial.tree.sub.rows.length,3);
+  assert.deepEqual(parseFormula(initial.source,initial.format).tree,initial.tree);
+  await click('reload-test');
+  assert.deepEqual((await state()).tree,initial.tree);
+  assert.equal((await state()).ready,false);
+  await button('Редактор');
+  assert.equal(await source(),initial.source);
+  assert.ok(await id('copy').isDisabled());
+  await id('source').fill(initial.source.replace('v','z'));
+  const changed=await state();
+  assert.equal(changed.tree.sub.rows[0][0].value,'z');
+  assert.equal(changed.tree.sub.rows.length,3);
+  assert.equal(changed.ready,false);
+  assert.match(changed.error,/строку 3/);
+  await click('read-test');
   for(const [width,height] of [[320,640],[360,710],[420,840],[750,680],[960,620],[1149,801]]) {
     await page.setViewportSize({width,height});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth===innerWidth),width+' extension controls');

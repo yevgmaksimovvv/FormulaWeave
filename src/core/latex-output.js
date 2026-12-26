@@ -39,13 +39,31 @@ function sign(value) {
 
 export function writeLatex(tree, warn, mathlive) {
   const braced = item => '{' + write(item) + '}';
-  const bounds = node => (node.sub ? '_' + braced(node.sub) : '') + (node.sup ? '^' + braced(node.sup) : '');
+  function bound(item) {
+    if (item.type === 'matrix' && item.layout === 'equations') {
+      if (!mathlive) return '{\\substack{' + rowsOf(item) + '}}';
+      warn('В MathLive могут отличаться размер многострочного индекса и расстояние между строками.');
+    }
+    return braced(item);
+  }
+  const bounds = node => (node.sub ? '_' + bound(node.sub) : '') + (node.sup ? '^' + bound(node.sup) : '');
   function argument(node) {
     return empty(node) ? '' : node.type === 'row' || compound(node) ? braced(node) : write(node);
   }
+  function rowsOf(node) {
+    return node.rows.map(r => {
+      const line = r.map(write).join('&');
+      if (node.layout !== 'equations') return line;
+      // Явная пустая группа отличает пустую строку от завершающего переноса.
+      // Звёздочка и квадратная скобка после \\ могут быть параметрами переноса.
+      if (!line || line.startsWith('*') || line.startsWith('[') || line.startsWith('\\left[')) {
+        return '{' + line + '}';
+      }
+      return line;
+    }).join('\\\\');
+  }
   function matrix(node, name) {
-    const rows = node.rows.map(r => r.map(write).join('&')).join('\\\\');
-    return `\\begin{${name}}${rows}\\end{${name}}`;
+    return `\\begin{${name}}${rowsOf(node)}\\end{${name}}`;
   }
   function functionName(node) {
     if (node.type === 'symbol' && functions.has(node.value)) return '\\' + node.value;

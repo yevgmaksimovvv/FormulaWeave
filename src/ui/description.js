@@ -56,12 +56,18 @@ export function describe(tree) {
       case 'fence': return node.left==='|' && node.right==='|' ? block('Модуль',node.body,'Конец модуля') :
         words([node.left && 'Открывается скобка '+pronounce(node.left)+'.',read(node.body),
           node.right && 'Скобка закрывается.']);
-      case 'matrix': return words([
-        `Начало матрицы. Строк ${node.rows.length}.`,
-        ...node.rows.map((row,i)=>words([`Строка ${i+1}.`,
-          ...row.map((cell,j)=>`Столбец ${j+1}. ${sentence(read(cell))}`)])),
-        'Конец матрицы.',
-      ]);
+      case 'matrix':
+        if (node.layout==='equations') return words([
+          `Начало многострочного выражения. Строк ${node.rows.length}.`,
+          ...node.rows.map(([entry],i)=>`Строка ${i+1}. ${sentence(read(entry))}`),
+          'Конец многострочного выражения.',
+        ]);
+        return words([
+          `Начало матрицы. Строк ${node.rows.length}.`,
+          ...node.rows.map((row,i)=>words([`Строка ${i+1}.`,
+            ...row.map((cell,j)=>`Столбец ${j+1}. ${sentence(read(cell))}`)])),
+          'Конец матрицы.',
+        ]);
       case 'style': return words([node.color && 'Цвет '+node.color+'.',read(node.body)]);
       case 'accent': return words([node.position==='over'?'Знак сверху':'Знак снизу',accents.get(node.mark)??node.mark,read(node.body)]);
       case 'enclosure': return words([{box:'В рамке',cancel:'Зачёркнуто',phantom:'Скрыто'}[node.notation],read(node.body)]);

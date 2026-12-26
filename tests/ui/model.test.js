@@ -109,6 +109,157 @@ test('матрица отличает намеренно пустую ячейк
   }
 });
 
+test('незаполненная строка предела блокирует запись, обычная пустая ячейка допустима',()=>{
+  for(const [text,part] of [
+    [String.raw`\sum_{\substack{\\p}}^m a`,/строку 1/],
+    [String.raw`\sum_{\substack{p\\}}^m a`,/строку 2/],
+    [String.raw`\sum_{\begin{gathered}p\\\\q\end{gathered}}^m a`,/строку 2/],
+    [String.raw`\sum_{\substack{r=1\\\frac{a}{}}}^m a`,/знаменател/],
+  ]) {
+    const draft=makeDraft(text,'latex');
+    assert.equal(draft.source,text);
+    assert.equal(draft.ready,false);
+    assert.throws(()=>exportDraft(draft,'omml'),part);
+    assert.throws(()=>prepareCopy(draft,'mathml'),part);
+  }
+  const slot=makeDraft(String.raw`\sum_{\substack{v\\\placeholder{}}}^n q`);
+  assert.equal(slot.kind,'slots');
+  assert.equal(slot.ready,false);
+  assert.match(slot.preview,/\\placeholder\{\}/);
+  assert.ok(makeDraft(String.raw`\sum_{\begin{matrix}p\\{}\end{matrix}}^m a`).ready);
+});
+
+test('исходная запись многострочного предела переживает смену формата и отмену правки',()=>{
+  const initial=String.raw`\sum_{ \substack{u=4\\u\ne b} }^m u`;
+  const session=createSession();
+  session.setDraft(initial);
+  const draft=session.current.draft;
+  assert.ok(draft.ready);
+  assert.match(draft.preview,/\\begin\{gathered\}/);
+  assert.match(describe(draft.tree),/Нижний индекс.*Строка 1.*Строка 2.*Конец нижнего индекса/);
+  assert.doesNotMatch(describe(draft.tree),/матриц/);
+  for(const format of ['omml','mathml','latex','auto']) {
+    session.selectFormat(format);
+    assert.equal(session.current.draft.source,initial);
+  }
+  session.edit(draft.preview.replace('neq b','neq t'),true);
+  assert.match(session.current.draft.source,/\\substack.*\\neq t/);
+  assert.deepEqual(session.current.draft.tree,parseFormula(initial.replace('ne b','ne t')).tree);
+  assert.ok(session.undo());
+  assert.equal(session.current.draft.source,initial);
+});
+
+test('необязательный перенос перед концом gathered не препятствует экспорту',()=>{
+  const rows=String.raw`\begin{gathered}j>1\\j<5\\\end{gathered}`;
+  for(const input of [rows,'\\sum_{'+rows+'}^m t']) {
+    const draft=makeDraft(input);
+    assert.ok(draft.ready);
+    assert.equal(draft.slots,0);
+    assert.deepEqual(parseFormula(exportDraft(draft,'omml').text).tree,draft.tree);
+    assert.equal((draft.tree.sub??draft.tree).rows.length,2);
+  }
+});
+
+test('удаление последней буквы в визуальной строке сохраняет место и запрещает экспорт до заполнения',()=>{
+  const initial=String.raw`\begin{gathered}v\\u\\w\end{gathered}`;
+  const deleted=String.raw`\begin{gathered}v\\ u\\ \end{gathered}`;
+  for(const wrap of [body=>body,body=>'a^{'+body+'}',body=>'\\sum_{'+body+'}^m j',body=>'\\prod^{'+body+'}_m j']) {
+    const session=createSession();
+    session.setDraft(wrap(initial),'latex');
+    session.edit(wrap(deleted),true);
+    const checkMissing=()=>{
+      const draft=session.current.draft;
+      assert.equal(draft.ready,false);
+      assert.match(draft.error,/строку 3/);
+      assert.match(describe(draft.tree),/Строк 3.*Строка 3\. пусто/);
+      assert.deepEqual(parseFormula(draft.source,'latex').tree,draft.tree);
+      for (const format of ['omml','mathml','latex']) {
+        assert.throws(()=>exportDraft(draft,format),/строку 3/);
+        assert.throws(()=>prepareCopy(draft,format),/строку 3/);
+      }
+    };
+    checkMissing();
+    assert.ok(session.undo());
+    assert.equal(session.current.draft.source,wrap(initial));
+    assert.ok(session.redo());
+    checkMissing();
+    const repaired=wrap(initial.replace('w','k'));
+    session.edit(repaired,true);
+    const output=exportDraft(session.current.draft,'omml');
+    assert.deepEqual(parseFormula(output.text,'omml').tree,parseFormula(repaired,'latex').tree);
+    assert.ok(session.undo());
+    checkMissing();
+  }
+});
+
+test('загрузка MathLive через API уточняет только неявную пустую строку',()=>{
+  const rows=String.raw`\begin{gathered}v\\k\\ \end{gathered}`;
+  const explicit=String.raw`\begin{gathered}v\\k\\{} \end{gathered}`;
+  const session=createSession();
+  for(const wrap of [
+    body=>body, body=>'\\sum_{'+body+'}^m a', body=>'\\prod^{'+body+'}_j a',
+    body=>'t_{'+body+'}', body=>'  \\['+body+'\\]  ', body=>'\\frac{'+body+'}{b}',
+    body=>'\\text{test\\\\\\end{gathered}}+'+body, body=>'\\mleft.'+body+'\\mright.^23',
+    body=>'\\sum_{'+body+'}^{\\placeholder{}}a', body=>body+'+'+body,
+  ]) {
+    const raw=wrap(rows), wanted=wrap(explicit);
+    const tree=parseFormula(raw,'mathlive').tree;
+    for (const [format,options] of [['mathlive',{}],['mathlive',{tree}],['latex',{tree}],['auto',{tree}]]) {
+      session.setDraft(raw,format,options);
+      const {draft}=session.current;
+      assert.equal(draft.source,wanted);
+      assert.deepEqual(draft.tree,tree);
+      assert.ok(!draft.ready);
+      assert.match(draft.error,/строку 3/);
+      session.setDraft(draft.source,draft.format);
+      assert.deepEqual(session.current.draft.tree,tree);
+      assert.ok(!session.current.draft.ready);
+      session.edit(draft.source.replace('v','z'));
+      assert.match(session.current.draft.error,/строку 3/);
+      assert.deepEqual(session.current.draft.tree,parseFormula(wanted.replace('v','z'),'latex').tree);
+    }
+  }
+});
+
+test('однозначный исходник, шаблон, комментарий и знак умножения сохраняют написание',()=>{
+  const tex=String.raw;
+  for (const input of [
+    tex`\begin{gathered}j\\k\end{gathered}`,tex`\sum_{\substack{t\\}}^m a`,
+    tex`\begin{gathered}p\\{*b}\\{}\end{gathered}`,
+    tex`\sum_{\begin{gathered}j\\k\\{}\end{gathered}}^\placeholder{} i`,
+    tex`\begin{cases}a&b\\c&d\\\end{cases}`,tex`\begin{matrix}p&q\\x&y\\\end{matrix}`,
+    tex`\text{текст\\\end{gathered}}+\substack{q\\}`,tex`\mleft.x\mright.^23`,
+  ]) assert.equal(makeDraft(input,'mathlive').source,input);
+  const annotated=tex`\begin{gathered}x\ast y\\{*p}\\% сохранить \\ и \end{gathered}
+ \end{gathered}`;
+  const item=makeDraft(annotated,'mathlive');
+  assert.equal(item.source,annotated.replace('% сохранить','{}% сохранить'));
+  assert.deepEqual(parseFormula(item.source,item.format).tree,item.tree);
+  assert.equal(makeDraft(annotated,'latex').source,annotated);
+  const unrelated=parseFormula(tex`\substack{a\\}`,'latex').tree;
+  assert.equal(makeDraft(annotated,'mathlive',{tree:unrelated}).source,annotated);
+  assert.equal(makeDraft('произвольная подпись','latex',{tree:item.tree}).source,'произвольная подпись');
+  assert.throws(()=>makeDraft(tex`\substack{r\\*s}`,'mathlive'),/перенос/);
+});
+
+test('повторная загрузка проекций с пустым последним условием сохраняет запрет экспорта',()=>{
+  const input=String.raw`\sum_{\begin{gathered}j\\k\\\end{gathered}}^m a`;
+  const original=makeDraft(input,'mathlive');
+  for(const format of ['latex','mathlive','unicodemath','ascii','omml']) {
+    const saved=serializeFormula(original.tree,format);
+    const draft=makeDraft(saved.text,format);
+    assert.deepEqual(draft.tree,original.tree,format);
+    assert.deepEqual(makeDraft(draft.source,draft.format).tree,draft.tree,format);
+    assert.throws(()=>exportDraft(draft,'omml'),/строку 3/);
+  }
+  const output=serializeFormula(original.tree,'mathml');
+  assert.match(output.warnings.join(' '),/структура/);
+  const table=makeDraft(output.text,'mathml');
+  assert.equal(table.tree.sub.layout,'matrix');
+  assert.deepEqual(table.tree.sub.rows,original.tree.sub.rows);
+  assert.deepEqual(makeDraft(table.source,table.format).tree,table.tree);
+});
+
 test('переключение, правка производной записи, возврат к цветному оригиналу и Undo',()=>{
   const session=createSession();
   const original='  \\textcolor[HTML]{A32754}{q}  ';

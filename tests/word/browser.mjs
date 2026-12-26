@@ -117,6 +117,31 @@ async function check(browser, width, height, fromCaret = false) {
       assert.match(await notice.innerText(), /∗ как \*/);
       assert.equal(await source.inputValue(), operator);
       assert.equal(await apply.innerText(), 'Заменить формулу');
+
+      const stacked = String.raw`\sum_{\substack{t\\w}}^m a`;
+      await source.fill(stacked);
+      await page.keyboard.press('Alt+1');
+      const selected = await page.locator('#editor').evaluate(field => {
+        for (let i = 0; i < field.lastOffset; i++) {
+          if (field.getValue([i, i + 1], 'latex') !== 'w') continue;
+          field.selection = { ranges: [[i, i + 1]], direction: 'forward' };
+          return field.getValue(field.selection, 'latex');
+        }
+      });
+      assert.equal(selected, 'w');
+      await page.keyboard.press('Backspace');
+      assert.ok(await apply.isDisabled());
+      assert.match(await page.locator('#warning').innerText(), /строку 2/);
+      assert.equal(await page.evaluate(() => window.chrome.webview.requests.length), index);
+      await page.keyboard.press('h');
+      assert.ok(await apply.isEnabled());
+      await apply.click();
+      assert.equal(await apply.innerText(), 'Подтвердить замену');
+      await apply.click();
+      const filled = omml(stacked.replace('w', 'h'));
+      const repaired = await reply('insert', { kind: 'equation', omml: filled });
+      assert.equal(repaired.omml, filled);
+      assert.match(repaired.omml, /<m:sub><m:eqArr>.*<\/m:e><m:e>.*<\/m:eqArr><\/m:sub>/);
       assert.deepEqual(errors, []);
       console.log('Word editor: fresh insertion, example confirmation, linked edit, stale result rejected.');
       return;

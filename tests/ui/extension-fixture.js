@@ -43,6 +43,12 @@ function testButton(panel,id,fn) {
 testButton(doc,'actual-view',()=>editor.setViewFormat('omml'));
 testButton(doc,'short-view',()=>editor.setViewFormat('latex'));
 testButton(doc,'state-test',()=>{log.textContent=JSON.stringify(editor.getDraft());});
+testButton(doc,'rows-test',()=>editor.setDraft(
+  String.raw`\sum_{\begin{gathered}v\\k\\ \end{gathered}}^m a`,'mathlive'));
+testButton(doc,'reload-test',()=>{
+  const {source,format}=editor.getDraft();
+  editor.setDraft(source,format);
+});
 testButton(library,'format-test',()=>{
   editor.setTree({type:'style',body:editor.getDraft().tree,variant:'bold',color:null});
   editor.openPanel();

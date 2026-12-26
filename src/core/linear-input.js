@@ -15,11 +15,15 @@ const isDigit = c => /^[0-9]$/.test(c);
 const isSeparator = value => relation.test(value) || ['&', '@', '\\\\', '\\end', '\\right'].includes(value);
 const ungroup = node => node.type === 'fence' && node.left === '(' && node.right === ')' ? node.body : node;
 
-function stripComments(input, warn) {
+function stripComments(input, warn, breaks) {
   const spans = [];
   let start = 0;
   for (let i = 0; i < input.length; i++) {
-    if (input[i] === '\\') { i++; continue; }
+    if (input[i] === '\\') {
+      if (breaks && input[i + 1] === '\\') breaks.push(i + 2);
+      i++;
+      continue;
+    }
     if (input[i] !== '%') continue;
     warn('Комментарии LaTeX оставлены только в исходнике.');
     spans.push(input.slice(start, i));
@@ -80,11 +84,18 @@ function tokenize(input, latex) {
   return tokens;
 }
 
-export function parseLinear(source, format, warn) {
-  const latex = format === 'latex';
-  const input = (latex ? stripComments(source, warn) : source).trim();
+export function parseLinear(source, format, warn, emptyRowEnds) {
+  const latex = format === 'latex' || format === 'mathlive';
+  const breaks = emptyRowEnds && [];
+  const input = (latex ? stripComments(source, warn, breaks) : source).trim();
   if (!input) throw new Error('В записи не осталось математического выражения.');
   const tokens = tokenize(input, latex);
+  // Номера переносов не меняются при удалении комментариев. Позиции нужны
+  // только при подготовке исходной строки MathLive для редактирования в LaTeX.
+  if (breaks) {
+    let next = 0;
+    for (const t of tokens) if (t.value === '\\\\') t.originalEnd = breaks[next++];
+  }
   let i = 0, depth = 0;
   const token = (offset = 0) => tokens[i + offset];
   const peek = (offset = 0) => token(offset)?.value;
@@ -145,14 +156,36 @@ export function parseLinear(source, format, warn) {
     let line = [];
     for (;;) {
       line.push(sequence([...stops, ...split, ...nextLine]));
-      if (split.includes(peek())) { take(); continue; }
+      if (split.includes(peek())) {
+        if (layout === 'equations') error('В каждой строке допустим один столбец. Для самого знака & используйте \\&.');
+        take();
+        continue;
+      }
       rows.push(line);
       line = [];
       if (!nextLine.includes(peek())) break;
       const separator = take();
-      if (separator === '\\\\' && stops.includes(peek())) break;
+      if (separator !== '\\\\') continue;
+      // В исходном LaTeX завершающий перенос gathered необязателен. Поле
+      // MathLive выдаёт его после удаления последней буквы в отдельной строке.
+      const endOfEnvironment = peek() === '\\end' && format !== 'mathlive';
+      if (stops.includes(peek()) && (layout === 'matrix' || endOfEnvironment)) break;
+      if (layout === 'equations' && peek() === '\\end') emptyRowEnds?.push(token(-1).originalEnd);
+      if (layout === 'equations' && (peek() === '[' || peek() === '*')) {
+        error('Неоднозначный перенос строки. Заключите начало следующей строки в группу или уберите параметр переноса.');
+      }
     }
     return matrix(rows, warn, layout);
+  }
+  function substack() {
+    // Разделители читаются на текущем уровне. Вложенные группы и окружения
+    // сами потребляют свои скобки и переносы строк.
+    if (input[token()?.start] !== '{') error('Для \\substack нужна группа в фигурных скобках.');
+    expect('{');
+    const body = matrixBody(['}'], ['&'], ['\\\\'], 'equations');
+    if (input[token()?.start] !== '}') error('Не закрыта группа \\substack.');
+    expect('}');
+    return body;
   }
   function matrixWithFence(name, body) {
     const [left, right] = environments.get(name) ?? ['', ''];
@@ -194,7 +227,7 @@ export function parseLinear(source, format, warn) {
     return fence('[', matrix(rows, warn), ']');
   }
   function argument() {
-    if (!peek() || closing.has(peek()) && !pairs.has(peek()) || ['&', '\\end', '\\right'].includes(peek())) {
+    if (!peek() || closing.has(peek()) && !pairs.has(peek()) || ['&', '\\\\', '\\end', '\\right'].includes(peek())) {
       error('Не хватает аргумента формулы.');
     }
     if (!latex && ['-', '−', '+'].includes(peek())) {
@@ -301,6 +334,7 @@ export function parseLinear(source, format, warn) {
         return left || right ? fence(left, part, right) : part;
       }
       case 'begin': return environment();
+      case 'substack': return substack();
       case 'eqarray': return keyboardMatrix(name);
       case 'left': case 'mleft': {
         const left = delimiter();

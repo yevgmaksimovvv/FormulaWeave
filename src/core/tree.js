@@ -92,7 +92,7 @@ export function checkTree(tree, warn) {
   function blank(node) {
     if (node.type === 'row') return node.children.every(blank);
     if (node.type === 'style') return blank(node.body);
-    return (node.type === 'text' || node.type === 'symbol') && !node.value.trim();
+    return (node.type === 'text' || node.type === 'symbol') && !/[^\s\u200B-\u200F\u2060-\u2064\uFEFF]/u.test(node.value);
   }
   function string(value) {
     checkString(value);
@@ -157,11 +157,14 @@ export function checkTree(tree, warn) {
         break;
       case 'matrix':
         requireValue(['matrix', 'equations'].includes(node.layout) && Array.isArray(node.rows) && node.rows.length);
-        for (const line of node.rows) {
+        for (const [index, line] of node.rows.entries()) {
           requireValue(Array.isArray(line) && line.length && (node.layout === 'matrix' || line.length === 1));
           cells += line.length;
           if (cells > limits.cells) throw new Error('Слишком много ячеек матрицы.');
           for (const cell of line) child(cell);
+          if (node.layout === 'equations' && blank(line[0])) {
+            warn(`Не заполнена строка ${index + 1} многострочного выражения.`);
+          }
         }
         break;
       case 'style':
