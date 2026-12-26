@@ -136,6 +136,18 @@ namespace FormulaWeave.Tests
             Stale(app => app.ActiveDocument.TrackRevisions = true);
             Stale(app => app.ActiveDocument.Special.Count = 1);
             Stale(app => app.UndoRecord.IsRecordingCustomRecord = true);
+            foreach (var unavailable in new[] {
+                new FakeDocument { ReadOnly = true }, new FakeDocument { ProtectionType = 1 },
+                new FakeDocument { TrackRevisions = true }
+            })
+            {
+                var testApp = new FakeWord { ActiveDocument = unavailable, ActiveWindow = new FakeWindow(unavailable) };
+                var handler = new Bridge(new WordSession(testApp));
+                var denied = Selection(handler, "unsupported");
+                Check(!String.IsNullOrEmpty((string)denied["reason"]), "explain unsupported document");
+                Insert(handler, denied["token"], false);
+                Check(unavailable.Writes == 0, "protected document untouched");
+            }
             var word = new FakeWord();
             var doc = word.ActiveDocument;
             var editor = new Bridge(new WordSession(word));
@@ -213,6 +225,10 @@ namespace FormulaWeave.Tests
 
         private static void Ribbon()
         {
+            var configuration = typeof(AddIn).Assembly.GetCustomAttributes(
+                typeof(System.Reflection.AssemblyConfigurationAttribute), false).Single();
+            Check(((System.Reflection.AssemblyConfigurationAttribute)configuration).Configuration == "Release",
+                "release build without diagnostic tracing");
             var instance = new AddIn();
             var xml = XElement.Parse(instance.GetCustomUI("Microsoft.Word.Document"));
             XNamespace ns = "http://schemas.microsoft.com/office/2009/07/customui";

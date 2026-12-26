@@ -165,11 +165,19 @@ namespace FormulaWeave.Word
 
         private void Message(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
+            if (IsDisposed || Disposing) return;
             HostTrace.Record("web-message");
-            var core = (CoreWebView2)sender;
-            if (e.Source != OfflineSite.Entry || core.Source != OfflineSite.Entry || IsDisposed || Disposing) return;
-            string result = bridge.Dispatch(e.WebMessageAsJson);
-            if (!IsDisposed && !Disposing && core.Source == OfflineSite.Entry) core.PostWebMessageAsJson(result);
+            try
+            {
+                var core = (CoreWebView2)sender;
+                if (e.Source != OfflineSite.Entry || core.Source != OfflineSite.Entry) return;
+                string result = bridge.Dispatch(e.WebMessageAsJson);
+                if (!IsDisposed && !Disposing && core.Source == OfflineSite.Entry) core.PostWebMessageAsJson(result);
+            }
+            // A close or a renderer failure can race with the Word call. Do not
+            // retry the write or propagate a dead WebView exception into Office.
+            catch (InvalidOperationException error) { HostTrace.Record("webview-closed", error); }
+            catch (System.Runtime.InteropServices.COMException error) { HostTrace.Record("webview-unavailable", error); }
         }
     }
 }

@@ -23,3 +23,10 @@ jobs:
       - name: Compile x64 add-in and test without Office
         shell: pwsh
         run: .\tests\word\Run.ps1
+      - run: npm run build
+      - run: npx --no-install playwright install chromium --only-shell
+      - name: Check packaged editor with simulated Word messages
+        shell: pwsh
+        run: |
+          $package = .\word\Build.ps1 -WebRoot .\dist -Offline -Name browser-check
+          node tests/word/browser.mjs "$package\web"

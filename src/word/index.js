@@ -36,14 +36,19 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     id: 'word-insert', label: labels.caret, title: labels.caret, primary: true, onClick: insert,
   });
 
+  function canWrite(draft) {
+    return !busy && target && draft.ready && !draft.error && draft.revision !== target.needsEdit;
+  }
+
   function render(draft = editor.getDraft()) {
     if (closed) return;
     if (approval && approval.draft !== draft.revision) approval = null;
     read.disabled = busy;
-    apply.disabled = busy || !target || !draft.ready || !!draft.error;
+    apply.disabled = !canWrite(draft);
     apply.textContent = approval ? (target.kind === 'caret' ? 'Подтвердить вставку' : 'Подтвердить замену') :
       (labels[target?.kind] ?? labels.caret);
-    apply.title = target ? apply.textContent : 'Сначала получите выделение из Word';
+    apply.title = !target ? 'Сначала получите выделение из Word' :
+      draft.revision === target.needsEdit ? 'После ошибки чтения сначала измените формулу' : apply.textContent;
   }
 
   const unsubscribe = editor.onChange(draft => {
@@ -98,9 +103,14 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
         let message = 'В Word выделен текст. Для его замены потребуется подтверждение.';
         if (!initial) {
           try { load(result.text, 'auto', context); }
-          catch { message = 'Выделенный текст не распознан как формула. Для его замены введите формулу и подтвердите действие.'; }
+          catch {
+            // A rejected import must not offer a one-click path to the unrelated
+            // formula that happened to be open before the user requested it.
+            link.needsEdit = before.revision;
+            message = 'Не удалось прочитать выделенный текст как формулу. Черновик сохранён. Для замены измените формулу и подтвердите действие.';
+          }
         }
-        editor.notify(message);
+        editor.notify(message, link.needsEdit == null ? 'info' : 'warning');
       } else {
         editor.notify('Точка вставки в Word выбрана.');
       }
@@ -116,7 +126,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
   async function insert() {
     if (closed || busy || !target) return;
     const draft = editor.getDraft();
-    if (!draft.ready || draft.error) return;
+    if (!canWrite(draft)) return;
     let output;
     try {
       output = editor.exportFormula('omml');

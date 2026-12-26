@@ -94,14 +94,17 @@ namespace FormulaWeave.Word
 
         public Target Capture()
         {
-            if ((int)app.Documents.Count == 0) return Target.Unsupported();
+            if ((int)app.Documents.Count == 0) return Target.Unsupported("Откройте редактируемый документ в Word.");
             dynamic doc = app.ActiveDocument;
             dynamic window = app.ActiveWindow;
             dynamic selection = window.Selection;
             int type = (int)selection.Type;
-            if ((type != 1 && type != 2) || (int)selection.StoryType != 1 ||
-                (bool)doc.ReadOnly || (int)doc.ProtectionType != -1 || (bool)doc.TrackRevisions)
-                return Target.Unsupported();
+            if ((bool)doc.ReadOnly || (int)doc.ProtectionType != -1)
+                return Target.Unsupported("Документ защищён или доступен только для чтения. Выберите редактируемый документ.");
+            if ((bool)doc.TrackRevisions)
+                return Target.Unsupported("В документе включена запись исправлений. Вставка через надстройку недоступна.");
+            if ((type != 1 && type != 2) || (int)selection.StoryType != 1)
+                return Target.Unsupported("Выберите уравнение, текст или точку вставки в основном тексте Word.");
 
             dynamic range = selection.Range;
             int start = (int)range.Start, end = (int)range.End;
@@ -113,7 +116,7 @@ namespace FormulaWeave.Word
             string kind, value = null;
             dynamic maths = range.OMaths;
             int count = (int)maths.Count;
-            if (count > 1) return Target.Unsupported();
+            if (count > 1) return Target.Unsupported("Выделено несколько уравнений. Выберите только одно.");
             if (count == 1)
             {
                 range = maths[1].Range;
@@ -123,21 +126,23 @@ namespace FormulaWeave.Word
                 // Neither insertion nor replacement is unambiguous there.
                 if (start == end && (start == from || start == to))
                     return Target.Unsupported("Курсор стоит на границе формулы. Выделите её целиком или переместите курсор и обновите выделение.");
-                if (start < from || end > to || to - from > EquationXml.Limit ||
-                    (start != end && (start != from || end != to))) return Target.Unsupported();
+                if (start < from || end > to || (start != end && (start != from || end != to)))
+                    return Target.Unsupported("Выделите только одно уравнение целиком или поставьте курсор внутри него.");
+                if (to - from > EquationXml.Limit) return Target.Unsupported("Слишком большое уравнение для редактора.");
                 kind = "equation";
                 value = EquationXml.Extract((string)range.WordOpenXML);
             }
             else if (start == end) kind = "caret";
             else
             {
-                if (end - start > 8192) return Target.Unsupported();
+                if (end - start > 8192) return Target.Unsupported("Выделите не более 8192 символов в одном абзаце.");
                 value = (string)range.Text;
                 if (String.IsNullOrEmpty(value) || value.Length > 8192 || value.Any(Char.IsControl))
                     return Target.Unsupported();
                 kind = "text";
             }
-            if (!SafeRange((object)range)) return Target.Unsupported();
+            if (!SafeRange((object)range))
+                return Target.Unsupported("В выбранной области есть поля, ссылки или служебные элементы Word. Выберите другой фрагмент.");
             // Never retain or transmit the main story. Keep its digest separate
             // from Saved so a dirty flag alone cannot trigger an unrelated Undo.
             return new Target(doc, window, start, end, from, to, length, kind, value, Digest((string)doc.Content.Text),

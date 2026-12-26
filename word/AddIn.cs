@@ -9,6 +9,11 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("FormulaWeave for Word")]
 [assembly: AssemblyVersion("1.0.0.0")]
+#if TRACE_HOST
+[assembly: AssemblyConfiguration("Diagnostics")]
+#else
+[assembly: AssemblyConfiguration("Release")]
+#endif
 [assembly: ComVisible(false)]
 [assembly: InternalsVisibleTo("FormulaWeave.Word.Tests")]
 
@@ -16,12 +21,15 @@ namespace FormulaWeave.Word
 {
     internal static class HostTrace
     {
+#if TRACE_HOST
         [DllImport("kernel32.dll")]
         private static extern uint GetCurrentThreadId();
+#endif
 
         [Conditional("TRACE_HOST")]
         internal static void Record(string stage, Exception error = null)
         {
+#if TRACE_HOST
             try
             {
                 string path = Path.Combine(Path.GetDirectoryName(typeof(AddIn).Assembly.Location), "FormulaWeave-diagnostic.log");
@@ -31,6 +39,7 @@ namespace FormulaWeave.Word
                     Thread.CurrentThread.GetApartmentState(), stage, code));
             }
             catch (Exception) { /* Optional local diagnostics must not affect Word. */ }
+#endif
         }
     }
 

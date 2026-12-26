@@ -221,3 +221,26 @@ test('при закрытии страницы отложенный ответ �
   assert.equal(editor.loads, 0);
   assert.equal(editor.notices.length, 0);
 });
+
+test('ошибка чтения текста не позволяет отправить прошлую формулу вместо ожидаемой', async () => {
+  const { editor, controller, webview, apply, read } = open();
+  webview.select('caret');
+  await controller.ready;
+  editor.edit('q');
+  const before = editor.getDraft();
+  editor.setDraft = () => { throw Error('Недопустимый ввод.'); };
+  const pending = read.click();
+  webview.select('text', { text: '\\input{file}' });
+  await pending;
+  assert.deepEqual(editor.getDraft(), before);
+  assert.match(editor.notices.at(-1).message, /Черновик сохранён/);
+  assert.ok(apply.disabled);
+  await apply.click();
+  await apply.click();
+  assert.equal(webview.sent.length, 2);
+  editor.edit('z');
+  await apply.click();
+  assert.equal(apply.textContent, 'Подтвердить замену');
+  assert.equal(webview.sent.length, 2);
+  controller.dispose();
+});
