@@ -1,5 +1,9 @@
 import { builtIn } from './tasks.js';
 
+// Review threshold for the short exercise, not a time limit on participation.
+const reviewAfterMs = 24 * 60 * 60 * 1000;
+const needsReview = session => session.tasks.some(task => task.elapsedMs >= reviewAfterMs);
+
 function median(values) {
   const sorted = values.slice().sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -44,17 +48,26 @@ function countAttempt(rows, task) {
   else row.unassisted++;
 }
 
-function group(records) {
+function differences(values) {
+  return {
+    pairs: values.length,
+    firstDeltaMs: median(values.map(item => item.first)),
+    elapsedDeltaMs: median(values.map(item => item.elapsed)),
+  };
+}
+
+function group(records, includeLong) {
   const { comparison, experience, prior } = records[0];
   const orders = [0, 0, 0, 0];
   const attempts = [];
   const pairs = new Map();
   const excluded = {
     single: 0, incomplete: 0, unverified: 0, incorrect: 0, helped: 0, unknownHelp: 0,
-    mixedChecks: 0, unspecifiedMethod: 0,
+    mixedChecks: 0, unspecifiedMethod: 0, longDuration: 0,
   };
 
-  for (const { tasks, order } of records) {
+  for (const session of records) {
+    const { tasks, order } = session;
     orders[order - 1]++;
     for (const task of tasks) countAttempt(attempts, task);
     // Each session can supply at most one pair. Count the first exclusion reason.
@@ -75,22 +88,32 @@ function group(records) {
       }
       if (!pairs.has(check)) pairs.set(check, []);
       pairs.get(check).push({
+        long: needsReview(session),
         first: fw.firstMs - other.firstMs,
         elapsed: fw.elapsedMs - other.elapsedMs,
       });
     }
   }
+  const medians = [], durationReview = [];
+  for (const [check, values] of pairs) {
+    const short = values.filter(item => !item.long);
+    if (short.length < values.length) {
+      const flagged = values.length - short.length;
+      durationReview.push({
+        check, flagged, withoutLong: short.length ? differences(short) : null, withLong: differences(values),
+      });
+      if (!includeLong) excluded.longDuration += flagged;
+    }
+    const selected = includeLong ? values : short;
+    if (selected.length) medians.push({ check, ...differences(selected) });
+  }
   return {
     comparison, experience, prior, sessions: records.length, orders, attempts, excluded,
-    medians: Array.from(pairs, ([check, values]) => ({
-      check, pairs: values.length,
-      firstDeltaMs: median(values.map(item => item.first)),
-      elapsedDeltaMs: median(values.map(item => item.elapsed)),
-    })),
+    medians, durationReview,
   };
 }
 
-export function summarize({ records, input }, order = null) {
+export function summarize({ records, input }, order = null, includeLong = false) {
   const selected = order === null ? records : records.filter(row => row.order === order);
   const groups = new Map();
   for (const record of selected) {
@@ -98,8 +121,14 @@ export function summarize({ records, input }, order = null) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(record);
   }
+  const cohorts = Array.from(groups.values(), items => group(items, includeLong));
+  const flaggedPairs = cohorts.flatMap(item => item.durationReview).reduce((n, item) => n + item.flagged, 0);
   return {
     format: 'formulaweave-summary', version: 1, input, accepted: records.length, order,
-    sessions: selected.length, groups: Array.from(groups.values(), group),
+    sessions: selected.length, groups: cohorts,
+    timing: {
+      reviewAfterMs, includeLong, flaggedSessions: selected.filter(needsReview).length,
+      includedLongPairs: includeLong ? flaggedPairs : 0, excludedLongPairs: includeLong ? 0 : flaggedPairs,
+    },
   };
 }

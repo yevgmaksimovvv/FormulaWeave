@@ -103,7 +103,7 @@ test('preserve unknown help and partial checks, separate methods, experience and
   assert.equal(group.sessions, 9);
   assert.deepEqual(group.excluded, {
     single: 1, incomplete: 1, unverified: 1, incorrect: 1, helped: 1, unknownHelp: 1,
-    mixedChecks: 1, unspecifiedMethod: 0,
+    mixedChecks: 1, unspecifiedMethod: 0, longDuration: 0,
   });
   assert.equal(result.groups.at(-1).excluded.unspecifiedMethod, 1);
   assert.deepEqual(group.medians, [
@@ -116,4 +116,43 @@ test('preserve unknown help and partial checks, separate methods, experience and
   assert.deepEqual(editor.checks.find(score => score.check === 'observer'), { check: 'observer', started: 4, correct: 4 });
   assert.deepEqual(summarize(batch, 4).groups, []);
   assert.doesNotMatch(JSON.stringify(result), /tasks|variant|actions|difficulty/);
+});
+
+test('flag attempts at 24 hours, retain all outcomes and show both timing choices', async () => {
+  const day = 86_400_000;
+  const timed = (duration, order) => {
+    const session = record('mathlive', order);
+    session.tasks.find(row => row.method === 'formulaweave').elapsedMs = duration;
+    return session;
+  };
+  const unknown = timed(day + 1, 4);
+  unknown.tasks[0].helpReceived = null;
+  const batch = await readRecords([
+    file(timed(day - 1, 1)), file(timed(day, 2)), file(timed(Number.MAX_SAFE_INTEGER, 3)), file(unknown),
+  ]);
+  assert.equal(batch.records.length, 4);
+  const a = summarize(batch);
+  const b = summarize(batch, null, true);
+  assert.deepEqual(a.timing, {
+    reviewAfterMs: day, includeLong: false, flaggedSessions: 3, includedLongPairs: 0, excludedLongPairs: 2,
+  });
+  assert.deepEqual(b.timing, {
+    reviewAfterMs: day, includeLong: true, flaggedSessions: 3, includedLongPairs: 2, excludedLongPairs: 0,
+  });
+  const before = a.groups[0], after = b.groups[0];
+  assert.deepEqual(before.attempts, after.attempts);
+  assert.deepEqual(before.attempts.map(row => row.started), [4, 4]);
+  assert.deepEqual(before.attempts.map(row => row.checks[0].correct), [4, 4]);
+  assert.deepEqual([before.excluded.unknownHelp, after.excluded.unknownHelp], [1, 1]);
+  assert.deepEqual([before.excluded.longDuration, after.excluded.longDuration], [2, 0]);
+  assert.equal(before.medians[0].elapsedDeltaMs, day - 1 - 1000);
+  assert.equal(after.medians[0].elapsedDeltaMs, day - 1000);
+  assert.deepEqual(before.durationReview, after.durationReview);
+  assert.deepEqual(before.durationReview[0].withoutLong, { pairs: 1, firstDeltaMs: 0, elapsedDeltaMs: day - 1 - 1000 });
+  assert.deepEqual(before.durationReview[0].withLong, { pairs: 3, firstDeltaMs: 0, elapsedDeltaMs: day - 1000 });
+  assert.equal(summarize(batch, 1).timing.flaggedSessions, 0);
+  const extreme = summarize(batch, 3).groups[0];
+  assert.equal(extreme.medians.length, 0);
+  assert.equal(extreme.durationReview[0].withoutLong, null);
+  assert.equal(extreme.durationReview[0].withLong.elapsedDeltaMs, Number.MAX_SAFE_INTEGER - 1000);
 });

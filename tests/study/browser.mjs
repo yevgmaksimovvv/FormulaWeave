@@ -3,9 +3,10 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { organizer } from './organizer.mjs';
+import { keyboard } from './keyboard.mjs';
 
 const dist = new URL('../../study/dist/', import.meta.url);
-const screenshots = new URL('../../study/.local/screenshots/', import.meta.url);
+const screenshots = new URL(`../../study/.local/screenshots/${Date.now()}/`, import.meta.url);
 const capture = process.argv.includes('--screenshots');
 if (capture) await mkdir(screenshots, { recursive: true });
 
@@ -214,6 +215,7 @@ try {
   assert.equal(partial.tasks.length, 1);
   assert.deepEqual([partial.tasks[0].completed, partial.tasks[0].firstMs, partial.tasks[0].stopReason], [false, null, 'technical']);
   await click('discard');
+  await keyboard(page);
   assert.equal(downloads.length, 1);
   assert.deepEqual(errors, []);
   await context.close();

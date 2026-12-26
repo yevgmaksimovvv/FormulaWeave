@@ -30,6 +30,12 @@
       </div>
       <p role="status" id="statusLine">Журналы пока не выбраны.</p>
       <div id="warnings" role="alert"></div>
+      <section id="duration" hidden aria-labelledby="durationTitle">
+        <h2 id="durationTitle">Проверьте длительные замеры</h2>
+        <p id="durationWarning" role="status"></p>
+        <label><input id="includeLong" type="checkbox">
+          Включить проверенные длительные замеры в медианы времени</label>
+      </section>
       <div id="filters" hidden>
         <label>Порядок заданий
           <select id="order">

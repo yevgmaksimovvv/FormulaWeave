@@ -17,6 +17,7 @@ const reasons = {
   unverified: 'Нет проверки хотя бы одного результата', incorrect: 'Есть несовпадение с образцом',
   helped: 'Участнику помогали', unknownHelp: 'Нет ответа о помощи',
   mixedChecks: 'Набор и правку проверяли по-разному', unspecifiedMethod: 'Редактор сравнения не указан',
+  longDuration: 'Замер длительностью от суток ожидает проверки',
 };
 const seconds = ms => (ms / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 4, signDisplay: 'exceptZero' }) + ' с';
 
@@ -59,6 +60,21 @@ function attempts(row) {
   return box;
 }
 
+function timingCard(label, row, sessions) {
+  const box = element('div', undefined, 'pair');
+  box.append(element('h4', label));
+  if (row) {
+    box.append(numbers([
+      ['Пар из сессий группы', `${row.pairs} из ${sessions}`],
+      ['До отметки «Формула готова»', seconds(row.firstDeltaMs)],
+      ['До завершения', seconds(row.elapsedDeltaMs)],
+    ]));
+  } else {
+    box.append(element('p', 'Нет подходящих пар.', 'aside'));
+  }
+  return box;
+}
+
 function cohort(group) {
   const box = element('section', undefined, 'sheet cohort');
   const comparison = methods[group.comparison];
@@ -75,14 +91,17 @@ function cohort(group) {
   } else {
     box.append(element('p', `Из времени FormulaWeave вычтено время работы в ${comparison}. Минус означает, что в FormulaWeave понадобилось меньше времени. В расчёт входят только верные попытки, для которых участник отметил отсутствие помощи.`, 'aside'));
     for (const row of group.medians) {
-      const pair = element('div', undefined, 'pair');
-      pair.append(element('h4', `${comparison} · ${sources[row.check]}`), numbers([
-        ['Пар из сессий группы', `${row.pairs} из ${group.sessions}`],
-        ['До отметки «Формула готова»', seconds(row.firstDeltaMs)],
-        ['До завершения', seconds(row.elapsedDeltaMs)],
-      ]));
-      box.append(pair);
+      box.append(timingCard(`${comparison} · ${sources[row.check]}`, row, group.sessions));
     }
+  }
+  for (const row of group.durationReview) {
+    const review = element('details');
+    review.append(
+      element('summary', `Как меняются медианы при учёте длительных замеров · ${sources[row.check]}`),
+      timingCard('Без замеров от суток', row.withoutLong, group.sessions),
+      timingCard('С учётом замеров от суток', row.withLong, group.sessions),
+    );
+    box.append(review);
   }
   const excluded = Object.entries(group.excluded).filter(([, n]) => n);
   if (excluded.length) {
@@ -101,14 +120,21 @@ function reset() {
   batch = summary = null;
   $('files').value = $('order').value = '';
   $('filters').hidden = $('description').hidden = $('reset').hidden = true;
+  $('duration').hidden = true;
+  $('includeLong').checked = false;
+  $('durationWarning').textContent = '';
   $('groups').replaceChildren();
   $('warnings').replaceChildren();
   $('statusLine').textContent = 'Журналы пока не выбраны.';
 }
 
 function render() {
-  summary = summarize(batch, Number($('order').value) || null);
-  const { accepted, sessions, groups, input } = summary;
+  summary = summarize(batch, Number($('order').value) || null, $('includeLong').checked);
+  const { accepted, sessions, groups, input, timing } = summary;
+  $('duration').hidden = !timing.flaggedSessions;
+  $('durationWarning').textContent = timing.flaggedSessions
+    ? `Сессий с попытками длительностью от 24 часов — ${timing.flaggedSessions}. Для короткого задания это необычно. Все попытки и их исходы учтены. В медианы включено таких пар — ${timing.includedLongPairs}, отложено по длительности — ${timing.excludedLongPairs}.`
+    : '';
   $('statusLine').textContent = `Выбрано файлов — ${input.selected}. Принято сессий — ${accepted}.`
     + (summary.order ? ` В этом порядке — ${sessions}.` : '');
   $('filters').hidden = $('description').hidden = !accepted;
@@ -147,6 +173,7 @@ $('limits').textContent = `До ${maxFiles} файлов, до ${maxBytes / 1024
 $('choose').onclick = () => $('files').click();
 $('files').onchange = loadFiles;
 $('order').onchange = render;
+$('includeLong').onchange = render;
 $('reset').onclick = () => { reset(); $('choose').focus(); };
 window.addEventListener('pagehide', reset);
 $('export').onclick = () => {

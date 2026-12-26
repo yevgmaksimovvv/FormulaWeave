@@ -23,6 +23,25 @@ function countActions(frame) {
   return counts;
 }
 
+// The standalone MathLive frame has no other tab stops. Let MathLive find
+// its own placeholders first, then handle only a Tab that would leave it.
+function connectTabExit(frame) {
+  const win = frame.contentWindow;
+  let direction;
+  win.addEventListener('keydown', event => {
+    const tab = event.key === 'Tab' && !event.altKey && !event.metaKey && !event.ctrlKey;
+    direction = tab ? (event.shiftKey ? 'backward' : 'forward') : null;
+  }, true);
+  win.addEventListener('keyup', () => { direction = null; }, true);
+  win.document.getElementById('editor').addEventListener('move-out', event => {
+    if (!direction || !event.cancelable || event.detail.direction !== direction) return;
+    event.preventDefault();
+    const target = direction === 'backward' ? $('leave') : $('stop');
+    direction = null;
+    target.focus();
+  });
+}
+
 export function trial({ method, variant }, number, finish) {
   const internal = builtIn(method);
   const title = methods[method];
@@ -117,6 +136,7 @@ export function trial({ method, variant }, number, finish) {
       resize = new ResizeObserver(size);
       resize.observe(body);
       size();
+      if (method === 'mathlive') connectTabExit(frame);
       begin(editor);
     };
     frame.srcdoc = template.replace('src="app.js"', 'src="editor.js"')

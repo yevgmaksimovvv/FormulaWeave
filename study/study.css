@@ -31,7 +31,7 @@ main#study {padding-block:24px 20px}
 @media (max-width:480px) {
   .phase {justify-content:space-between;gap:4px;font-size:13px}
   #leave {font-size:13px;max-width:135px;padding-inline:5px}
-  .tray .primary {order:-1;flex-basis:100%}
+  .tray .primary {flex-basis:100%}
 }
 
 /* The trial uses only the editor's formula entry controls. */
@@ -118,7 +118,6 @@ main#study {padding-block:24px 20px}
   .sheet p {font-size:15px}
   .scale {gap:4px}
   .scale span {border-radius:6px}
-  .sheet .tray span {order:-2}
   .sheet select {font-size:14px;padding-inline:5px}
 }
 @media (forced-colors:active) {

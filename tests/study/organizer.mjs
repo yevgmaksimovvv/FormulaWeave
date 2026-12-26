@@ -18,6 +18,9 @@ export async function organizer(browser, first, partial, screenshots) {
   await context.addInitScript({ path: fileURLToPath(import.meta.resolve('axe-core/axe.min.js')) });
   await context.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
   const page = await context.newPage();
+  // Keep file chooser interception enabled between successive keyboard selections.
+  let chooserEvents = 0;
+  page.on('filechooser', () => { chooserEvents++; });
   page.setDefaultTimeout(5000);
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', event => { if (['error', 'warning'].includes(event.type())) errors.push(event.text()); });
@@ -28,9 +31,11 @@ export async function organizer(browser, first, partial, screenshots) {
   const json = data => ({ name: 'privateCanary.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
   async function choose(files) {
     assert.equal(await focused(), 'choose');
+    const previous = chooserEvents;
     const pending = page.waitForEvent('filechooser');
     await press('Enter');
     await (await pending).setFiles(files);
+    assert.equal(chooserEvents, previous + 1);
     await page.waitForFunction(() => !document.getElementById('statusLine').textContent.includes('Проверяем'));
     assert.equal(await page.locator('#files').inputValue(), '');
   }
@@ -95,13 +100,38 @@ export async function organizer(browser, first, partial, screenshots) {
   await page.setViewportSize({ width: 320, height: 700 });
   await choose([json(valid)]);
   await inspect('organizer-narrow-autotest');
+  const extreme = structuredClone(valid);
+  extreme.tasks[0].elapsedMs = Number.MAX_SAFE_INTEGER;
+  await choose([json(extreme)]);
+  assert.match(await page.locator('#durationWarning').textContent(), /от 24 часов/);
+  assert.equal(await page.locator('.cohort > .pair').count(), 0);
+  assert.equal(await page.locator('#includeLong').isChecked(), false);
+  await press('Tab');
+  assert.equal(await focused(), 'includeLong');
+  await press('Space');
+  assert.equal(await page.locator('.cohort > .pair').count(), 1);
+  await inspect('organizer-duration-autotest');
+  await press('Tab', 'Tab');
+  assert.equal(await focused(), 'export');
+  const saveReview = page.waitForEvent('download');
+  await press('Enter');
+  const review = [];
+  for await (const chunk of await (await saveReview).createReadStream()) review.push(chunk);
+  const selected = JSON.parse(Buffer.concat(review).toString('utf8'));
+  assert.equal(selected.timing.includeLong, true);
+  assert.equal(selected.timing.includedLongPairs, 1);
+  assert.equal(selected.groups[0].durationReview[0].withoutLong, null);
+  await press('Shift+Tab', 'Shift+Tab', 'Shift+Tab');
+  await choose([json(extreme)]);
+  assert.equal(await page.locator('#includeLong').isChecked(), false);
   await choose([bad]);
+  assert.ok(await page.locator('#duration').isHidden());
   assert.equal(await page.locator('.cohort, #export:visible').count(), 0);
   await choose(Array.from({ length: maxFiles + 1 }, () => bad));
   assert.match(await page.locator('#warnings').textContent(), /не прочитаны/);
   await page.reload();
   assert.equal(await page.locator('.cohort, #export:visible, #reset:visible').count(), 0);
-  assert.equal(downloads.length, 1);
+  assert.equal(downloads.length, 2);
   assert.deepEqual(errors, []);
   await context.close();
 }
