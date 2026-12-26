@@ -4,20 +4,39 @@ import {element} from './components.js';
 const types = [{description:'Библиотека FormulaWeave', accept:{'application/json':['.json']}}];
 const inHost = () => location.origin === 'https://formulaweave.invalid' || !!window.chrome?.webview;
 
-export async function chooseBackup(input, read) {
-  if (!inHost() || !window.showOpenFilePicker) return input.click();
+// Each browser picker owns its input, so an old change event cannot be
+// delivered to a later selection after leaving and reopening the library.
+async function browserFile(signal) {
+  const input = element('input');
+  input.type = 'file';
+  input.accept = '.json,application/json';
+  input.hidden = true;
+  input.setAttribute('aria-label', 'Открыть файл библиотеки');
+  document.body.append(input);
+  try {
+    return await new Promise(resolve => {
+      const cancel = () => resolve(null);
+      signal.addEventListener('abort', cancel, {once:true});
+      input.oncancel = cancel;
+      input.onchange = () => resolve(input.files[0]);
+      input.click();
+    });
+  } finally { input.remove(); }
+}
+
+export async function chooseBackup(signal) {
+  if (!inHost() || !window.showOpenFilePicker) return browserFile(signal);
   let handle;
   try {
     [handle] = await window.showOpenFilePicker({types, excludeAcceptAllOption:true, multiple:false});
   } catch (error) {
-    if (error.name === 'AbortError') return;
+    if (signal.aborted || error.name === 'AbortError') return;
     throw new Error('Не удалось открыть окно выбора файла. Проверьте разрешение на чтение.');
   }
+  if (signal.aborted) return;
   if (!handle || !/\.json$/i.test(handle.name)) throw new Error('Выберите файл библиотеки с расширением .json.');
-  let file;
-  try { file = await handle.getFile(); }
+  try { return await handle.getFile(); }
   catch { throw new Error('Не удалось прочитать выбранный файл. Проверьте доступ к нему.'); }
-  await read(file);
 }
 
 function manualSave(dialog, text) {

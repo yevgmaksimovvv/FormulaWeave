@@ -16,12 +16,7 @@ function layout(panel) {
   const transfer = element('div', 'fw-transfer');
   const upload = button('Импорт JSON', '', 'upload');
   const download = button('Экспорт JSON', '', 'download');
-  const file = element('input');
-  file.type = 'file';
-  file.accept = '.json,application/json';
-  file.hidden = true;
-  file.setAttribute('aria-label', 'Открыть файл библиотеки');
-  transfer.append(upload, download, file);
+  transfer.append(upload, download);
   title.append(element('h1', '', 'Библиотека'), transfer);
 
   const paper = element('section', 'paper fw-paper');
@@ -60,7 +55,7 @@ function layout(panel) {
   pages.append(back, number, forward);
   paper.append(tools, info, undo, count, list, empty, pages);
   panel.append(title, paper);
-  return {query, upload, download, file, save, info, message, reload, undo, removed,
+  return {query, upload, download, save, info, message, reload, undo, removed,
     restore, count, list, empty, pages, back, number, forward};
 }
 
@@ -78,6 +73,7 @@ export function installLibrary(editor) {
   // Only immutable records from the fully accepted snapshot can hit this
   // preview cache. Never retain all 200 parsed drafts or their source data.
   const firstPage = new WeakMap();
+  const insertItems = new WeakMap();
   const store = createStore((item, index) => {
     const {draft} = format.read(item);
     if (index < pageSize) firstPage.set(item, draft.tree);
@@ -119,6 +115,10 @@ export function installLibrary(editor) {
   }
 
   function render() {
+    const focused = document.activeElement;
+    const replacingFocus = ui.list.contains(focused);
+    const previous = insertItems.get(focused);
+    let nextFocus = ui.query;
     const {mode, items} = store.state;
     const locked = syncControls();
     ui.undo.hidden = !deletions.length;
@@ -153,6 +153,11 @@ export function installLibrary(editor) {
       insert.title = 'Открыть копию в редакторе. Предыдущую формулу вернёт Ctrl + Z.';
       insert.setAttribute('aria-label', 'Вставить копию «' + item.name + '»');
       insert.onclick = () => openCopy(item);
+      insertItems.set(insert, item);
+      // Do not hand the next Enter press to a different or changed template.
+      if (previous && previous.name === item.name && previous.source === item.source &&
+          previous.format === item.format && previous.color === item.color &&
+          previous.variant === item.variant && previous.review === item.review) nextFocus = insert;
       const more = labelButton(button('', 'fw-more', 'more'), 'Действия с записью «' + item.name + '»');
       more.setAttribute('aria-haspopup', 'dialog');
       more.onclick = () => actions(item);
@@ -161,6 +166,9 @@ export function installLibrary(editor) {
       return row;
     });
     ui.list.replaceChildren(...rows);
+    if (replacingFocus && !panel.hidden && !dialog.open && document.activeElement === document.body) {
+      nextFocus.focus();
+    }
   }
 
   function requireWritable() {
@@ -287,9 +295,18 @@ export function installLibrary(editor) {
     });
   }
 
-  async function importFile(file) {
-    if (editor.getPanel() !== 'library') return;
+  async function importFile() {
+    if (editor.getPanel() !== 'library' || busy || dialog.open) return;
     const controller = new AbortController();
+    const {signal} = controller;
+    const fromButton = document.activeElement === ui.upload;
+    async function readSelected() {
+      const file = await chooseBackup(signal);
+      if (signal.aborted || !file) return;
+      busy = 'Проверяем файл библиотеки…';
+      syncControls();
+      return readBackup(file, format.read, signal);
+    }
     try {
       requireWritable();
       const before = store.state;
@@ -297,20 +314,23 @@ export function installLibrary(editor) {
       // the user has since returned to the library.
       const navigation = new MutationObserver(() => controller.abort());
       navigation.observe(panel, {attributes:true, attributeFilter:['hidden']});
-      busy = 'Проверяем файл библиотеки…';
+      busy = 'Открываем файл библиотеки…';
       syncControls();
       let incoming;
       try {
-        // File.arrayBuffer() itself cannot be interrupted. Release the controls
-        // immediately on navigation, and reject late data before parsing it.
-        const cancelled = new Promise(resolve => controller.signal.addEventListener('abort', resolve, {once:true}));
-        incoming = await Promise.race([readBackup(file, format.read, controller.signal), cancelled]);
+        // The native picker, getFile and arrayBuffer may all finish after
+        // cancellation. Only this race owns the lock and can release it.
+        const cancelled = new Promise(resolve => signal.addEventListener('abort', () => resolve(null), {once:true}));
+        incoming = await Promise.race([readSelected(), cancelled]);
       } finally {
         navigation.disconnect();
         busy = '';
         syncControls();
+        if (!signal.aborted && fromButton && !panel.hidden && document.activeElement === document.body) {
+          ui.upload.focus({preventScroll:true});
+        }
       }
-      if (controller.signal.aborted) return;
+      if (signal.aborted || !incoming) return;
       if (editor.getPanel() !== 'library' || dialog.open || before !== store.state) {
         throw new Error('Откройте библиотеку и выберите файл ещё раз.');
       }
@@ -332,7 +352,7 @@ export function installLibrary(editor) {
         submit:() => commit(before, next, 'Формулы добавлены в библиотеку.'),
         after:() => ui.query.focus(),
       });
-    } catch (error) { if (!controller.signal.aborted) report(error); }
+    } catch (error) { if (!signal.aborted && !panel.hidden) report(error); }
   }
 
   ui.restore.onclick = async () => {
@@ -371,12 +391,7 @@ export function installLibrary(editor) {
   }
   ui.back.onclick = () => turn(-1);
   ui.forward.onclick = () => turn(1);
-  ui.upload.onclick = () => chooseBackup(ui.file, importFile).catch(report);
-  ui.file.onchange = () => {
-    const file = ui.file.files[0];
-    ui.file.value = '';
-    if (file) importFile(file);
-  };
+  ui.upload.onclick = importFile;
   ui.download.onclick = () => exportBackup(store.state.items, dialog, editor.notify).catch(report);
   editor.onChange(draft => {
     draftReady = draft.ready;
@@ -384,6 +399,7 @@ export function installLibrary(editor) {
   });
   async function load() {
     if (busy) return;
+    if (document.activeElement === ui.reload) ui.query.focus({preventScroll:true});
     busy = 'Открываем библиотеку…';
     render();
     try { return (await store.load()).mode; }

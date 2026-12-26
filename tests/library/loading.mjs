@@ -188,3 +188,46 @@ export async function noScheduler(ui) {
   assert.deepEqual(JSON.parse(await ui.download()).items,expressions(100));
   console.log('Независимый профиль и полная проверка без scheduler API OK');
 }
+
+export async function reloadFocus(ui, open, changed) {
+  const {page, find, click, press} = ui;
+  const items = expressions(3);
+  await seed(page, await encodeLibrary(items));
+  await page.reload();
+  await message(ui, /Хранится в этом профиле/);
+  const peer = await open();
+  const newer = expressions(70);
+  if (changed) newer[0].source = 'z+8';
+  else [newer[0],newer[1]] = [newer[1],newer[0]];
+  await seed(peer.page, await encodeLibrary(newer));
+
+  await ui.set('x+7');
+  await ui.library();
+  await click('.fw-search button');
+  await find('.fw-name input').fill('Изменение');
+  await press('Enter');
+  await find('.fw-error').filter({hasText:'другом окне'}).waitFor();
+  await press('Escape');
+  await pauseTimers(page);
+  await page.evaluate(pauseFirstTask);
+  await click('.fw-info button');
+  await waiting(ui);
+  const search = find('.fw-query input');
+  assert.ok(await search.evaluate(el => el === document.activeElement));
+  await press('Tab');
+  const first = find('.fw-insert').first();
+  assert.ok(await first.evaluate(el => el === document.activeElement));
+  const label = await first.getAttribute('aria-label');
+  await finish(ui);
+  await message(ui,/Хранится в этом профиле/);
+  await page.clock.resume();
+  if (changed) {
+    assert.ok(await search.evaluate(el => el === document.activeElement));
+  } else {
+    assert.equal(await find('.fw-insert:focus').getAttribute('aria-label'), label);
+    assert.ok(await find('.fw-insert').nth(1).evaluate(el => el === document.activeElement));
+  }
+  assert.equal(await ui.source(),'x+7');
+  assert.deepEqual(JSON.parse(await ui.download()).items, newer);
+  console.log('Фокус после повторного чтения списка OK', changed ? 'запись изменилась' : 'запись переместилась');
+}

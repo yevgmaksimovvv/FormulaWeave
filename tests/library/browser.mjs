@@ -5,7 +5,8 @@ import {installHost, wordAndLibrary} from './word.mjs';
 import {checkContrast} from './contrast.mjs';
 import {focusChecks} from './focus.mjs';
 import {libraryDocx} from './docx.mjs';
-import {loading, invalidProfile, concurrentLoad, interruptedImport, noScheduler} from './loading.mjs';
+import {loading, invalidProfile, concurrentLoad, interruptedImport, noScheduler, reloadFocus} from './loading.mjs';
+import {browserPicker, overlappingPickers} from './picker.mjs';
 import {saveCurrent, mixedSources, wordSelection, recoveryChecks} from './recovery.mjs';
 import {encodeLibrary} from '../../src/library/catalog.js';
 import {parseFormula} from '../../src/core/index.js';
@@ -374,3 +375,9 @@ await freshProfile(profile => run(profile, recoveryChecks, {virtual:true}));
 for (const check of [loading, invalidProfile, concurrentLoad, interruptedImport, noScheduler]) {
   await freshProfile(profile => run(profile, check, {virtual:check === invalidProfile}));
 }
+
+for (const changed of [false,true]) {
+  await freshProfile(profile => run(profile, (ui, open) => reloadFocus(ui, open, changed)));
+}
+await freshProfile(profile => run(profile, browserPicker));
+await freshProfile(profile => run(profile, overlappingPickers, {virtual:true}));
