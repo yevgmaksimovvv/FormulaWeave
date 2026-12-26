@@ -1,0 +1,198 @@
+// The main-story XML and COM objects stay in Word. The editor sees isolated
+// OMML, position labels and opaque selection / confirmation tickets.
+const stale = 'Документ или выбор изменился. Обновите список формул Word.';
+const unsupported = 'В Word можно заменить одиночную букву или цифру в аргументе дроби, корня, индекса или предела. Для другой правки откройте копию DOCX.';
+const filterKeys = ['kind', 'story', 'place', 'sectionId', 'number', 'paragraph', 'ordinal', 'table', 'row', 'column', 'objectId'];
+
+function requireValue(value, reason = stale) {
+  if (!value) throw new Error(reason);
+}
+
+function context(item) {
+  const parts = [item.section, 'абзац ' + item.paragraph];
+  if (item.table) parts.push('таблица ' + item.table, 'строка ' + item.row, 'столбец ' + item.column);
+  if (item.number) parts.push('№ ' + item.number);
+  return parts.join(' · ');
+}
+
+function inventory(reply) {
+  const sections = new Map();
+  const items = reply.items.map(item => {
+    if (!sections.has(item.sectionId)) sections.set(item.sectionId, Object.freeze({
+      id: item.sectionId, title: item.section, paragraph: Number(item.sectionId.slice(1)),
+    }));
+    return Object.freeze({
+      ...item, objectId: item.id, kind: 'formula', story: 'main', context: context(item),
+      slots: Object.freeze(item.slots.map(slot => Object.freeze({ ...slot }))),
+    });
+  });
+  const targets = reply.numbering.targets.map(target => {
+    const item = items.find(row => row.id === target.target);
+    requireValue(item?.omml);
+    return Object.freeze({ ...target, item });
+  });
+  const numbering = Object.freeze({
+    ...reply.numbering, targets: Object.freeze(targets),
+    location: reply.numbering.placement === 'below' ?
+      'Под формулой справа, в отдельном абзаце вместе с формулой на одной странице.' :
+      reply.numbering.placement === 'inline' ? 'В той же строке справа от формулы.' : '',
+  });
+  return Object.freeze({
+    items: Object.freeze(items), sections: Object.freeze([...sections.values()]), numbering,
+    fields: reply.fields, pictures: reply.pictures, embedded: reply.embedded,
+  });
+}
+
+function selectedBy(item, query) {
+  return filterKeys.every(key => query[key] == null || query[key] === '' ||
+    String(item[key] ?? '') === String(query[key]));
+}
+
+// The standalone DOCX index identifies each hit by its UTF-16 offset in
+// exactly the supplied OMML. Recheck the whole proposed delta with applyOmml
+// before exposing a confirmation, even when several T occur in one formula.
+function slotFor(item, hit) {
+  if (item.readOnly || !hit.canReplace) return null;
+  const offset = Number(hit.id.slice(hit.id.lastIndexOf('.') + 1));
+  return item.slots.find(s => s.offset === offset && item.omml[offset] === hit.matched &&
+    s.symbol === hit.matched && s.role === hit.role);
+}
+
+export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
+  let scan = null;
+  let token = null;
+  let pending = null;
+  let running = false;
+  let generation = 0;
+  let hits = new WeakMap();
+
+  function reset() {
+    generation++;
+    scan = token = pending = null;
+    hits = new WeakMap();
+  }
+
+  async function send(action, payload) {
+    requireValue(!running, 'Дождитесь ответа Word.');
+    running = true;
+    const before = generation;
+    try {
+      const result = await request('tools.' + action, payload);
+      requireValue(generation === before);
+      requireValue(result?.ok !== false, result?.error || stale);
+      return result;
+    } catch (error) {
+      reset();
+      throw error;
+    } finally {
+      running = false;
+    }
+  }
+
+  async function refresh() {
+    requireValue(!running, 'Дождитесь ответа Word.');
+    reset();
+    const reply = await send('scan', {});
+    requireValue(reply?.token && Array.isArray(reply.items));
+    scan = inventory(reply);
+    token = reply.token;
+    return scan;
+  }
+
+  function search(query = {}) {
+    requireValue(scan && !running);
+    const results = [];
+    const { shape, role, within, symbol, format, fragment, text, similar, includeSkipped } = query;
+    const math = { shape, role, within, symbol, format, fragment, text, similar, includeSkipped };
+    for (const item of scan.items) {
+      if (!item.omml || !selectedBy(item, query)) continue;
+      for (const hit of searchOmml(item.omml, math)) {
+        requireValue(results.length < 5000, 'Уточните запрос или выберите раздел. Найдено больше 5000 совпадений.');
+        const slot = slotFor(item, hit);
+        const row = Object.freeze({
+          id: item.id + '.' + hit.id, objectId: item.id, item, matched: hit.matched,
+          shape: hit.shape, role: hit.role, roles: hit.roles, canReplace: !!slot,
+          readOnly: item.readOnly || hit.readOnly || (slot ? '' : symbol ? unsupported : 'Для замены задайте точный символ.'),
+        });
+        if (slot) hits.set(row, { slot, item, hit });
+        results.push(row);
+      }
+    }
+    return Object.freeze(results);
+  }
+
+  async function prepare(selection, text) {
+    requireValue(scan && !running);
+    pending = null;
+    requireValue(Array.isArray(selection) && selection.length > 0 && selection.length <= 128,
+      'Выберите от 1 до 128 совпадений.');
+    requireValue(typeof text === 'string' && /^[A-Za-z0-9Α-ΡΣ-Ωα-ωА-Яа-яЁё]$/u.test(text),
+      'Введите одну латинскую, греческую или русскую букву либо цифру.');
+    const picks = [];
+    const groups = new Map();
+    for (const row of selection) {
+      const chosen = hits.get(row);
+      requireValue(chosen && row.matched === selection[0].matched && !picks.includes(chosen.slot.key));
+      picks.push(chosen.slot.key);
+      if (!groups.has(chosen.item)) groups.set(chosen.item, []);
+      groups.get(chosen.item).push({ target: chosen.hit, text });
+    }
+    const warnings = new Set();
+    const expected = new Map();
+    for (const [item, edits] of groups) {
+      const plan = planOmml(item.omml, edits);
+      requireValue(plan.total === edits.length && plan.changes.length === 1);
+      const { before, after } = plan.changes[0];
+      requireValue(before.mathml && after.mathml, 'Не удалось построить предпросмотр. Откройте копию DOCX.');
+      expected.set(item.id, { item, before, after, xml: applyOmml(item.omml, plan) });
+      for (const message of plan.warnings) warnings.add(message);
+    }
+
+    const reply = await send('prepare', { token, picks, text });
+    requireValue(reply?.plan && reply.count === picks.length && reply.changes?.length === expected.size);
+    const changes = reply.changes.map(change => {
+      const local = expected.get(change.target);
+      requireValue(local && change.before === local.item.omml && change.after === local.xml);
+      expected.delete(change.target);
+      return Object.freeze({ item: local.item, before: local.before, after: local.after });
+    });
+    const preview = Object.freeze({
+      total: picks.length, changes: Object.freeze(changes), warnings: Object.freeze([...warnings]),
+    });
+    pending = { preview, key: reply.plan };
+    return preview;
+  }
+
+  async function finish(action, fields, includeToken = true) {
+    requireValue(scan && !running);
+    const payload = includeToken ? { token, ...fields } : fields;
+    reset();
+    return send(action, payload);
+  }
+
+  return Object.freeze({
+    refresh, search, prepare, reset,
+    get snapshot() { return scan; },
+    async apply(preview) {
+      requireValue(pending && pending.preview === preview);
+      return finish('apply', { plan: pending.key }, false);
+    },
+    async goto(item) {
+      requireValue(scan?.items.includes(item) && item.omml);
+      return finish('goto', { target: item.id });
+    },
+    async number() {
+      requireValue(scan && !scan.numbering.addError, scan?.numbering.addError || stale);
+      return finish('number', {});
+    },
+    async reference(target) {
+      requireValue(scan?.numbering.targets.includes(target));
+      requireValue(!scan.numbering.linkError, scan.numbering.linkError);
+      return finish('reference', { target: target.target });
+    },
+    async update() {
+      requireValue(scan && !scan.numbering.updateError, scan?.numbering.updateError || stale);
+      return finish('update', {});
+    },
+  });
+}

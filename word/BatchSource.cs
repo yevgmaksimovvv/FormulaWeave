@@ -1,0 +1,262 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace FormulaWeave.Word
+{
+    // One bounded, local main-story read. No Flat OPC, field instructions,
+    // paths, other package parts or arbitrary paragraphs are held by a ticket.
+    internal sealed class BatchSource
+    {
+        private static readonly XNamespace W = BatchRules.W, M = BatchRules.M, P = BatchRules.P;
+        private const int FlatLimit = 24 * 1024 * 1024;
+        private const int MaxEquations = 512;
+        internal readonly List<BatchEntry> Items = new List<BatchEntry>();
+        internal readonly List<string> Marks = new List<string>();
+        internal string Stamp, Expected, Styles;
+        internal int FieldCount, Candidates, Pictures, Embedded;
+        internal string FieldRisk = "", NumberRisk = "";
+
+        internal static BatchSource Parse(string flat, BatchPlan plan = null)
+        {
+            BatchRules.Require(!String.IsNullOrEmpty(flat) && flat.Length <= FlatLimit, BatchRules.TooLarge);
+            var options = new XmlReaderSettings {
+                DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = FlatLimit
+            };
+            using (var input = XmlReader.Create(new StringReader(flat), options))
+            {
+                int count = 0;
+                while (input.Read())
+                    BatchRules.Require(input.Depth < 112 && ++count < 600000, BatchRules.TooLarge);
+            }
+            XElement root;
+            using (var input = XmlReader.Create(new StringReader(flat), options)) root = XElement.Load(input);
+            BatchRules.Require(root.Name == P + "package", BatchRules.Inconsistent);
+            XElement body = Part(root, "/word/document.xml", W + "document").Element(W + "body");
+            BatchRules.Require(body != null, BatchRules.Inconsistent);
+            body.Remove();
+            XElement styles = Part(root, "/word/styles.xml", W + "styles", true);
+            var result = new BatchSource {
+                Styles = styles == null ? "" : BatchRules.Hash(styles.ToString(SaveOptions.DisableFormatting))
+            };
+            // Word generates proofing marks and revision session IDs on read
+            // and after native edits. Keep explicit styles, fields and bookmarks.
+            body.Descendants().Where(n => n.Name == W + "proofErr" || n.Name == W + "lastRenderedPageBreak").Remove();
+            body.DescendantsAndSelf().Attributes().Where(a => a.Name.Namespace == W &&
+                a.Name.LocalName.StartsWith("rsid", StringComparison.Ordinal)).Remove();
+            XNamespace w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
+            body.DescendantsAndSelf().Attributes(w14 + "textId").Remove();
+            result.Stamp = BatchRules.Hash(body.ToString(SaveOptions.DisableFormatting));
+            result.Inventory(body, styles);
+            if (plan != null)
+            {
+                var maths = body.Descendants(M + "oMath").Where(InStory).ToList();
+                foreach (var pick in plan.Picks)
+                {
+                    BatchRules.Require(pick.Ordinal <= maths.Count, BatchRules.Stale);
+                    var leaf = maths[pick.Ordinal - 1].Descendants(M + "t").ElementAtOrDefault(pick.Leaf);
+                    BatchRules.Require(leaf != null && leaf.Value == pick.Value, BatchRules.Stale);
+                    leaf.Value = plan.Text;
+                }
+                result.Expected = BatchRules.Hash(body.ToString(SaveOptions.DisableFormatting));
+            }
+            return result;
+        }
+
+        private static XElement Part(XElement root, string name, XName kind, bool optional = false)
+        {
+            var parts = root.Elements(P + "part").Where(e => (string)e.Attribute(P + "name") == name).ToList();
+            if (optional && parts.Count == 0) return null;
+            BatchRules.Require(parts.Count == 1, BatchRules.Inconsistent);
+            var payload = parts[0].Elements(P + "xmlData").Elements(kind).ToList();
+            BatchRules.Require(payload.Count == 1, BatchRules.Inconsistent);
+            return payload[0];
+        }
+
+        private static bool InStory(XElement el)
+        {
+            return !el.Ancestors(W + "txbxContent").Any();
+        }
+
+        private static string Value(XElement el)
+        {
+            return el == null ? null : (string)el.Attribute(W + "val");
+        }
+
+        private static bool Heading(XElement p, Dictionary<string, XElement> styles)
+        {
+            var props = p.Element(W + "pPr");
+            string id = null;
+            for (int i = 0; i < 16 && props != null; ++i)
+            {
+                int level;
+                if (Int32.TryParse(Value(props.Element(W + "outlineLvl")), out level))
+                    return level >= 0 && level <= 8;
+                if (i == 0) id = Value(props.Element(W + "pStyle"));
+                XElement style;
+                if (id == null || !styles.TryGetValue(id, out style)) break;
+                id = Value(style.Element(W + "basedOn"));
+                props = style.Element(W + "pPr") ?? new XElement(W + "pPr");
+            }
+            return false;
+        }
+
+        private static string Title(XElement p, int paragraph)
+        {
+            // Only plain, visible heading runs are useful in the list. Never
+            // include field results, hyperlinks, revision text or other prose.
+            string fallback = "Заголовок в абзаце " + paragraph;
+            if (p.Elements().Any(n => n.Name != W + "pPr" && n.Name != W + "r" &&
+                    n.Name != W + "bookmarkStart" && n.Name != W + "bookmarkEnd") ||
+                p.Descendants().Any(n => n.Name == W + "vanish" || n.Name == W + "webHidden" ||
+                    n.Name == W + "specVanish" || n.Name == W + "fldChar" || n.Name == W + "instrText")) return fallback;
+            string text = String.Concat(p.Elements(W + "r").Elements(W + "t").Select(n => n.Value)).Trim();
+            if (text.Length == 0 || text.Any(Char.IsControl)) return fallback;
+            if (text.Length <= 80) return text;
+            return text.Substring(0, Char.IsHighSurrogate(text[79]) ? 79 : 80) + "…";
+        }
+
+        private static bool SafeAncestor(XElement element)
+        {
+            return element.Ancestors().All(n => n.Name == W + "body" || n.Name == W + "tbl" ||
+                n.Name == W + "tr" || n.Name == W + "tc" || n.Name == W + "p" || n.Name == M + "oMathPara");
+        }
+
+        private void Instruction(string code)
+        {
+            FieldCount++;
+            BatchRules.Require(FieldCount <= 4096, BatchRules.TooLarge);
+            if (Regex.IsMatch(code, @"^\s*(?:DDE(?:AUTO)?|INCLUDETEXT|INCLUDEPICTURE|LINK|DATABASE)\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                FieldRisk = "В документе есть поля обращения к внешним данным. Запись недоступна.";
+            if (NumberBook.Reserved(code)) Candidates++;
+        }
+
+        private HashSet<XElement> InspectFields(XElement body)
+        {
+            var unsafeItems = new HashSet<XElement>();
+            var stack = new Stack<StringBuilder>();
+            foreach (var node in body.Descendants().Where(InStory))
+            {
+                if (node.Name == W + "bookmarkStart")
+                {
+                    string name = (string)node.Attribute(W + "name");
+                    if (NumberBook.OwnName(name))
+                    {
+                        BatchRules.Require(Marks.Count < 1024, BatchRules.TooLarge);
+                        if (stack.Count != 0 || !SafeAncestor(node)) NumberRisk = NumberBook.Invalid;
+                        Marks.Add(name);
+                    }
+                }
+                else if (node.Name == W + "fldSimple") Instruction((string)node.Attribute(W + "instr") ?? "");
+                else if (node.Name == W + "fldChar")
+                {
+                    string part = (string)node.Attribute(W + "fldCharType");
+                    if (part == "begin")
+                    {
+                        BatchRules.Require(stack.Count < 32, BatchRules.TooLarge);
+                        stack.Push(new StringBuilder());
+                    }
+                    else if (part == "end" && stack.Count > 0) Instruction(stack.Pop().ToString());
+                    else if (part != "separate" || stack.Count == 0) FieldRisk = BatchRules.Inconsistent;
+                }
+                else if (node.Name == W + "instrText")
+                {
+                    if (stack.Count == 0) FieldRisk = BatchRules.Inconsistent;
+                    else
+                    {
+                        var buffer = stack.Peek();
+                        BatchRules.Require(buffer.Length + node.Value.Length <= 65536, BatchRules.TooLarge);
+                        buffer.Append(node.Value);
+                    }
+                }
+                else if (node.Name == M + "oMath" && stack.Count != 0) unsafeItems.Add(node);
+                else if (node.Name == W + "drawing" || node.Name == W + "pict") Pictures++;
+                else if (node.Name == W + "object") Embedded++;
+                else if (node.Name == W + "permStart" || node.Name == W + "permEnd" ||
+                    node.Name == W + "ins" || node.Name == W + "del" || node.Name == W + "moveTo" ||
+                    node.Name == W + "moveFrom") FieldRisk = BatchRules.Protected;
+            }
+            if (stack.Count > 0) FieldRisk = BatchRules.Inconsistent;
+            return unsafeItems;
+        }
+
+        private static string PrintedNumber(XElement p)
+        {
+            string text = String.Concat(p.Descendants(W + "t").Where(InStory).Select(t => t.Value));
+            var match = Regex.Match(text, @"\(([0-9]{1,9}(?:[-.][0-9]{1,9}){0,4})\)\s*\z");
+            return match.Success ? match.Groups[1].Value : null;
+        }
+
+        private void Inventory(XElement body, XElement styles)
+        {
+            var byId = new Dictionary<string, XElement>();
+            if (styles != null)
+                foreach (var style in styles.Elements(W + "style"))
+                {
+                    string id = (string)style.Attribute(W + "styleId");
+                    if (!String.IsNullOrEmpty(id)) byId[id] = style;
+                }
+            var underField = InspectFields(body);
+            var tables = body.Descendants(W + "tbl").Where(InStory).ToList();
+            var paragraphs = body.Descendants(W + "p").Where(InStory).ToList();
+            string title = "Основной текст", section = "s1";
+            bool boundary = false;
+            int volume = 0;
+            for (int i = 0; i < paragraphs.Count; i++)
+            {
+                var p = paragraphs[i];
+                var table = p.Ancestors(W + "tbl").FirstOrDefault();
+                bool heading = table == null && SafeAncestor(p) && Heading(p, byId);
+                if (heading || boundary)
+                {
+                    section = "s" + (i + 1);
+                    title = heading ? Title(p, i + 1) : "Раздел в абзаце " + (i + 1);
+                }
+                boundary = p.Elements(W + "pPr").Elements(W + "sectPr").Any();
+                var maths = p.Descendants(M + "oMath").Where(InStory).ToList();
+                foreach (var raw in maths)
+                {
+                    BatchRules.Require(Items.Count < MaxEquations, BatchRules.TooLarge);
+                    var entry = new BatchEntry {
+                        Ordinal = Items.Count + 1, Paragraph = i + 1, Section = title, SectionId = section,
+                        Display = raw.Parent.Name == M + "oMathPara",
+                        Number = maths.Count == 1 ? PrintedNumber(p) : null
+                    };
+                    Items.Add(entry);
+                    if (table != null)
+                    {
+                        var row = p.Ancestors(W + "tr").FirstOrDefault();
+                        var cell = p.Ancestors(W + "tc").FirstOrDefault();
+                        entry.Table = tables.IndexOf(table) + 1;
+                        if (row != null) entry.Row = row.ElementsBeforeSelf(W + "tr").Count() + 1;
+                        if (cell != null) entry.Column = cell.ElementsBeforeSelf(W + "tc").Count() + 1;
+                    }
+                    if (!SafeAncestor(raw) || underField.Contains(raw))
+                    {
+                        entry.Omit(BatchRules.Restricted);
+                        continue;
+                    }
+                    entry.CanNumber = !heading && !boundary && maths.Count == 1 && entry.Number == null &&
+                        !p.Descendants().Any(n => n.Name == W + "fldSimple" || n.Name == W + "fldChar" ||
+                            n.Name == W + "hyperlink" || n.Name == W + "sdt" || n.Name == W + "numPr");
+                    if (entry.Display && i + 1 < paragraphs.Count &&
+                        !paragraphs[i + 1].Descendants(M + "oMath").Any() && PrintedNumber(paragraphs[i + 1]) != null)
+                    {
+                        entry.Number = PrintedNumber(paragraphs[i + 1]);
+                        entry.CanNumber = false;
+                    }
+                    entry.ReadMath(raw);
+                    volume += entry.Omml == null ? 0 : entry.Omml.Length;
+                    BatchRules.Require(volume <= 1024 * 1024, BatchRules.TooLarge);
+                }
+            }
+            BatchRules.Require(Items.Count == body.Descendants(M + "oMath").Count(InStory), BatchRules.Inconsistent);
+        }
+    }
+}
