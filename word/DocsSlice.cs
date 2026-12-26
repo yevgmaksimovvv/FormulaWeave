@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Xml;
@@ -80,24 +81,28 @@ namespace FormulaWeave.Word
                 bool retain = keep;
                 if (seen != null)
                 {
-                    // При экранировании части имени JSON-ридер переносит ключ
-                    // в атрибут item. Не допускаем второй вариант того же поля.
+                    // JSON-ридер переносит экранированное имя в атрибут item.
+                    // Сравниваем уже декодированные имена в пределах объекта.
                     if (reader.NamespaceURI == "item") key = reader.GetAttribute("item");
                     retain = keep && (reply ? Reply : Fields).Contains(key);
                     if (!seen.Add(key))
                     {
-                        // Повтор служебного поля также делает объект неоднозначным.
-                        // Можно распознать его границы для отказа, но нельзя вставить.
-                        Require(!retain);
+                        // Повторы в стилях не мешают узнать границы выделения.
+                        // Для отказа их проверяем после чтения dsl_spacers.
+                        Require(!reply);
                         duplicate = true;
                     }
                     Require(!reply || retain);
-                    Require(!retain || reader.NamespaceURI == "");
+                    Require(!retain || reader.NamespaceURI == "" || !reply && reader.NamespaceURI == "item");
                 }
                 else Require(key == "item" && reader.NamespaceURI == "" && !reply);
                 if (reply) Require(reader.GetAttribute("type") == "string");
                 var child = Read(reader, reply, retain, ref remaining, ref duplicate);
-                if (retain) result.Add(child);
+                if (retain)
+                {
+                    if (seen != null) child.Name = key; // только имя из разрешённого набора
+                    result.Add(child);
+                }
             }
             reader.ReadEndElement();
             return result;
@@ -107,7 +112,9 @@ namespace FormulaWeave.Word
         {
             Require((string)parent.Attribute("type") == "object");
             var child = parent.Element(name);
-            Require(child != null && (string)child.Attribute("type") == type);
+            // При повторе data, resolved или dsl_spacers границы уже неоднозначны.
+            // Нельзя выбирать первое или последнее из конкурирующих значений.
+            Require(child != null && !child.ElementsAfterSelf(name).Any() && (string)child.Attribute("type") == type);
             return child;
         }
     }

@@ -24,7 +24,7 @@ namespace FormulaWeave.Tests
             }
             internal string Payload = Input, Value;
             internal int Reads, Writes;
-            internal bool Blocked;
+            internal bool Blocked, IgnoredWrite;
             internal MemoryClipboard() { Sequence = 15; }
             public bool Read(out string payload, out uint sequence)
             {
@@ -37,6 +37,7 @@ namespace FormulaWeave.Tests
             {
                 if (BeforeWrite != null) BeforeWrite();
                 if (Blocked || !current() || sequence != Sequence) return false;
+                if (IgnoredWrite) return true;
                 Writes++;
                 Value = formula;
                 Sequence++;
@@ -269,6 +270,11 @@ namespace FormulaWeave.Tests
                 test.Exchange.Receive(test.Response("matrix", "decline"));
                 Check(test.Exchange.Begin(true) && test.Clipboard.Reads == 0 &&
                     !test.Exchange.Waiting && test.Exchange.Advice != null, "old clipboard still guarded after refusal");
+                // Один только Ctrl+C не доказывает, что Word смог обновить буфер.
+                test.App.ActiveDocument.Range(1, 3).Select();
+                Check(!test.Exchange.Begin(false) && test.Exchange.GuardingCopy, "ordinary retry allowed, still guarded");
+                Check(test.Exchange.Begin(true) && test.Clipboard.Reads == 0 && !test.Exchange.Waiting &&
+                    test.Exchange.Advice != null, "unsuccessful ordinary copy cannot re-enable stale paste");
                 test.Clipboard.Sequence++;
                 test.Clipboard.Payload = null;
                 Check(!test.Exchange.Begin(true) && test.Exchange.Advice == null, "new external text passes");
@@ -290,16 +296,45 @@ namespace FormulaWeave.Tests
             Check(blocked.Exchange.Begin(true) && blocked.Clipboard.Reads == 0, "failed write cannot expose prior text");
             blocked.Clipboard.Blocked = false;
             blocked.App.ActiveDocument.Range(1, 3).Select();
-            Check(!blocked.Exchange.Begin(false) && !blocked.Exchange.GuardingCopy, "ordinary copy remains available");
+            Check(!blocked.Exchange.Begin(false) && blocked.Exchange.GuardingCopy, "ordinary copy remains available");
             blocked.Clipboard.Payload = null;
+            uint previousVersion = blocked.Clipboard.Sequence;
+            blocked.Clipboard.Sequence = 0;
+            Check(blocked.Exchange.Begin(true) && blocked.Exchange.GuardingCopy, "unknown version does not release guard");
+            blocked.Clipboard.Sequence = previousVersion;
+            Check(blocked.Exchange.Begin(true) && blocked.Clipboard.Reads == 0, "busy clipboard still holds old data");
+            blocked.Clipboard.Sequence++;
             Check(!blocked.Exchange.Begin(true), "ordinary paste after ordinary copy");
+
+            var unchanged = new ExchangeCase(true);
+            unchanged.Clipboard.IgnoredWrite = true;
+            Check(unchanged.Exchange.Begin(false), "pending before unconfirmed write");
+            unchanged.Exchange.Receive(unchanged.Response(Latex));
+            Check(unchanged.Exchange.GuardingCopy && unchanged.Exchange.Advice != null &&
+                unchanged.Exchange.Begin(true) && unchanged.Clipboard.Reads == 0,
+                "write result without new version does not prove a new copy");
+            unchanged.Exchange.Stop();
+            Check(!unchanged.Exchange.GuardingCopy && !unchanged.Exchange.Begin(true),
+                "explicit off releases guard even without a new clipboard version");
+
+            var superseded = new ExchangeCase(true);
+            Check(superseded.Exchange.Begin(false), "pending copy before an ordinary retry");
+            string obsolete = superseded.Response(Latex);
+            superseded.App.ActiveDocument.Range(1, 3).Select();
+            Check(!superseded.Exchange.Begin(false), "ordinary retry while pending");
+            superseded.Exchange.Receive(obsolete);
+            Check(superseded.Exchange.Begin(true) && superseded.Clipboard.Reads == 0 &&
+                superseded.Clipboard.Writes == 0, "failed retry keeps prior data guarded and previous response cancelled");
 
             var timeout = new ExchangeCase(true);
             Check(timeout.Exchange.Begin(false), "pending before channel failure");
             timeout.Exchange.Disconnect("Нет связи.");
             Check(!timeout.Exchange.Ready && timeout.Exchange.Begin(true) && timeout.Clipboard.Reads == 0 &&
                 timeout.Exchange.Advice != null, "timeout protects original clipboard");
-            Check(!timeout.Exchange.Begin(false) && !timeout.Exchange.Begin(true), "new ordinary copy after timeout");
+            Check(!timeout.Exchange.Begin(false) && timeout.Exchange.Begin(true) && timeout.Clipboard.Reads == 0,
+                "timeout and unsuccessful ordinary copy protect old data");
+            timeout.Clipboard.Sequence++;
+            Check(!timeout.Exchange.Begin(true) && !timeout.Exchange.GuardingCopy, "new ordinary copy after timeout");
 
             var external = new ExchangeCase(true);
             Check(external.Exchange.Begin(false), "pending before external copy");
@@ -464,6 +499,52 @@ namespace FormulaWeave.Tests
             Check((int)f.Commands[0][0] == 1 && (string)f.Commands[0][1] == "\\frac", "known command");
             Check(DocsSlice.Read(Plain, out structured).Commands.Count == 0 && !structured, "simple expression");
             Check(DocsSlice.Read(WordText, out structured) == null && !structured, "normal selection");
+            foreach (string ambiguous in new[] {
+                Input.Replace(@"{""data""", @"{""data"":""{}"",""data"""),
+                Input.Replace(@"{\""resolved\""" , @"{\""resolved\"":{},\""resolved\"""),
+                Input.Replace(@"\""dsl_spacers\"":", @"\""dsl_spacers\"":\""ordinary\"",\""dsl_spacers\"":")
+            })
+            {
+                bool refused = false;
+                try { DocsSlice.Read(ambiguous, out structured); }
+                catch (InvalidDataException) { refused = true; }
+                Check(refused && !structured, "ambiguous bounds cannot identify a single formula");
+                var test = new ExchangeCase(true);
+                test.Clipboard.Payload = ambiguous;
+                Check(!test.Exchange.Begin(true) && !test.Exchange.Waiting && test.Exchange.Advice == null,
+                    "ambiguous selection is not claimed");
+            }
+            foreach (string duplicate in new[] {
+                Input.Replace(@"\""eqfs_c\"":", @"\""eqfs_c\"":null,\""eqfs_c\"":"),
+                Input.Replace(@"\""stsl_type\"":", @"\""stsl_type\"":\""other\"",\""stsl_type\"":"),
+                Input.Replace(@"\""stsl_styles\"":", @"\""stsl_styles\"":[],\""stsl_styles\"":"),
+                Input.Replace(@"\""dsl_styleslices\"":", @"\""dsl_styleslices\"":[],\""dsl_styleslices\"":"),
+                Input.Replace(@"\""eqfs_c\"":", @"\""eqfs_\\u0063\"":null,\""eqfs_c\"":"),
+                Input.Replace(@"\""stsl_type\"":", @"\""stsl_type\"":null,\""stsl_\\u0074ype\"":")
+            })
+            {
+                bool refused = false;
+                try { DocsSlice.Read(duplicate, out structured); }
+                catch (InvalidDataException) { refused = true; }
+                Check(refused && structured, "duplicate style must retain single equation boundaries");
+                var test = new ExchangeCase(true);
+                var original = test.App.ActiveDocument.Package;
+                test.Clipboard.Payload = duplicate;
+                Check(test.Exchange.Begin(true) && !test.Exchange.Waiting &&
+                    test.Exchange.Status == DocsExchange.NotPasted && !String.IsNullOrEmpty(test.Exchange.Advice) &&
+                    test.App.ActiveDocument.Writes == 0 && test.App.ActiveDocument.Package == original &&
+                    test.App.UndoRecord.Starts == 0, "duplicate style cannot be pasted as flattened text");
+                foreach (string other in new[] {
+                    duplicate.Replace(@"\\u001a", @"text\\u001a"),
+                    duplicate.Replace(@"\\u001e", @"\\u001e\\u001az\\u001e"),
+                    duplicate.Replace(@"\\u001a\\u0019b\\u001d4\\u001b\\u001e", "ordinary")
+                })
+                {
+                    test.Clipboard.Payload = other;
+                    Check(!test.Exchange.Begin(true) && !test.Exchange.Waiting && test.Exchange.Advice == null,
+                        "ordinary or mixed selection with duplicate styles still belongs to Word");
+                }
+            }
             foreach (string duplicate in new[] {
                 Input.Replace(@"{""data""", @"{""meta"":1,""meta"":2,""data"""),
                 Input.Replace(@"{""data""", @"{""meta"":1,""m\u0065ta"":2,""data"""),

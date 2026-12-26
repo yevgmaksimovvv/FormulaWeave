@@ -110,7 +110,7 @@ namespace FormulaWeave.Word
                 target.SelectionEnd == target.End && target.Start < target.End;
         }
 
-        private bool PreventOldPaste()
+        private bool PreviousClipboard()
         {
             if (!GuardingCopy) return false;
             uint now;
@@ -121,10 +121,6 @@ namespace FormulaWeave.Word
                 guardedSequence = 0;
                 return false;
             }
-            bool copying = pending != null && !pending.Paste || applying != null && !applying.Paste;
-            Reject(true, copying ?
-                "Копирование ещё идёт. Дождитесь сообщения «Скопировано для Google Docs» и повторите Ctrl+V." :
-                "В буфере прежние данные. Скопируйте нужную формулу заново или выключите «Обмен с Docs».");
             return true;
         }
 
@@ -132,11 +128,23 @@ namespace FormulaWeave.Word
         {
             // Сначала проверяем только номер буфера. Ранний Ctrl+V не должен
             // отменить незавершённое копирование или прочитать старый объект.
-            if (paste && PreventOldPaste()) return true;
-            if (!paste) guardedSequence = 0;
+            // Повторный Ctrl+C разрешён, но сама команда ещё не означает,
+            // что Word смог записать новые данные в буфер.
+            if (PreviousClipboard() && paste)
+            {
+                bool copying = pending != null && !pending.Paste || applying != null && !applying.Paste;
+                Reject(true, copying ?
+                    "Копирование ещё идёт. Дождитесь сообщения «Скопировано для Google Docs» и повторите Ctrl+V." :
+                    "В буфере прежние данные. Скопируйте нужную формулу заново или выключите «Обмен с Docs».");
+                return true;
+            }
             if (!Ready)
             {
-                if (stopped) { Status = "Обмен выключен"; Advice = null; }
+                if (stopped)
+                {
+                    Status = GuardingCopy ? "Нет связи. Включите обмен заново." : "Обмен выключен";
+                    Advice = null;
+                }
                 return false;
             }
             int order = ++generation;
@@ -271,9 +279,8 @@ namespace FormulaWeave.Word
                         Reject(false, Stale, clipboard.Sequence == command.Sequence);
                         return;
                     }
-                    if (clipboard.Write(command.Sequence, value, () => Current(command)))
+                    if (clipboard.Write(command.Sequence, value, () => Current(command)) && !PreviousClipboard())
                     {
-                        guardedSequence = 0;
                         Status = "Скопировано для Google Docs";
                     }
                     else Reject(false, "Windows не подтвердила запись. Повторите копирование.", false);
