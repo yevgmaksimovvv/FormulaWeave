@@ -112,7 +112,15 @@ export function createEditor() {
   window.addEventListener('resize',resize);
   document.fonts.ready.then(resize);
 
+  function updateWarningFocus() {
+    const box=$('warning');
+    if(box.clientHeight>0 && box.scrollHeight>box.clientHeight) box.tabIndex=0;
+    else box.removeAttribute('tabindex');
+  }
+  // Ширина меняется и при возвращении с другой панели, без события input.
+  new ResizeObserver(updateWarningFocus).observe($('warning'));
   function showWarning() {
+    updateWarningFocus();
     const box=$('warning');
     if(box.hidden || ![field,source].includes(document.activeElement)) return;
     if(box.getBoundingClientRect().bottom+10>window.innerHeight) box.scrollIntoView({block:'nearest'});
@@ -164,8 +172,10 @@ export function createEditor() {
     toggle($('sourceOptions'),'hidden',!saved && !reinterpret);
     const box=$('warning');
     toggle(box,'hidden',!warning);
+    if(box.textContent!==warning) box.scrollTop=0;
     text(box,warning);
     toggle(box,'className',statusKind);
+    if(!warning) box.removeAttribute('tabindex');
     const status=$('status');
     if(status.className!==statusKind || status.dataset.count!==String(slots)) {
       status.dataset.count=String(slots);
