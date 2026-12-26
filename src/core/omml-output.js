@@ -108,7 +108,7 @@ export function writeOMML(tree, warn) {
         const pr = node.notation === 'cancel' ? tag('borderBoxPr', strike.map(flag).join('')) : '';
         return tag('borderBox', pr + body());
       }
-      case 'style': return write(node.body, { variant: node.variant ?? face.variant, color: node.color ?? face.color });
+      case 'style': return write(node.body, { ...face, variant: node.variant ?? face.variant, color: node.color ?? face.color });
     }
   }
   return `<m:oMath xmlns:m="${office}" xmlns:w="${word}">${write(tree, {})}</m:oMath>`;

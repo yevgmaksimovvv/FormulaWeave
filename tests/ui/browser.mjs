@@ -152,6 +152,59 @@ async function docsClipboard(browser,virtual) {
   await finish();
 }
 
+async function warningOverflow(browser,virtual) {
+  const {page,id,fill,press,focused,setTarget,shot,finish,mode}=await browserPage(
+    browser,320,680,1,virtual,null,virtual?'warning-host':'warning-file');
+  const message=id('warning');
+  await setTarget('word');
+  await id('format').selectOption('latex');
+  await fill(String.raw`\sum_{\substack{i=1\\i\ne k}}^{n}a_i`);
+  await press('Alt+1');
+  await page.waitForFunction(()=>{
+    const box=document.getElementById('warning');
+    return box.clientHeight>0 && box.scrollHeight>box.clientHeight;
+  });
+  assert.equal(await message.getAttribute('role'),'alert');
+  await inspectAccessibility(page,mode+'-overflow');
+  const waitForTab=enabled=>page.waitForFunction(enabled=>{
+    const box=document.getElementById('warning');
+    return enabled ? box.tabIndex===0 && box.scrollHeight>box.clientHeight && box.clientHeight>0 :
+      !box.hasAttribute('tabindex') && box.scrollHeight<=box.clientHeight;
+  },enabled);
+  await waitForTab(true);
+  await press('Alt+2','Tab');
+  assert.equal(await focused(),'warning');
+  assert.match(await message.evaluate(box=>getComputedStyle(box).outline),/solid/);
+  assert.equal(await message.evaluate(box=>box.scrollTop),0);
+  await shot('focused');
+  await press('End');
+  await page.waitForFunction(()=>{
+    const box=document.getElementById('warning');
+    return box.scrollTop+box.clientHeight>=box.scrollHeight-1;
+  });
+  await press('Shift+Tab');
+  assert.equal(await focused(),'source');
+  await page.setViewportSize({width:1440,height:900});
+  await waitForTab(false);
+  await page.locator('#navigation [aria-controls="docx"]').click();
+  await page.setViewportSize({width:320,height:680});
+  await waitForTab(false);
+  await page.locator('#navigation [aria-controls="editorPanel"]').click();
+  await waitForTab(true);
+  await press('Alt+2','Tab');
+  assert.equal(await focused(),'warning');
+  await press('End');
+  await page.waitForFunction(()=>document.getElementById('warning').scrollTop>0);
+  await fill(String.raw`\begin{matrix}1&2\\3&\end{matrix}`);
+  await waitForTab(false);
+  assert.match(await message.innerText(),/пустые ячейки/);
+  assert.equal(await message.evaluate(box=>box.scrollTop),0);
+  await fill('x+1');
+  assert.ok(await message.isHidden());
+  await waitForTab(false);
+  await finish();
+}
+
 async function editing(browser,width,height,dpr,virtual) {
   const {page,id,click,button,press,source,value,fill,writes,setTarget,focused,shot,paste,observe,finish,mode}
     =await browserPage(browser,width,height,dpr,virtual);
@@ -357,6 +410,8 @@ if(evidence) await mkdir(evidence,{recursive:true});
 const browser=await chromium.launch({headless:true});
 report.browser=browser.version();
 try {
+  await warningOverflow(browser,false);
+  await warningOverflow(browser,true);
   await docsClipboard(browser,false);
   await docsClipboard(browser,true);
   await semantics(browser,browserPage,320,640);

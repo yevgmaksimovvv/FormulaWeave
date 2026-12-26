@@ -444,12 +444,22 @@ dialog header {gap:8px;margin-bottom:16px}
 #sourceOptions button,#original {min-width:0;min-height:32px;padding:4px 7px;color:var(--accent-strong);font-size:13px;font-weight:510}
 #warning {overflow-wrap:anywhere;white-space:pre-line}
 #warning.notice {max-height:105px;overflow-y:auto}
-#notification {
-  z-index:20;position:fixed;inset:10px 12px auto;margin:auto;pointer-events:none;
-  width:fit-content;max-width:min(570px,calc(100% - 24px));
-  padding:12px 17px;border-radius:10px;background:#232d46;color:white;
-  box-shadow:0 8px 26px #1521412b;font-size:14px;overflow-wrap:anywhere;
+#warning[tabindex="0"]:focus-visible {outline:3px solid var(--focus);outline-offset:3px;border-radius:4px;background:#fff8e9}
+#notice-frame {
+  z-index:20;position:fixed;top:8px;left:8px;pointer-events:none;
+  width:max-content;max-width:min(570px,calc(100% - 16px));
 }
+#notice-frame:has(#notification[hidden]) {display:none}
+#notification {
+  padding:10px 42px 10px 15px;border-radius:10px;background:#232d46;color:white;
+  box-shadow:0 8px 26px #1521412b;font-size:14px;overflow-wrap:anywhere;
+  min-height:40px;line-height:20px;overflow-y:auto;scrollbar-width:thin;
+}
+#notification[tabindex] {pointer-events:auto}
+#notice-dismiss {pointer-events:auto;position:absolute;right:5px;top:4px;min-width:32px;min-height:32px;padding:0;color:white}
+#notice-dismiss:hover {background:#ffffff24;color:white}
+#notice-dismiss:focus-visible {outline:2px solid white;outline-offset:-3px}
+#notice-dismiss .icon {width:17px;height:17px}
 #notification.error {background:#912e1b}
 #notification.warning {background:#794709}
 #notification.success {background:#106852}
@@ -490,7 +500,7 @@ dialog header {gap:8px;margin-bottom:16px}
   .picker.format select {max-width:144px}
   .meta button,.tool-actions button {min-height:36px}
   .tool-actions button {min-width:33px;padding:0 6px}
-  #notification {top:8px;right:76px;max-width:calc(100% - 88px);font-size:13px}
+  #notification {font-size:13px}
 }
 @media (max-width:355px) {
   .tabs {gap:9px}

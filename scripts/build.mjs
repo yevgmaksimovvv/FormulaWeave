@@ -51,11 +51,13 @@ await Promise.all([
   // Git can check out templates with CRLF on Windows. Emit the same bytes
   // on every platform so release checksums do not depend on checkout settings.
   ...['index.html', 'app.css'].map(async name => {
-    const source = await readFile(root + 'src/ui/' + name, 'utf8');
+    let source = await readFile(root + 'src/ui/' + name, 'utf8');
+    if (name === 'app.css') source += '\n' + await readFile(root + 'src/docx/panel.css', 'utf8');
     await writeFile(out + name, source.replaceAll('\r\n', '\n'));
   }),
   copyFile(mathlive + 'LICENSE.txt', out + 'licenses/MathLive.txt'),
   copyFile(root + 'node_modules/@xmldom/xmldom/LICENSE', out + 'licenses/xmldom.txt'),
+  copyFile(root + 'node_modules/fflate/LICENSE', out + 'licenses/fflate.txt'),
   copyFile(golos + 'LICENSE', out + 'licenses/Golos-OFL-1.1.txt'),
   writeFile(out + 'licenses/KaTeX.txt', fontCredits(mathlive + 'fonts')),
 ]);
