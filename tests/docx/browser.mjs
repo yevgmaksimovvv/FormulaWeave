@@ -414,24 +414,83 @@ async function hostPicker() {
   await done('Модель диалога WebView2, отмена и запрет перезаписи');
 }
 
+async function checkWidth(page, width, dpr, state) {
+  const height = width < 761 ? 700 : 800;
+  await page.setViewportSize({ width, height });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const stats = await page.evaluate(() => ({
+    width: document.documentElement.scrollWidth,
+    viewport: document.documentElement.clientWidth,
+    overflow: [...document.querySelectorAll('#docx button,#docx input,#docx select,#docx .dw-math')].filter(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.width && (rect.left < -1 || rect.right > document.documentElement.clientWidth + 1);
+    }).map(el => el.id || el.className),
+  }));
+  assert.equal(stats.width, stats.viewport, `${state} · Горизонтальная прокрутка при ширине ${width}`);
+  assert.deepEqual(stats.overflow, [], `${state} · Положение элементов при ширине ${width}`);
+  report.widths.push({ width, height, dpr, state });
+}
+
+async function activeDraft() {
+  const { page, nav, dw, click, snapshot, done } = await start(360, 700);
+  const widths = [320, 360, 390, 391, 394, 420, 480, 539, 540, 541, 560, 600, 601, 760, 761];
+  await nav('editor');
+  const source = page.locator('#source');
+  await source.fill('x+1');
+  await source.selectText();
+  await nav('docx');
+  await click('demo');
+  const single = page.getByRole('button', { name: 'Формула из редактора', exact: true });
+  assert.equal(await single.isVisible(), true);
+  await single.focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'dw-open');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'dw-save');
+  await dw('all').focus();
+  await page.keyboard.press('Space');
+  assert.equal(await dw('apply').isEnabled(), true);
+  for (const width of widths) {
+    await checkWidth(page, width, 1, 'Непустой черновик');
+    if (width === 360) await snapshot('draft-360');
+  }
+  await checkWidth(page, 360, 1, 'Смена режима');
+  await page.getByRole('button', { name: 'Текст', exact: true }).click();
+  const query = page.getByRole('textbox', { name: 'Часть текста', exact: true });
+  await query.fill('T');
+  await query.selectText();
+  assert.equal(await query.evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd)), 'T');
+  assert.equal(await page.getByRole('combobox', { name: 'Позиция в формуле' }).inputValue(), 'denominator');
+  assert.equal(await dw('apply').isVisible(), false);
+  assert.equal(await dw('all').isVisible(), false);
+  assert.equal(await dw('save').isEnabled(), true);
+  for (const width of widths) {
+    await checkWidth(page, width, 1, 'Поиск по тексту');
+    if (width === 560) await snapshot('draft-text-560');
+  }
+  await checkWidth(page, 320, 1, 'Перед правкой');
+  await page.getByRole('button', { name: 'Открыть в редакторе. Формула (1)', exact: true }).click();
+  await source.fill('a+b');
+  await click('return');
+  await dw('dialog').waitFor();
+  await checkWidth(page, 320, 1, 'Подтверждение');
+  await click('confirm');
+  await page.waitForFunction(() => document.activeElement.id === 'dw-save');
+  assert.equal(await single.isVisible(), true);
+  assert.equal(await dw('undo').isEnabled(), true);
+  for (const width of widths) {
+    await checkWidth(page, width, 1, 'Возврат из редактора');
+    if (width === 320) await snapshot('draft-return-320');
+  }
+  await done('Непустой черновик, поиск по тексту и возврат из редактора на узком экране');
+}
+
 async function responsive(dpr) {
   const { page, dw, click, snapshot, done } = await start(320, 640, dpr);
   await click('demo');
   await click('all');
   for (const width of dpr === 2 ? [320, 420, 640] : [320, 360, 390, 540, 541, 680, 760, 761, 880, 960, 1024, 1280, 1440]) {
-    const height = width < 761 ? 700 : 800;
-    await page.setViewportSize({ width, height });
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const stats = await page.evaluate(() => ({
-      width: document.documentElement.scrollWidth,
-      overflow: [...document.querySelectorAll('#docx button,#docx input,#docx select,#docx .dw-math')].filter(el => {
-        const rect = el.getBoundingClientRect();
-        return rect.width && (rect.left < -1 || rect.right > innerWidth + 1);
-      }).map(el => el.id || el.className),
-    }));
-    assert.equal(stats.width, width, 'Горизонтальная прокрутка при ширине ' + width);
-    assert.deepEqual(stats.overflow, [], 'Положение элементов при ширине ' + width);
-    report.widths.push({ width, height, dpr });
+    await checkWidth(page, width, dpr, 'Образец');
     if ([320, 640, 760, 960, 1440].includes(width)) await snapshot(`size-${width}-${dpr}`);
   }
   if (dpr === 2) {
@@ -446,6 +505,7 @@ async function responsive(dpr) {
 try {
   if (evidence) await mkdir(evidence);
   assert.deepEqual(await readFile(resolve(dist, 'licenses/fflate.txt')), await readFile(resolve('node_modules/fflate/LICENSE')));
+  await activeDraft();
   await batch();
   await individual();
   await structure();

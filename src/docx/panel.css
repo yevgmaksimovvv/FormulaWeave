@@ -175,8 +175,7 @@
   .dw-field span {min-width:0}
   .dw-field select {font-size:13px;padding-left:9px;padding-right:24px}
   .dw-field .menu {right:7px}
-  .dw-buttons {gap:5px;flex:1 0 100%;justify-content:space-between}
-  .dw-buttons:has(#dw-single:not([hidden])) {flex-basis:auto}
+  .dw-buttons {gap:5px;flex:1 1 100%;min-width:0;justify-content:space-between}
   .dw-title {gap:10px}
   .dw-summary {gap:5px}
   .dw-title .divider {display:none}
@@ -185,11 +184,13 @@
   #docx .dw-history button {min-width:32px;padding:0 6px}
   .dw-detail summary {font-size:13.5px}
 }
+@media (max-width:600px) {
+  #dw-single {flex-basis:100%}
+}
 @media (max-width:540px) {
   #docx {--pad:12px}
   #docx h1 {font-size:21px;letter-spacing:-.65px}
   .dw-title {margin-bottom:10px}
-  #dw-single {order:4;flex-basis:100%}
   #dw-advanced[open],#dw-filters {grid-template-columns:minmax(0,1fr);gap:10px}
   .dw-pair {grid-template-columns:minmax(0,1fr) 34px minmax(0,1fr)}
   .dw-field input,.dw-field select {font-size:14px}
