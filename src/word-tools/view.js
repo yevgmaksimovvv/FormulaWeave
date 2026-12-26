@@ -73,8 +73,9 @@ export function makeView(editor) {
             <div class="wt-results">
               <div class="wt-summary">
                 <h3 id="wt-count" aria-live="polite"></h3>
-                <div class="wt-action">${warning}
-                  <button class="primary" id="wt-apply" aria-describedby="wt-policy wt-problem" disabled>Применить замены</button>
+                <span id="wt-picked" role="status" hidden></span>
+                <div id="wt-submit" class="wt-action">${warning}
+                  <button class="primary" id="wt-apply" aria-describedby="wt-policy wt-problem wt-count" disabled>Применить замены</button>
                 </div>
               </div>
               <p id="wt-hint" hidden></p>

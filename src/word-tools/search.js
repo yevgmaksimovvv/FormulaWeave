@@ -49,6 +49,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     $('before').textContent = batch ? 'До' : 'Формула в Word';
     $('apply').disabled = true;
     $('apply').textContent = selected.size ? 'Применить ' + editCount(selected.size) : 'Применить замены';
+    message('picked', selected.size ? 'Выбрано ' + selected.size : '');
     const changes = new Map(preview?.changes.map(change => [change.item.id, change]));
     const rows = bucket.map(group => matchRow(group, changes.get(group[0].item.id), {
       selected, batch, toggle, go,
@@ -196,6 +197,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     $('sectionId').replaceChildren();
     message('section-start');
     $('count').textContent = '';
+    message('picked');
     message('hint');
     if (clearFilters) {
       form.reset();

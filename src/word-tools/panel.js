@@ -178,6 +178,20 @@ export function installWordTools(editor, word) {
     if (uncertain) state(interrupted, { error: true });
     else refresh(false);
   }
+  // Move the existing action so the visual and keyboard orders agree.
+  // At high zoom a reader reaches each comparison before the write button.
+  const narrow = matchMedia('(max-width:699px)');
+  function placeApply() {
+    const action = $('submit');
+    const destination = narrow.matches ? $('rows').parentElement : $('count').parentElement;
+    if (action.parentElement === destination) return;
+    const restore = document.activeElement === $('apply');
+    destination.append(action);
+    if (restore) $('apply').focus();
+  }
+  narrow.addEventListener('change', placeApply);
+  placeApply();
+
   // A genuinely long equation needs a keyboard stop. Short fractions
   // should take neither a scrollbar nor an extra Tab.
   let frame;
@@ -211,6 +225,7 @@ export function installWordTools(editor, word) {
     revision++;
     visibility.disconnect();
     layout.disconnect();
+    narrow.removeEventListener('change', placeApply);
     formulae.disconnect();
     cancelAnimationFrame(frame);
     document.removeEventListener('visibilitychange', pageVisibility);

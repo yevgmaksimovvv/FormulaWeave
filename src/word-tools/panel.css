@@ -34,6 +34,7 @@ body:has(#word-tools:not([hidden])) main.wrap {padding-block:clamp(16px,3vh,30px
 .wt-summary {padding:8px var(--wt-pad);flex-wrap:wrap}
 .wt-action {gap:12px;flex-wrap:wrap;justify-content:flex-end}
 .wt-original {font-size:12px;font-weight:500;color:#74500f}
+#wt-picked {display:none;color:var(--accent-strong);font-size:13px;font-weight:530}
 #wt-reset {margin-right:-9px;color:var(--muted)}
 #wt-fold {display:none;margin-left:auto}
 #wt-filters,#wt-num-controls {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--wt-gap)}
@@ -198,7 +199,9 @@ label.wt-choice:hover strong {color:var(--accent-strong)}
   #wt-reset,#wt-fold {font-size:12px;min-height:32px}
   #wt-fold {display:inline-flex;color:var(--accent-strong);padding-inline:5px}
   #wt-filters.wt-folded {display:none}
-  .wt-summary {min-height:55px}
+  .wt-summary {min-height:48px}
+  #wt-picked {display:inline}
+  .wt-results>#wt-submit {border-top:1px solid var(--line);padding:12px var(--wt-pad);justify-content:space-between}
   #word-tools h3 {font-size:15px}
   #word-tools .primary {font-size:13px;min-height:38px;padding-inline:12px}
   #word-tools .dw-field {font-size:12.5px;gap:4px}
@@ -250,7 +253,7 @@ label.wt-choice:hover strong {color:var(--accent-strong)}
   #wt-refresh {font-size:12px;padding-inline:8px}
   .wt-title h1 {font-size:20px}
   .wt-head .tabs button {font-size:12.5px}
-  .wt-action {justify-content:center}
+  .wt-action,.wt-results>#wt-submit {justify-content:center}
   .wt-action button {flex-grow:1}
 }
 @media(max-width:310px) {

@@ -94,7 +94,30 @@ async function example(width, height) {
     assert.ok(await p.locator('#notification').isHidden());
     if (!quick && width >= 700) assert.ok(report[width + '-selected'].panelEnd <= height);
     if (!quick) await audit(t, 'selected');
-    if (width < 700) await shot('full', true);
+    if (width < 700) {
+      await shot('full', true);
+      assert.equal(await get('picked').innerText(), 'Выбрано 4');
+      assert.ok(await p.evaluate(() => {
+        const rows = document.getElementById('wt-rows');
+        const apply = document.getElementById('wt-apply');
+        return (rows.compareDocumentPosition(apply) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          rows.getBoundingClientRect().bottom <= apply.getBoundingClientRect().top;
+      }));
+      await get('rows').locator('.wt-jump').last().focus();
+      await key('Tab');
+      assert.equal(await p.evaluate(() => document.activeElement.id), 'wt-apply');
+      await shot('after-comparison');
+      if (width === 360) {
+        for (const w of [760, 360]) {
+          await p.setViewportSize({ width: w, height });
+          await p.waitForFunction(narrow => {
+            const parent = document.getElementById('wt-submit').parentElement;
+            return parent.classList.contains(narrow ? 'wt-results' : 'wt-summary');
+          }, w < 700);
+          assert.equal(await p.evaluate(() => document.activeElement.id), 'wt-apply');
+        }
+      }
+    }
     assert.equal(await p.locator('#wt-rows mfrac').count(), 8);
     assert.equal(await p.locator('#wt-rows .dw-removed').count(), 4);
     assert.equal(await p.locator('#wt-rows .dw-added').count(), 4);
