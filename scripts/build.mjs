@@ -50,10 +50,12 @@ await Promise.all([
     copyFile(golos + `files/golos-text-${part}-wght-normal.woff2`, out + `golos-${part}.woff2`)),
   // Git can check out templates with CRLF on Windows. Emit the same bytes
   // on every platform so release checksums do not depend on checkout settings.
-  ...['index.html', 'app.css'].map(async name => {
-    let source = await readFile(root + 'src/ui/' + name, 'utf8');
-    if (name === 'app.css') source += '\n' + await readFile(root + 'src/docx/panel.css', 'utf8');
-    await writeFile(out + name, source.replaceAll('\r\n', '\n'));
+  ...Object.entries({
+    'index.html': ['ui/index.html'],
+    'app.css': ['ui/app.css', 'docx/panel.css', 'library/library.css'],
+  }).map(async ([name, paths]) => {
+    const parts = await Promise.all(paths.map(path => readFile(root + 'src/' + path, 'utf8')));
+    await writeFile(out + name, parts.join('\n').replaceAll('\r\n', '\n'));
   }),
   copyFile(mathlive + 'LICENSE.txt', out + 'licenses/MathLive.txt'),
   copyFile(root + 'node_modules/@xmldom/xmldom/LICENSE', out + 'licenses/xmldom.txt'),

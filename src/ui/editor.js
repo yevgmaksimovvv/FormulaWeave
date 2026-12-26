@@ -40,6 +40,7 @@ export function createEditor() {
   const canvas=document.querySelector('.canvas'), empty=canvas.querySelector('.empty');
   const updateOverflow=observeOverflow(field,$('field'));
   const listeners=new Set();
+  const draftKeys=new WeakMap();
   let painting=false, lastValue='', description='', visualWarning='', hintState='';
   populateOptions(format,{auto:'Авто',...formats});
   populateOptions($('target'),targets);
@@ -48,6 +49,20 @@ export function createEditor() {
     if(field.disabled) return source.focus();
     if(document.activeElement!==field) HTMLElement.prototype.focus.call(field);
     if(!field.hasFocus()) field.focus();
+  }
+  // History can return to an earlier draft even though its revision changes.
+  // Expose an opaque identity, never the editable object or its context.
+  function getDraftKey() {
+    const {draft}=session.current;
+    if(!draftKeys.has(draft)) draftKeys.set(draft,Object.freeze({}));
+    return draftKeys.get(draft);
+  }
+  function bindDraftContext(revision,context) {
+    const key=getDraftKey();
+    if(!session.bindDraftContext(revision,context)) return false;
+    // Only the association changed. Keep the identity of this history entry.
+    draftKeys.set(session.current.draft,key);
+    return true;
   }
   function getDraft() {
     const {draft,view}=session.current;
@@ -298,8 +313,8 @@ export function createEditor() {
   render();
   focus();
   return Object.freeze({
-    getDraft,setDraft,setTree,setViewFormat,undo,redo,focus,
-    bindDraftContext:session.bindDraftContext,
+    getDraft,getDraftKey,setDraft,setTree,setViewFormat,undo,redo,focus,
+    bindDraftContext,
     exportFormula:format=>exportDraft(session.current.draft,format),
     onChange(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
     getTarget:transfer.getTarget,setTarget:transfer.setTarget,

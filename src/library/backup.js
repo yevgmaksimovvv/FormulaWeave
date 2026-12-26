@@ -1,6 +1,25 @@
 import {encodeLibrary} from './catalog.js';
 import {element} from './components.js';
 
+const types = [{description:'Библиотека FormulaWeave', accept:{'application/json':['.json']}}];
+const inHost = () => location.origin === 'https://formulaweave.invalid' || !!window.chrome?.webview;
+
+export async function chooseBackup(input, read) {
+  if (!inHost() || !window.showOpenFilePicker) return input.click();
+  let handle;
+  try {
+    [handle] = await window.showOpenFilePicker({types, excludeAcceptAllOption:true, multiple:false});
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    throw new Error('Не удалось открыть окно выбора файла. Проверьте разрешение на чтение.');
+  }
+  if (!handle || !/\.json$/i.test(handle.name)) throw new Error('Выберите файл библиотеки с расширением .json.');
+  let file;
+  try { file = await handle.getFile(); }
+  catch { throw new Error('Не удалось прочитать выбранный файл. Проверьте доступ к нему.'); }
+  await read(file);
+}
+
 function manualSave(dialog, text) {
   const description = element('p', '', 'Окно не разрешило запись файла. Скопируйте выделенный текст и сохраните его в новом файле с расширением .json в кодировке UTF-8.');
   const field = element('textarea');
@@ -16,13 +35,12 @@ function manualSave(dialog, text) {
 export async function exportBackup(items, dialog, notify) {
   const name = 'FormulaWeave-library-' + new Date().toISOString().slice(0, 10) + '.json';
   const text = await encodeLibrary(items);
-  if (location.origin === 'https://formulaweave.invalid' || window.chrome?.webview) {
+  if (inHost()) {
     if (!window.showSaveFilePicker) return manualSave(dialog, text);
     let selected = false;
     try {
       const file = await window.showSaveFilePicker({
-        suggestedName:name, excludeAcceptAllOption:true,
-        types:[{description:'Библиотека FormulaWeave', accept:{'application/json':['.json']}}],
+        suggestedName:name, excludeAcceptAllOption:true, types,
       });
       selected = true;
       if (!/\.json$/i.test(file.name) || (await file.getFile()).size !== 0) {

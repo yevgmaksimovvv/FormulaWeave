@@ -5,7 +5,7 @@ import {createFormatting} from './format.js';
 import {installToolbar} from './toolbar.js';
 import {button, element, glyph, labelButton, preview} from './components.js';
 import {createDialog, details, nameField, savedFormula} from './dialog.js';
-import {exportBackup} from './backup.js';
+import {chooseBackup, exportBackup} from './backup.js';
 
 const pageSize = 12;
 const note = text => element('p', 'fw-muted', text);
@@ -331,7 +331,7 @@ export function installLibrary(editor) {
   }
   ui.back.onclick = () => turn(-1);
   ui.forward.onclick = () => turn(1);
-  ui.upload.onclick = () => ui.file.click();
+  ui.upload.onclick = () => chooseBackup(ui.file, importFile).catch(report);
   ui.file.onchange = () => {
     const file = ui.file.files[0];
     ui.file.value = '';

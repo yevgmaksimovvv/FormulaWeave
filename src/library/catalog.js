@@ -35,12 +35,16 @@ export function searchLibrary(items, query) {
 }
 
 function readItem(raw) {
-  fields(raw, ['name', 'format', 'source', 'variant', 'color']);
+  const keys = ['name', 'format', 'source', 'variant', 'color'];
+  if (raw?.review === true) keys.push('review');
+  fields(raw, keys);
   const {name, format, source, variant, color} = raw;
   assert(formats.has(format) && typeof source === 'string' && source.trim());
   assert(variant === null || faces.includes(variant));
   assert(color === null || typeof color === 'string' && /^#[\dA-F]{6}$/u.test(color));
-  return Object.freeze({name: cleanName(name), format, source, variant, color});
+  const item = {name:cleanName(name), format, source, variant, color};
+  if (raw.review) item.review = true;
+  return Object.freeze(item);
 }
 
 function checked(items) {
@@ -78,7 +82,7 @@ export function planMerge(current, incoming) {
   for (const item of incoming) {
     const old = byName.get(normalize(item.name));
     if (old && old.format === item.format && old.source === item.source &&
-        old.color === item.color && old.variant === item.variant) {
+        old.color === item.color && old.variant === item.variant && old.review === item.review) {
       skipped++;
       continue;
     }
@@ -126,16 +130,16 @@ export async function decodeLibrary(text, readFormula) {
   assert(file.application === 'FormulaWeave' && typeof file.checksum === 'string');
   assert(file.version === 1, 'Эта версия файла библиотеки не поддерживается.');
   const items = checked(file.items);
-  // A file with duplicate JSON keys has no unique interpretation. The schema
-  // allows exactly four top-level keys and five keys per formula. Count actual
-  // separators outside strings, including for escaped spellings of a key.
+  // A file with duplicate JSON keys has no unique interpretation. Every item
+  // is flat. Count actual separators outside strings, including for escaped
+  // spellings of a key, and compare with the validated field count.
   let keys = 0, quoted = false;
   for (let i = 0; i < text.length; i++) {
     if (quoted && text[i] === '\\') i++;
     else if (text[i] === '"') quoted = !quoted;
     else if (!quoted && text[i] === ':') keys++;
   }
-  assert(keys === 4 + 5 * items.length);
+  assert(keys === 4 + items.reduce((sum, item) => sum + Object.keys(item).length, 0));
   assert(await digest(payload(items)) === file.checksum,
     'Контрольная сумма не совпадает. Возьмите исходную резервную копию.');
   for (const item of items) {

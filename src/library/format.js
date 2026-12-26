@@ -1,6 +1,8 @@
 import {style} from '../core/tree.js';
 import {serializeFormula} from '../core/index.js';
 
+const review = 'До сохранения редактор предупредил о возможных потерях. Проверьте структуру и оформление.';
+
 // A new foreground supersedes inner foregrounds, but never changes an
 // existing face. A new face behaves symmetrically. Keep the original intact.
 export function withAppearance(tree, {variant, color}) {
@@ -66,7 +68,7 @@ export function createFormatting(editor, makeDraft) {
 
   function read(item) {
     const {source, format, variant, color} = item;
-    const base = makeDraft(source, format);
+    const base = makeDraft(source, format, {warnings:item.review ? [review] : []});
     requireReady(base);
     if (!color && !variant) return {base, draft:base};
     const tree = withAppearance(base.tree, item);
@@ -84,17 +86,18 @@ export function createFormatting(editor, makeDraft) {
     if (!identical(draft.tree, reconstructed.draft.tree)) {
       throw new Error('Исходник и формула различаются. Проверьте запись в редакторе перед сохранением.');
     }
+    // A prior visual edit or conversion may have had a loss warning that a
+    // fresh parse cannot reproduce. Retain the risk, not arbitrary host text.
+    const repeated = new Set([...reconstructed.base.warnings, ...(reconstructed.base.previewWarnings ?? [])]);
+    if (base.warnings.some(message => !repeated.has(message))) item.review = true;
     return item;
   }
 
   function insert(item) {
     const {base, draft} = read(item);
     // A template has neither a target document nor a Word selection.
-    const options = {context:null};
-    if (base !== draft) {
-      options.tree = draft.tree;
-      options.warnings = draft.warnings;
-    }
+    const options = {context:null, warnings:draft.warnings};
+    if (base !== draft) options.tree = draft.tree;
     editor.setDraft(draft.source, draft.format, options);
     if (base !== draft) originals.set(editor.getDraftKey(), {base, variant:item.variant, color:item.color});
   }

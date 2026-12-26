@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {parseFormula, serializeFormula} from '../../src/core/index.js';
 import {createFormatting, withAppearance} from '../../src/library/format.js';
+import {makeDraft as editorDraft, prepareCopy} from '../../src/ui/model.js';
 
 const sample = '   \\frac{\\sqrt{x+1}}{y-2}  ';
 
@@ -106,4 +107,19 @@ test('одинаковый вид не связывает два разных и
   editor.setDraft('a', 'latex', {tree:parseFormula('b').tree});
   assert.throws(() => format.capture(draft()), /различаются/);
   assert.throws(() => format.capture({ready:false, error:'Заполните поле.'}), /Заполните/);
+});
+
+test('сохраняется признак риска из другой программы без текста её предупреждения', () => {
+  const editor = session();
+  const api = createFormatting(editor, editorDraft);
+  const external = editorDraft('a+b', 'latex', {warnings:['Закрытые сведения из документа']});
+  editor.setDraft('a+b', 'latex', external);
+  const saved = api.capture(editor.getDraft());
+  assert.equal(saved.review, true);
+  assert.doesNotMatch(JSON.stringify(saved), /Закрытые сведения/);
+  const reopened = api.read(saved);
+  assert.match(prepareCopy(reopened.draft, 'mathml').warnings.join(' '), /Проверьте структуру/);
+  assert.doesNotMatch(reopened.draft.warnings.join(' '), /Закрытые сведения/);
+  assert.throws(() => api.read({...saved, source:'\\href{https://example.invalid}{a}'}), /исполняемых/);
+  assert.throws(() => api.read({...saved, source:'\\frac{x}{}'}), /знаменат/);
 });

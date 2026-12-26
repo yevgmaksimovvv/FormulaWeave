@@ -135,3 +135,14 @@ test('повреждённый профиль и отказ хранилища �
   assert.equal(state.mode, 'memory');
   assert.deepEqual(state.items.map(x => x.name), ['Стало', 'Было']);
 });
+
+test('файл может передать только отметку о риске без произвольного предупреждения', async () => {
+  const checked = {...item(), review:true};
+  assert.deepEqual(await decodeLibrary(await encodeLibrary([checked]), read), [checked]);
+  assert.throws(() => addItem([], {...item(), review:'Произвольный текст'}));
+  assert.throws(() => addItem([], {...item(), warnings:['Текст из документа']}));
+  const plan = planMerge([item()], [checked]);
+  assert.equal(plan.skipped, 0);
+  assert.equal(plan.next[0].review, true);
+  assert.equal(plan.next[1].review, undefined);
+});
