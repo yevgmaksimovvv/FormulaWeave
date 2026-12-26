@@ -71,7 +71,7 @@ export function setupPalette(add) {
       });
       btn.addEventListener('click',()=>{
         focusTile(i,false);
-        add(latex);
+        add(latex,active==='templates'?glyph:null);
       });
       group.append(btn);
     });

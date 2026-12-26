@@ -200,3 +200,58 @@ test('для уравнения Word открывается короткая п�
   assert.throws(()=>session.setDraft(xml,'omml',{viewFormat:'html'}));
   assert.equal(session.current.draft.source,xml);
 });
+test('составные поля шаблонов не поглощают соседнюю запись или невидимую группу',()=>{
+  const existing=String.raw`\left.a+b\right.`;
+  const input=existing+String.raw`+\mleft.x\mright.^23`;
+  const item=makeDraft(input,'mathlive',{},true);
+  assert.equal(item.source,existing+'+x^{2}3');
+  assert.equal(item.preview,existing+String.raw`+\mleft.x\mright.^{2}3`);
+  assert.deepEqual(item.tree,parseFormula(existing+'+x^{2}3','latex').tree);
+  const simple=makeDraft(String.raw`\mleft.x\mright._12`,'mathlive',{},true);
+  assert.equal(simple.source,'x_{1}2');
+  const grouped=makeDraft(String.raw`\mleft.a+b\mright.^2`,'mathlive',{},true);
+  assert.equal(grouped.source,String.raw`\left(a+b\right)^{2}`);
+});
+
+test('незавершённое тело отличается от соседнего аргумента в импортированном дереве',()=>{
+  for (const expr of ['sin()','\\sin\\left(\\right)','\\lim_{x\\to 0}','\\sum_{k=1}^{n}','\\int_0^1']) {
+    assert.equal(makeDraft(expr).ready,false,expr);
+  }
+  for (const expr of ['sin(x)','\\sin x','\\lim_{x\\to0}(a+b)','\\sum_{j=1}^n j','\\int_0^1 x^2\\,dx']) {
+    assert.equal(makeDraft(expr).ready,true,expr);
+  }
+  for (const expr of ['\\sum_{k=1}^{n}','\\int_0^1','\\lim_{x\\to0}']) {
+    const operator=parseFormula(expr,'latex').tree;
+    const supplied={type:'row',children:[operator,parseFormula('x').tree]};
+    const draft=makeDraft(expr+' x','latex',{tree:supplied});
+    assert.ok(draft.ready);
+    assert.deepEqual(draft.tree,supplied);
+    assert.match(draft.warnings.join(' '),/отдельно/);
+    assert.equal(makeDraft(expr,'latex',{tree:operator}).ready,false);
+  }
+});
+
+test('выделение и правка производного текста не подавляют сообщение о потере структуры',()=>{
+  const session=createSession();
+  const original='<math><mi>AB</mi><mo>+</mo><mi>x</mi></math>';
+  session.setDraft(original,'mathml');
+  const before=session.current.draft;
+  assert.equal(before.tree.children[0].value,'AB');
+  assert.match(before.previewWarnings.join(' '),/структур/);
+  session.edit('AB+x+1',true);
+  assert.equal(session.current.view,'latex');
+  assert.deepEqual(session.current.draft.tree.children.slice(0,2).map(node=>node.value),['A','B']);
+  assert.match(prepareCopy(session.current.draft,'mathml').warnings.join(' '),/структур/);
+  session.edit('AB+x+2');
+  assert.match(prepareCopy(session.current.draft,'mathml').warnings.join(' '),/структур/);
+  session.restore();
+  assert.equal(session.current.draft.source,original);
+  session.undo();
+  assert.match(exportDraft(session.current.draft,'omml').warnings.join(' '),/структур/);
+});
+
+test('русское описание сохраняет многоточие и различает акценты и варианты греческих букв',()=>{
+  assert.equal(describe(makeDraft('\\text{Вес... 1.2 кг}').tree),'Текст «Вес... 1.2 кг»');
+  assert.match(describe(makeDraft('\\hat{x}+\\vec{a}').tree),/крышка икс.*стрелка вправо а/);
+  assert.match(describe(makeDraft('\\varphi+\\varepsilon+\\phi+\\epsilon').tree),/фи плюс эпсилон плюс фи плюс эпсилон/);
+});

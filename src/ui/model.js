@@ -26,11 +26,11 @@ function blank(node) {
     !node.value.replace(/[\s\u200B-\u200F\u2060-\u2064\uFEFF]/gu, '');
 }
 
-export function inspectTree(tree) {
+export function inspectTree(tree, supplied=false) {
   const missing = [];
   const kinds = new Set();
-  let cells = 0, count = 0, emptyCell = false;
-  function visit(node) {
+  let cells = 0, count = 0, emptyCell = false, separateBody = false;
+  function visit(node, followed=false) {
     if (!node) return;
     count++;
     kinds.add(node.type);
@@ -38,8 +38,18 @@ export function inspectTree(tree) {
       if (blank(item)) missing.push(message);
       visit(item);
     };
+    function requiredBody(message) {
+      // Some applications keep a sum's operands as following siblings.
+      // Keep that imported boundary intact and ask the user to verify it.
+      if (supplied && followed && blank(node.body)) separateBody=true;
+      else required(node.body,message);
+    }
     switch (node.type) {
-      case 'row': node.children.forEach(visit); break;
+      case 'row': {
+        const last=node.children.findLastIndex(child=>!blank(child));
+        node.children.forEach((child,i)=>visit(child,i<last));
+        break;
+      }
       case 'fraction':
         required(node.numerator, 'Заполните числитель дроби.');
         required(node.denominator, 'Заполните знаменатель дроби.');
@@ -50,6 +60,7 @@ export function inspectTree(tree) {
         break;
       case 'script': case 'nary':
         if (node.type === 'script') required(node.base, 'Заполните основание индекса или степени.');
+        else if (node.sub || node.sup) requiredBody('Введите выражение после знака оператора.');
         else visit(node.body);
         if (node.sub) required(node.sub, 'Заполните нижний индекс.');
         if (node.sup) required(node.sup, 'Заполните верхний индекс.');
@@ -63,7 +74,9 @@ export function inspectTree(tree) {
         break;
       case 'function':
         visit(node.name);
-        visit(node.body);
+        if (node.body.type==='fence') required(node.body.body, 'Заполните аргумент функции.');
+        else if (node.name.type==='script') requiredBody('Заполните аргумент функции.');
+        else visit(node.body);
         break;
       case 'accent': case 'enclosure':
         required(node.body, 'Заполните выражение под знаком оформления.');
@@ -73,7 +86,7 @@ export function inspectTree(tree) {
   }
   visit(tree);
   if (!missing.length && blank(tree)) missing.push('Введите выражение.');
-  return { missing, emptyCell, kinds, cells, count };
+  return { missing, emptyCell, separateBody, kinds, cells, count };
 }
 
 export function emptyDraft(context = null) {
@@ -114,6 +127,50 @@ function previewFor(tree, inspection, slots) {
   }
 }
 
+// An invisible \mleft. ... \mright. pair keeps a template slot distinct
+// from its neighbours while typing. The core normalizes both \left and
+// \mleft to a fence. Keep a separate view for restoring the cursor on Undo.
+function templateGroups(parsed, slots) {
+  let promoted = false;
+  const display = structuredClone(parsed.tree);
+  // Only templates use the mleft spelling. Existing one-sided delimiters and
+  // deliberately invisible groups in the user's expression must survive.
+  const openings = parsed.source.match(/\\m?left\./g) ?? [];
+  const tokens = [];
+  let opening = 0;
+  function visit(value) {
+    if (!value || typeof value !== 'object') return value;
+    if (Array.isArray(value)) return value.map(visit);
+    const pos = tokens.length;
+    const open = value.type==='fence' && !value.left;
+    const close = value.type==='fence' && !value.right;
+    const template = open && openings[opening++]==='\\mleft.' && close;
+    if (open) tokens.push(template);
+    const result = {};
+    for (const [key,child] of Object.entries(value)) result[key]=visit(child);
+    if (close) tokens.push(template);
+    if (!template) return result;
+    const body = result.body;
+    const grouped = body.type==='row' && body.children.length>1 ||
+      ['script','nary','function'].includes(body.type) ||
+      body.type==='symbol' && (body.kind==='operator' || [...body.value].length>1);
+    if (!grouped) return body;
+    tokens.pop();
+    tokens.splice(pos,1);
+    value.left = result.left = '(';
+    value.right = result.right = ')';
+    promoted = true;
+    return result;
+  }
+  const tree = visit(display);
+  // Serialize only trusted model nodes, including when a group becomes visible.
+  const view = previewFor(display,inspectTree(display),slots);
+  let cursor=0;
+  const preview = view.text?.replace(/\\(left|right)\./g,(command,side)=>
+    tokens[cursor++]?'\\m'+side+'.':command) ?? null;
+  return {tree,preview,promoted};
+}
+
 export function makeDraft(source, format = 'auto', options = {}, visual = false) {
   const { context = null, warnings = [], tree:provided } = options;
   checkString(source);
@@ -127,14 +184,22 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
   const parsed = provided
     ? { tree:structuredClone(provided), source, format, warnings:extra }
     : parseFormula(source, format);
-  const tree = parsed.tree;
-  const inspection = inspectTree(tree);
   const slots = !provided && ['latex','mathlive'].includes(parsed.format)
     ? (source.match(/\\placeholder(?:\[[^\]]*\])?\s*\{/g) || []).length : 0;
-  // Direct typing is already displayed. Delay the extra serialization and
-  // round trip until this history entry really needs to be restored.
-  const preview = visual ? {text:undefined,warnings:[]} : previewFor(tree,inspection,slots);
-  const notices = unique(warnings, parsed.warnings,
+  const group = visual && source.includes('\\mleft.') ? templateGroups(parsed,slots) : null;
+  const tree = group?.tree ?? parsed.tree;
+  const inspection = inspectTree(tree,!!provided);
+  // MathLive writes x^23 for an exponent 2 followed by a separate 3.
+  // Show explicit LaTeX boundaries and keep visual editing in that language.
+  if (visual && (group || !slots && /[\^_]/.test(source))) {
+    const canonical=serializeFormula(tree,'latex');
+    source=slots?restoreSlots(tree,canonical.text):canonical.text;
+    if (!slots) extra.push(...canonical.warnings);
+  }
+  const preview = visual ? {text:group?.preview,warnings:[]} : previewFor(tree,inspection,slots);
+  const provenance = unique(warnings,parsed.warnings,extra,
+    inspection.separateBody && 'Аргумент записан отдельно от оператора. Проверьте границы выражения после переноса.');
+  const notices = unique(provenance,
     inspection.emptyCell && !slots && 'В матрице есть пустые ячейки.');
   const incomplete = inspection.missing.length > slots;
   const kind = incomplete ? 'incomplete' : slots ? 'slots' :
@@ -144,7 +209,8 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
     ready:kind==='ready' || kind==='notice', kind,
     error:incomplete ? unique(inspection.missing).join(' ') : slots?'Заполните пустые поля формулы.':'',
     slots:Math.max(slots, inspection.missing.length),
-    warnings:notices, preview:preview.text, previewWarnings:preview.warnings, kinds:inspection.kinds,
+    warnings:notices, provenance, preview:preview.text, previewWarnings:preview.warnings, kinds:inspection.kinds,
+    promoted:!!group?.promoted,
   };
 }
 

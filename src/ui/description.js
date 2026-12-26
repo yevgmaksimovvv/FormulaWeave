@@ -6,19 +6,32 @@ const names = new Map(Object.entries({
   '∪':'объединение','∩':'пересечение','∅':'пустое множество','∑':'сумма','∏':'произведение','∫':'интеграл',
   'α':'альфа','β':'бета','γ':'гамма','δ':'дельта','ε':'эпсилон','θ':'тета','λ':'лямбда','μ':'мю',
   'π':'пи','ρ':'ро','σ':'сигма','φ':'фи','ω':'омега','Δ':'дельта прописная','Ω':'омега прописная',
+  'ϕ':'фи','ϵ':'эпсилон','ζ':'дзета','η':'эта','ϑ':'тета','ι':'йота','κ':'каппа','ϰ':'каппа',
+  'ν':'ню','ξ':'кси','ο':'омикрон','ϖ':'пи','ϱ':'ро','ς':'сигма','τ':'тау','υ':'ипсилон',
+  'χ':'хи','ψ':'пси','Γ':'гамма прописная','Θ':'тета прописная','Λ':'лямбда прописная',
+  'Ξ':'кси прописная','Π':'пи прописная','Σ':'сигма прописная','Υ':'ипсилон прописная',
+  'Φ':'фи прописная','Ψ':'пси прописная',
   sin:'синус',cos:'косинус',tan:'тангенс',cot:'котангенс',ln:'натуральный логарифм',
   log:'логарифм',lim:'предел',min:'минимум',max:'максимум',exp:'экспонента',arcsin:'арксинус',
   x:'икс',y:'игрек',z:'зет',a:'а',b:'бэ',c:'цэ',n:'эн',i:'и',k:'ка',
   '(':'круглая','[':'квадратная','{':'фигурная','|':'вертикальная черта',
 }));
 
+const accents = new Map(Object.entries({
+  '\u0302':'крышка','\u030c':'галочка','\u0303':'тильда','\u20d7':'стрелка вправо',
+  '\u0307':'точка','\u0308':'две точки','\u20db':'три точки','\u20dc':'четыре точки',
+  '\u0304':'черта','¯':'черта','\u0306':'дуга','\u0301':'ударение','\u0300':'гравис',
+  '→':'стрелка вправо','←':'стрелка влево','↔':'двусторонняя стрелка','̲':'подчёркивание',
+  '⏞':'фигурная скобка','⏟':'фигурная скобка','⏜':'круглая скобка','⏝':'круглая скобка',
+}));
 const pronounce = value => names.get(value) ?? value;
+const sentence = value => value.endsWith('.') ? value : value+'.';
 const words = values => values.filter(Boolean).join(' ');
 
 // Produce plain text for both the accessible description and the reading dialog.
 export function describe(tree) {
   function block(start, value, end) {
-    return words([start+'.',read(value)+'.',end+'.']);
+    return words([start+'.',sentence(read(value)),end+'.']);
   }
   function indices(node) {
     return words([
@@ -46,15 +59,15 @@ export function describe(tree) {
       case 'matrix': return words([
         `Начало матрицы. Строк ${node.rows.length}.`,
         ...node.rows.map((row,i)=>words([`Строка ${i+1}.`,
-          ...row.map((cell,j)=>`Столбец ${j+1}. ${read(cell)}.`)])),
+          ...row.map((cell,j)=>`Столбец ${j+1}. ${sentence(read(cell))}`)])),
         'Конец матрицы.',
       ]);
       case 'style': return words([node.color && 'Цвет '+node.color+'.',read(node.body)]);
-      case 'accent': return words([node.position==='over'?'Знак сверху':'Знак снизу',node.mark,read(node.body)]);
+      case 'accent': return words([node.position==='over'?'Знак сверху':'Знак снизу',accents.get(node.mark)??node.mark,read(node.body)]);
       case 'enclosure': return words([{box:'В рамке',cancel:'Зачёркнуто',phantom:'Скрыто'}[node.notation],read(node.body)]);
     }
   }
-  return tree ? read(tree).replace(/\.{2,}/g,'.') : 'Формула пуста.';
+  return tree ? read(tree) : 'Формула пуста.';
 }
 
 export function linkDescription(field) {

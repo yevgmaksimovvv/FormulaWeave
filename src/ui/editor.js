@@ -33,6 +33,7 @@ export function createEditor() {
   field.menuItems=[];
   field.smartFence=true;
   const setDescription=linkDescription(field);
+  const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
   const session=createSession();
   const shell=createShell();
   const source=$('source'), format=$('format');
@@ -84,6 +85,10 @@ export function createEditor() {
       field.disabled=true;
       visualWarning='Эта формула не отображается в визуальном поле. Правьте её в строке ввода.';
     } finally {
+      // MathLive mirrors the selection only when the field has focus.
+      // Silent setValue also bypasses this mirror. Keep the actual textbox
+      // value consistent after loading, clearing or travelling in history.
+      if(sink) text(sink,field.selectionIsCollapsed?'':field.getValue(field.selection,'latex-expanded'));
       lastValue=field.value;
       painting=false;
     }
@@ -190,6 +195,7 @@ export function createEditor() {
   }
 
   function update(replace=true) {
+    if($('notification').classList.contains('success')) $('notification').hidden=true;
     if(replace) showPreview();
     render();
     notifyListeners();
@@ -210,11 +216,14 @@ export function createEditor() {
     visualWarning='';
     session.edit(value,true);
     session.select(field.selection);
-    update(false);
+    update(session.current.draft.promoted);
   }
-  function insert(latex) {
+  function insert(latex,template=null) {
     if(field.disabled) return shell.notify('Сначала завершите правку в строке ввода.','warning');
     focus();
+    if(['power','index','sum','integral','limit'].includes(template)) {
+      latex=latex.replace('#0','\\mleft.#0\\mright.');
+    }
     field.insert(latex,{format:'latex',focus:true,selectionMode:'placeholder'});
     syncVisual();
   }

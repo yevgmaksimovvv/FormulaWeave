@@ -1,4 +1,4 @@
-import { makeDraft, prepareCopy, targets } from './model.js';
+import { makeDraft, prepareCopy, targets, unique } from './model.js';
 
 const key='formulaweave.copy-target';
 const isTarget = target => Object.hasOwn(targets,target);
@@ -32,7 +32,9 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     const {draft}=session.current;
     if(!draft.ready) throw Error(draft.error || 'Сначала введите формулу.');
     const partial=allowSelection && !field.selectionIsCollapsed && !wholeSelection();
-    const item=partial ? makeDraft(field.getValue(field.selection,'latex'),'mathlive') : draft;
+    const item=partial ? makeDraft(field.getValue(field.selection,'latex'),'mathlive',{
+      warnings:unique(draft.provenance??[],draft.previewWarnings),
+    },true) : draft;
     if(!item.ready) throw Error('Выделите фрагмент целиком, вместе с его аргументами.');
     return { ...prepareCopy(item,selector.value,provider), partial };
   }
@@ -64,6 +66,7 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
       const result=forCopy(true);
       const revision=session.revision;
       if(result.warnings.length) {
+        notify('');
         dialogs.copyDialog({
           title:'Проверьте перед копированием',warnings:result.warnings,text:result.text,
           message:'Запись для '+targets[result.target]+'. Исходник останется в редакторе.',
