@@ -151,7 +151,7 @@ export function createEditor() {
   function showWarning() {
     updateWarningFocus();
     const box=$('warning');
-    if(box.hidden || ![field,source].includes(document.activeElement)) return;
+    if(box.hidden || box.getAttribute('role')==='status' || ![field,source].includes(document.activeElement)) return;
     if(box.getBoundingClientRect().bottom+10>window.innerHeight) box.scrollIntoView({block:'nearest'});
   }
   function render(revealWarning=true) {
@@ -170,7 +170,9 @@ export function createEditor() {
       catch(failure) {copyError=failure.message;}
     }
     const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,visualWarning);
-    const warning=kind==='slots'?'':error || copyError || warnings.join('\n');
+    const advisory=ready && !copyError ? draft.advisory : '';
+    const hintOnly=advisory && !warnings.length;
+    const warning=kind==='slots'?'':error || copyError || [advisory,...warnings].filter(Boolean).join('\n');
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
     toggle($('copy'),'disabled',!ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);
@@ -200,6 +202,8 @@ export function createEditor() {
     toggle($('restore'),'hidden',!saved);
     toggle($('sourceOptions'),'hidden',!saved && !reinterpret);
     const box=$('warning');
+    const role=hintOnly?'status':'alert';
+    if(box.getAttribute('role')!==role) box.setAttribute('role',role);
     toggle(box,'hidden',!warning);
     if(box.textContent!==warning) box.scrollTop=0;
     text(box,warning);
@@ -230,7 +234,7 @@ export function createEditor() {
     description=kind==='invalid'?error:describe(tree);
     setDescription(description);
     resize();
-    if(warning && revealWarning) requestAnimationFrame(showWarning);
+    if(warning && !hintOnly && revealWarning) requestAnimationFrame(showWarning);
   }
 
   function update(replace=true,revealWarning=true) {

@@ -242,3 +242,37 @@ test('привязка текущей формулы не передаётся �
   assert.equal(editor.current.draft.source, original);
   assert.equal(editor.current.draft.context, null);
 });
+
+test('подсказка о последнем знаке дроби исчезает и не переходит в экспорт и историю потерь', () => {
+  for (const sign of ['+', '−', '=', '×', '÷']) {
+    for (const label of ['числитель','знаменатель']) {
+      const arg = 'c' + sign;
+      const source = label === 'числитель' ? '\\frac{' + arg + '}{4}' : '\\frac{4}{' + arg + '}';
+      const editor = createSession();
+      editor.setDraft(source, 'latex');
+      const original = editor.current.draft;
+      assert.equal(original.ready, true);
+      assert.match(original.advisory, new RegExp('Проверьте ' + label));
+      assert.ok(original.advisory.includes('«' + sign + '»'));
+      assert.deepEqual(original.tree, parseFormula(source,'latex').tree);
+      assert.ok(!original.provenance.includes(original.advisory));
+      assert.ok(!prepareCopy(original, 'omml').warnings.includes(original.advisory));
+      editor.setAppearance({color:'#245BBC'});
+      assert.equal(editor.current.draft.advisory, original.advisory);
+      editor.edit(source.replace(arg, arg+'8'), true);
+      assert.equal(editor.current.draft.advisory, '');
+      assert.ok(!editor.current.draft.warnings.includes(original.advisory));
+      assert.ok(!editor.current.draft.provenance.includes(original.advisory));
+      editor.undo();
+      assert.equal(editor.current.draft.advisory, original.advisory);
+      editor.redo();
+      assert.equal(editor.current.draft.advisory, '');
+    }
+  }
+  for (const argument of ['+', '-', '=', '×', '÷', 'Na^{+}', 'Cl^{-}', '\\text{Na+}', 'a+-', 'a+8']) {
+    const draft = editorDraft('\\frac{1}{'+argument+'}', 'latex');
+    assert.ok(draft.ready);
+    assert.equal(draft.advisory, '', argument);
+  }
+  assert.match(editorDraft('\\frac{\\mathbf{c-}}{y}', 'latex').advisory, /числитель/);
+});
