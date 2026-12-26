@@ -2,7 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWordClient, wordWebView } from '../../src/word/client.js';
 import { Channel, omml } from './channel.js';
-import { sameWordEquation } from '../../src/word/verify.js';
+import { sameWordEquation, wordMatch } from '../../src/word/verify.js';
+
+test('Word может записать математический ∗ как * только в наблюдавшемся направлении', async () => {
+  const expected = omml('\\frac{u\\ast v}{5}');
+  const received = expected.replace('∗', '*');
+  assert.notEqual(expected, received);
+  assert.equal(wordMatch(expected, received), 'asterisk');
+  assert.equal(wordMatch(expected, expected), 'exact');
+  assert.equal(wordMatch(received, expected), null);
+  assert.equal(wordMatch(expected.replace('∗', '⋆'), received), null);
+  assert.equal(wordMatch(expected, received.replace('>v<', '>p<')), null);
+  const literal = omml('\\text{u∗v}');
+  assert.equal(wordMatch(literal, literal.replace('∗', '*')), null);
+  const special = expected.replace('<m:t>∗', '<m:rPr><m:lit/></m:rPr><m:t>∗');
+  assert.equal(wordMatch(special, special.replace('∗', '*')), null);
+  const matrix = omml('\\begin{matrix}p&u\\ast v\\end{matrix}');
+  assert.equal(wordMatch(matrix, matrix.replace('∗', '*')), 'asterisk');
+  const webview = new Channel(), client = createWordClient({ webview });
+  const read = client.selection();
+  webview.select('caret');
+  const { revision } = await read;
+  const writing = client.insert({ revision, omml: expected });
+  webview.select('equation', { omml: received });
+  const actual = await writing;
+  assert.equal(actual.normalizedAsterisk, true);
+  assert.equal(actual.omml, received);
+  client.dispose();
+});
 
 test('ответ с прежним числителем, цветом или отличающейся структурой не подтверждает замену', async () => {
   const webview = new Channel(), client = createWordClient({ webview });

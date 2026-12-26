@@ -90,6 +90,14 @@ test('Угловые скобки в неравенствах экранирую
   }
 });
 
+test('При копировании в Word предупреждение о ∗ относится только к математическому оператору', () => {
+  const copy = source => prepareFormulaCopy(core.parseFormula(source, 'latex').tree, 'word', core);
+  assert.match(copy('t\\ast v').warnings.join(' '), /∗ как \*/);
+  for (const source of ['t*v', 't\\star v', '\\text{∗}']) {
+    assert.doesNotMatch(copy(source).warnings.join(' '), /∗ как \*/);
+  }
+});
+
 test('Биномиальный коэффициент и жирный символ восстанавливаются с предупреждением', () => {
   const warnings = [];
   const binomial = read('\x1a\x19m\x1dj\x1b\x1e', [[1, '\\binomab']], warnings);

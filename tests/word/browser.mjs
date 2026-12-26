@@ -107,6 +107,16 @@ async function check(browser, width, height, fromCaret = false) {
       assert.ok(await apply.isDisabled());
       assert.equal(await source.inputValue(), 'w');
       assert.match(await notice.innerText(), /проверьте документ/);
+      await refresh({ kind: 'caret' });
+      const operator = 'u\\ast z';
+      await source.fill(operator);
+      await apply.click();
+      const math = omml(operator);
+      const star = await reply('insert', { kind: 'equation', omml: math.replace('∗', '*') });
+      assert.equal(star.omml, math);
+      assert.match(await notice.innerText(), /∗ как \*/);
+      assert.equal(await source.inputValue(), operator);
+      assert.equal(await apply.innerText(), 'Заменить формулу');
       assert.deepEqual(errors, []);
       console.log('Word editor: fresh insertion, example confirmation, linked edit, stale result rejected.');
       return;

@@ -2,7 +2,7 @@ import { parseFormula } from '../core/index.js';
 
 // The returned Word markup can contain extra run properties or merge adjacent
 // runs. Compare parsed arguments, coalescing only compatible adjacent leaves.
-function sequence(root) {
+function sequence(root, normalizeMathAsterisk = false) {
   const values = [];
   function visit(node, variant = null, color = null) {
     if (node.type === 'row') {
@@ -12,7 +12,10 @@ function sequence(root) {
     } else if (node.type === 'symbol' || node.type === 'text') {
       if (!node.value) return;
       const previous = values.at(-1);
-      const value = node.value.replaceAll('−', '-');
+      let value = node.value.replaceAll('−', '-');
+      if (normalizeMathAsterisk && node.type === 'symbol' && node.kind === 'operator') {
+        value = value.replaceAll('∗', '*');
+      }
       if (previous?.type === node.type && previous.variant === variant && previous.color === color) {
         previous.value += value;
       } else {
@@ -21,8 +24,8 @@ function sequence(root) {
     } else {
       const current = {};
       for (const [key, value] of Object.entries(node)) {
-        if (key === 'rows') current.rows = value.map(row => row.map(sequence));
-        else current[key] = value?.type ? sequence(value) : value;
+        if (key === 'rows') current.rows = value.map(row => row.map(cell => sequence(cell, normalizeMathAsterisk)));
+        else current[key] = value?.type ? sequence(value, normalizeMathAsterisk) : value;
       }
       values.push(current);
     }
@@ -31,11 +34,23 @@ function sequence(root) {
   return values;
 }
 
-export function sameWordEquation(expected, received) {
+export function wordMatch(expected, received) {
   try {
-    const key = source => JSON.stringify(sequence(parseFormula(source, 'omml').tree));
-    return key(expected) === key(received);
+    const sent = parseFormula(expected, 'omml').tree;
+    const actual = JSON.stringify(sequence(parseFormula(received, 'omml').tree));
+    const original = JSON.stringify(sequence(sent));
+    if (original === actual) return 'exact';
+    // У Word наблюдалась только замена U+2217 на U+002A. Отдельно
+    // исключаем литеральный режим OMML, который ядро не воспроизводит.
+    const literal = /<(?:[\w.-]+:)?lit(?:\s|\/?>)/u;
+    if (original.includes('∗') && !literal.test(expected) && !literal.test(received) &&
+      JSON.stringify(sequence(sent, true)) === actual) return 'asterisk';
   } catch {
-    return false;
+    // Повреждённый XML не подтверждает запись.
   }
+  return null;
+}
+
+export function sameWordEquation(expected, received) {
+  return wordMatch(expected, received) !== null;
 }

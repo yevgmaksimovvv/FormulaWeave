@@ -9,7 +9,7 @@ namespace FormulaWeave.Word
     internal interface IDocsSession
     {
         Target CaptureDocs(bool paste, Target expected);
-        void InsertDocs(Target target, string package, Func<bool> current);
+        bool InsertDocs(Target target, string package, Func<bool> current);
     }
 
     // На STA Word жива только последняя команда. Она привязана к окну,
@@ -158,9 +158,10 @@ namespace FormulaWeave.Word
             Status = Connected;
             Advice = null;
             bool acceptedPaste = false, sending = false;
+            uint sequence = 0;
             try
             {
-                uint sequence = paste ? 0 : clipboard.Sequence;
+                if (!paste) sequence = clipboard.Sequence;
                 DocsSlice slice = null;
                 bool structured = false;
                 if (paste)
@@ -202,10 +203,16 @@ namespace FormulaWeave.Word
                 Status = paste ? "Проверка формулы из Docs…" : "Подготовка. Не вставляйте до «Скопировано».";
                 return true;
             }
-            catch (Exception)
+            catch (Exception error)
             {
                 pending = null;
                 if (sending) StopChannel();
+                if (!paste && !sending && error is UserError && error.Message == Bridge.Changed)
+                {
+                    if (sequence != 0 && Ready) guardedSequence = sequence;
+                    Reject(false, Stale, false);
+                    return true;
+                }
                 if (acceptedPaste)
                 {
                     Reject(true, sending ? NoLink : Stale);
@@ -267,9 +274,11 @@ namespace FormulaWeave.Word
                 if (command.Paste && kind == "paste")
                 {
                     string package = EquationXml.Package(value);
-                    session.InsertDocs(command.Target, package, () => Current(command));
+                    bool normalized = session.InsertDocs(command.Target, package, () => Current(command));
                     Status = "Формула из Docs вставлена";
                     Advice = command.Reconstruction;
+                    if (normalized) Advice = "Word сохранил математический знак ∗ как *. Сверьте запись при обратном переносе." +
+                        (Advice == null ? "" : " " + Advice);
                 }
                 else if (!command.Paste && kind == "copy" && DocsVocabulary.SafeLatex(value))
                 {

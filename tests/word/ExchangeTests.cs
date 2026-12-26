@@ -45,11 +45,11 @@ namespace FormulaWeave.Tests
             }
         }
 
-        private static FakeWord Selected()
+        private static FakeWord Selected(string omml = null)
         {
             var app = new FakeWord();
             var doc = app.ActiveDocument;
-            doc.Range(5, 5).InsertXML(EquationXml.Package(Fraction("j")));
+            doc.Range(5, 5).InsertXML(EquationXml.Package(omml ?? Fraction("j")));
             doc.Range(doc.EquationStart, doc.EquationEnd).Select();
             doc.Writes = 0;
             return app;
@@ -63,9 +63,9 @@ namespace FormulaWeave.Tests
             internal Dictionary<string, object> Request;
             internal bool FailSend;
 
-            internal ExchangeCase(bool selected)
+            internal ExchangeCase(bool selected, string omml = null)
             {
-                App = selected ? Selected() : new FakeWord();
+                App = selected ? Selected(omml) : new FakeWord();
                 Exchange = new DocsExchange(new WordSession(App), Clipboard, delegate(string message)
                 {
                     if (FailSend) throw new InvalidOperationException();
@@ -100,6 +100,10 @@ namespace FormulaWeave.Tests
 
         private static void DocsActions()
         {
+            CheckReads();
+            CheckScriptChanges();
+            CheckStructureLimits();
+            CheckMathAsterisks();
             CheckCommandFailures();
             CheckCopyBoundary();
             CheckUndoReentry();
@@ -228,6 +232,166 @@ namespace FormulaWeave.Tests
             p.Exchange.Receive(response);
             Check(p.App.ActiveDocument.Writes == 1 && p.App.UndoRecord.Starts == 1 && p.App.UndoRecord.Ends == 1 &&
                 p.Clipboard.Writes == 0, "validated paste, single undo step");
+        }
+
+        private static void CheckReads()
+        {
+            foreach (bool paste in new[] { false, true })
+            {
+                var test = new ExchangeCase(true);
+                var doc = test.App.ActiveDocument;
+                doc.OnReadXml = delegate { doc.OnReadXml = null; doc.Range(1, 1).Select(); };
+                Check(test.Exchange.Begin(paste) && !test.Exchange.Waiting && test.Exchange.Advice != null &&
+                    (string)test.Request["kind"] == "hello" && test.Clipboard.Writes == 0 && doc.Writes == 0,
+                    "selection changed before the first dispatch");
+            }
+            foreach (bool paste in new[] { false, true })
+            foreach (Action<ExchangeCase> change in new Action<ExchangeCase>[] {
+                f => f.App.ActiveDocument.Range(2, 2).Select(),
+                f => f.App.ActiveDocument = new FakeDocument(),
+                f => f.App.ActiveWindow = new FakeWindow(f.App.ActiveDocument),
+                f => f.App.ActiveDocument.TrackRevisions = true,
+                f => f.App.ActiveDocument.ProtectionType = 1,
+                f => f.App.ActiveDocument.ReadOnly = true,
+                f => f.App.ActiveWindow.Selection.Type = 3,
+                f => f.App.ActiveWindow.Selection.StoryType = 2,
+                f => f.App.Documents.Count = 0,
+                f => f.App.ActiveDocument.Special.Count = 1,
+                f => f.App.ActiveDocument.Saved = true,
+                f => f.App.ActiveDocument.Font.Italic = -1,
+                f => f.App.ActiveDocument.Text = "Lead" + f.App.ActiveDocument.Text.Substring(4)
+            })
+            {
+                var test = new ExchangeCase(true);
+                var doc = test.App.ActiveDocument;
+                Check(test.Exchange.Begin(paste), "valid request before reread");
+                int calls = 0;
+                doc.OnReadXml = delegate { doc.OnReadXml = null; calls++; change(test); };
+                test.Exchange.Receive(test.Response(paste ? Fraction("w") : Latex));
+                Check(calls == 1 && test.Clipboard.Writes == 0 && doc.Writes == 0 && doc.Undos == 0 &&
+                    test.App.ActiveDocument.Writes == 0 && test.App.UndoRecord.Starts == 0 &&
+                    test.Exchange.Advice != null, "selection changed inside WordOpenXML");
+            }
+        }
+
+        private static void CheckScriptChanges()
+        {
+            foreach (bool nested in new[] { false, true })
+            {
+                string power = "<m:sSup><m:e>" + Run("q") + "</m:e><m:sup>" + Run("7") + "</m:sup></m:sSup>";
+                string body = nested ? "<m:f><m:num>" + power + "</m:num><m:den>" + Run("p") + "</m:den></m:f>" : power;
+                string changed = Wrap(body.Replace("m:sSup", "m:sSub").Replace("m:sup", "m:sub"));
+                var test = new ExchangeCase(true, Wrap(body));
+                var doc = test.App.ActiveDocument;
+                string original = doc.Text;
+                string replacement = EquationXml.Package(changed);
+                Check(test.Exchange.Begin(true), "valid selected superscript");
+                test.App.UndoRecord.OnStart = delegate { doc.Record(); doc.Package = replacement; };
+                test.Exchange.Receive(test.Response(Fraction("z")));
+                Check(doc.Text == original && doc.Package == replacement && doc.Writes == 0 && doc.Undos == 0 &&
+                    doc.HistoryDepth == 2 && test.App.UndoRecord.Ends == 1 && test.Exchange.Advice != null,
+                    "same plain text, changed script inside custom undo");
+                Check(doc.Undo(1) && doc.Package == EquationXml.Package(Wrap(body)), "foreign script edit remains undoable");
+            }
+        }
+
+        private static void CheckStructureLimits()
+        {
+            var doc = new FakeDocument { Text = new string('w', 48) };
+            var root = new FakeNode { Range = doc.Range(0, 40), Functions = new FakeFunctions() };
+            var leaf = new FakeNode { Range = root.Range };
+            root.Functions.Items.Add(leaf);
+            foreach (int type in new[] { 20, 21, 22 })
+            {
+                leaf.Type = type;
+                Check(EquationStructure.Read(root, 0, 40).Length > 0, "do not request text arguments");
+            }
+            leaf.Type = 7;
+            leaf.Fields.Items.Add(root);
+            Reject(() => EquationStructure.Read(root, 0, 40), "recursive native argument");
+            var field = new FakeNode { Range = doc.Range(1, 41), Functions = new FakeFunctions() };
+            leaf.Fields.Items[0] = field;
+            Reject(() => EquationStructure.Read(root, 0, 40), "native argument outside function");
+            field.Range = doc.Range(1, 32);
+            string first = EquationStructure.Read(root, 0, 40);
+            field.Range = doc.Range(2, 33);
+            Check(first != EquationStructure.Read(root, 0, 40), "argument position contributes to shape");
+            field.Range = doc.Range(1, 40);
+            for (int i = 2; i < 32; i++)
+            {
+                var function = new FakeNode { Type = 7, Range = field.Range };
+                field.Functions.Items.Add(function);
+                field = new FakeNode { Range = doc.Range(i, 40), Functions = new FakeFunctions() };
+                function.Fields.Items.Add(field);
+            }
+            Reject(() => EquationStructure.Read(root, 0, 40), "native depth budget");
+            root.Functions.Items.Clear();
+            leaf.Type = 20;
+            for (int i = 0; i < 1025; i++) root.Functions.Items.Add(leaf);
+            Reject(() => EquationStructure.Read(root, 0, 40), "native item budget");
+
+            var reentry = new ExchangeCase(true);
+            var active = reentry.App.ActiveDocument;
+            active.NativeFunctions = delegate
+            {
+                if (active.StructureReads == 2) active.Range(0, 1).Select();
+                return FakeFunctions.From(active, XElement.Parse(Fraction("j")), active.EquationStart, active.EquationEnd);
+            };
+            Check(reentry.Exchange.Begin(true), "valid formula before native reentry");
+            reentry.Exchange.Receive(reentry.Response(Fraction("r")));
+            Check(active.StructureReads == 2 && active.Writes == 0 && active.Undos == 0,
+                "selection changed while reading native functions");
+
+            var copy = new ExchangeCase(true);
+            Check(copy.Exchange.Begin(false), "copy before structure check");
+            copy.Exchange.Receive(copy.Response(Latex));
+            Check(copy.Clipboard.Writes == 1 && copy.App.ActiveDocument.StructureReads == 0,
+                "copy does not enumerate native functions");
+            foreach (bool selected in new[] { false, true })
+            {
+                var test = new ExchangeCase(selected);
+                Check(test.Exchange.Begin(true), "valid paste before structure check");
+                test.Exchange.Receive(test.Response(Fraction("p")));
+                Check(test.App.ActiveDocument.Writes == 1 &&
+                    test.App.ActiveDocument.StructureReads == (selected ? 2 : 0),
+                    "read functions only on both sides of record start when replacing an equation");
+            }
+        }
+
+        private static void CheckMathAsterisks()
+        {
+            string normal = "<m:r><m:rPr><m:nor/></m:rPr><m:t>∗</m:t></m:r>";
+            string literal = "<m:r><m:rPr><m:lit/></m:rPr><m:t>∗</m:t></m:r>";
+            string combined = Wrap(Run("a∗b") + normal + literal + Run("⋆"));
+            string mathOnly = Wrap(Run("a*b") + normal + literal + Run("⋆"));
+            Check(EquationXml.ContentKey(combined, true) == EquationXml.ContentKey(mathOnly),
+                "normalize the math run only");
+            Check(EquationXml.ContentKey(combined, true) != EquationXml.ContentKey(combined.Replace('∗', '*')),
+                "literal and normal text cannot be normalized");
+            Check(EquationXml.ContentKey(combined, true) != EquationXml.ContentKey(mathOnly.Replace("⋆", "*")),
+                "preserve a different operator");
+            foreach (string source in new[] { Wrap(Run("q∗r")), Wrap(Run("q") + Run("∗") + Run("r")) })
+            {
+                var test = new ExchangeCase(false);
+                test.App.ActiveDocument.Failure = "normalize-asterisk";
+                Check(test.Exchange.Begin(true), "paste before asterisk normalization");
+                test.Exchange.Receive(test.Response(source));
+                var doc = test.App.ActiveDocument;
+                Check(doc.Text.Contains("q*r") && doc.Undos == 0 && test.Exchange.Advice != null &&
+                    test.Exchange.Advice.Contains("∗"), "confirmed math asterisk normalization is reported");
+                Check(doc.Undo(1) && doc.Text == "Head | Tail\r", "normalized asterisk undo");
+            }
+            foreach (string source in new[] {
+                Wrap("<m:r><m:rPr><m:nor/></m:rPr><m:t>∗</m:t></m:r>"), Wrap(Run("q⋆r")), Wrap(Run("q*r"))
+            })
+            {
+                var test = new ExchangeCase(false);
+                test.App.ActiveDocument.Failure = "force-asterisk";
+                Check(test.Exchange.Begin(true), "paste before asterisk mismatch");
+                test.Exchange.Receive(test.Response(source));
+                var doc = test.App.ActiveDocument;
+                Check(doc.Text == "Head | Tail\r" && doc.Undos == 1, "literal, reverse or star replacement rejected");
+            }
         }
 
         private static void CheckCommandFailures()
@@ -483,11 +647,20 @@ namespace FormulaWeave.Tests
             Check(app.ActiveDocument.Writes == 1 && app.ActiveDocument.Text == "Head [b4]| Tail\r", "native fraction");
             var xml = XElement.Parse(EquationXml.Extract(app.ActiveDocument.Package));
             Check(xml.Element(EquationXml.M + "f") != null && app.UndoRecord.Ends == 1, "formula shape and undo");
+
+            clipboard.Payload = Asterisk;
+            clipboard.Sequence++;
+            app.ActiveDocument.Failure = "normalize-asterisk";
+            Check(exchange.Begin(true), "math asterisk paste");
+            exchange.Receive(Console.ReadLine());
+            Check(app.ActiveDocument.Text.Contains("u*v") && app.ActiveDocument.Undos == 0 &&
+                exchange.Advice != null && exchange.Advice.Contains("∗"), "report normalized Docs asterisk");
         }
 
         private const string Input = @"{""data"":""{\""resolved\"":{\""dsl_spacers\"":\""\\u001a\\u0019b\\u001d4\\u001b\\u001e\"",\""dsl_styleslices\"":[{\""stsl_type\"":\""equation_function\"",\""stsl_styles\"":[null,{\""eqfs_c\"":\""\\\\frac\""}]}]}}""}";
         private const string Plain = @"{""data"":""{\""resolved\"":{\""dsl_spacers\"":\""\\u001ae+7\\u001e\"",\""dsl_styleslices\"":[{\""stsl_type\"":\""equation_function\"",\""stsl_styles\"":[]}]}}""}";
         private const string WordText = @"{""data"":""{\""resolved\"":{\""dsl_spacers\"":\""word\""}}""}";
+        private const string Asterisk = @"{""data"":""{\""resolved\"":{\""dsl_spacers\"":\""\\u001au\\u001fv\\u001e\"",\""dsl_styleslices\"":[{\""stsl_type\"":\""equation_function\"",\""stsl_styles\"":[null,null,{\""eqfs_c\"":\""\\\\ast\""}]}]}}""}";
 
         private static void DocsRead()
         {

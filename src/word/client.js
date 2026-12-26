@@ -1,4 +1,4 @@
-import { sameWordEquation } from './verify.js';
+import { wordMatch } from './verify.js';
 
 const entry = 'https://formulaweave.invalid/index.html';
 const unavailable = 'Связь с Word доступна только в установленной надстройке.';
@@ -75,7 +75,11 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
     let result;
     try {
       result = decode(data, pending.writing);
-      if (pending.writing && !sameWordEquation(pending.omml, result.omml)) throw new Error(unknown);
+      if (pending.writing) {
+        const match = wordMatch(pending.omml, result.omml);
+        if (!match) throw new Error(unknown);
+        if (match === 'asterisk') result.normalizedAsterisk = true;
+      }
     } catch (error) {
       fail(error);
       return;

@@ -156,6 +156,7 @@ function inlineMathML(text, warnings) {
     warnings.add('Word может изменить вид надстрочного или подстрочного знака.');
   }
   if (/\bmathvariant="[^"]*bold/.test(text)) warnings.add('Word может заменить жирное начертание на жирный курсив.');
+  if (/<mo(?:\s[^>]*)?>∗<\/mo>/.test(text)) warnings.add('Word может сохранить математический знак ∗ как *.');
   return checkedText(tag + text.slice(end));
 }
 
