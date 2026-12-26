@@ -20,7 +20,7 @@ namespace FormulaWeave.Word
                 Assert((int)app.Documents.Count == 0, "В Word обнаружены другие документы.");
                 Console.WriteLine("Word " + app.Version + " " + app.Build);
                 int failures = 0;
-                foreach (var run in new Action<object>[] { LiveFractions, LiveBatch, LiveNumbers, LiveNested })
+                foreach (var run in new Action<object>[] { LiveFractions, LiveBatch, LiveNumbers, LiveNested, LiveProtection })
                 {
                     try { run((object)app); }
                     catch (Exception failure)

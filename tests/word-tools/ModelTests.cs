@@ -80,6 +80,7 @@ namespace FormulaWeave.Word
             TestLayout();
             TestBridge();
             TestGuard();
+            ProtectedModel();
             TestEditorBridge();
             foreach (var flag in new[] { "", " w:val=\"1\"", " w:val=\"true\"" })
             {

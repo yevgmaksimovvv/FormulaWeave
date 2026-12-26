@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { palette, painted } from '../library/contrast.mjs';
+import { encodeLibrary } from '../../src/library/catalog.js';
 
 const sections = ['editorPanel', 'docx', 'library', 'word-tools'];
 const labels = ['Редактор', 'Документ', 'Библиотека', 'В Word'];
@@ -257,7 +258,74 @@ async function highContrast(open, output, report, scheme, width) {
   } finally { await ctx.close(); }
 }
 
+async function verifyDelayedTransfers(open, report) {
+  const { ctx, p, nav, ready, get, requests, selectGroup, key } = await open(760, 600);
+  try {
+    const library = p.locator('#navigation [aria-controls=library]');
+    const picker = p.locator('.fw-transfer button').first();
+    const modal = p.locator('.fw-dialog');
+    const source = p.locator('#source');
+    const saved = await encodeLibrary([{ name: 'Проба', source: 'a+1', format: 'latex', variant: null, color: null }]);
+    await source.fill('q+1');
+    await library.click();
+    await p.locator('.fw-transfer button:first-child:enabled').waitFor();
+    await p.evaluate(saved => {
+      const delayed = Promise.withResolvers();
+      window.releaseBackup = delayed.resolve;
+      window.backupReads = 0;
+      window.showOpenFilePicker = async () => {
+        await delayed.promise;
+        return [{ name: 'example.json', getFile: async () => {
+          window.backupReads++;
+          return new File([saved], 'example.json', { type: 'application/json' });
+        } }];
+      };
+    }, saved);
+    await picker.focus(); await key('Enter');
+    assert.ok(await picker.isDisabled());
+    await nav.click(); await ready(); await selectGroup();
+    await get('apply').focus();
+    await p.evaluate(async () => {
+      window.releaseBackup();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await p.evaluate(() => window.backupReads), 0);
+    assert.ok(await modal.isHidden());
+    assert.ok(await get('apply').evaluate(button => document.activeElement === button && !button.disabled));
+    assert.equal((await requests('tools.apply')).length, 0);
+
+    // Conversely, a delayed Word read must not cover an import dialog or
+    // restore its previous one-use write authorization in the background.
+    await p.evaluate(() => { window.chrome.webview.hold = 'tools.scan'; });
+    await get('refresh').click();
+    await p.waitForFunction(() => window.chrome.webview.held.length === 1);
+    await library.click();
+    await picker.focus(); await key('Enter');
+    await p.locator('.fw-dialog[open] .fw-import strong').waitFor();
+    const confirm = p.locator('.fw-dialog-actions .primary');
+    await confirm.focus();
+    await p.evaluate(async () => {
+      window.chrome.webview.release();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.ok(await modal.isVisible());
+    assert.ok(await confirm.evaluate(button => document.activeElement === button));
+    assert.equal(await get('name').textContent(), '');
+    assert.equal(await p.locator('#word-tools math').count(), 0);
+    assert.equal(await p.evaluate(() => window.backupReads), 1);
+    await key('Escape');
+    await modal.waitFor({ state: 'hidden' });
+    await nav.click(); await ready();
+    assert.ok(await get('apply').isDisabled());
+    assert.equal((await requests('tools.apply')).length, 0);
+    assert.equal(await source.inputValue(), 'q+1');
+    report.delayedTransfers = { staleFileReads: 0, explicitFileReads: 1, writes: 0, focusPreserved: true };
+    console.log('Поздний выбор JSON и ответ Word не подменяют активную вкладку, фокус или черновик.');
+  } finally { await ctx.close(); }
+}
+
 export async function checkPanels(open, output, report) {
+  await verifyDelayedTransfers(open, report);
   for (const [width, scale] of [[320, 1], [180, 2]]) await scenario(open, output, report, width, scale);
   for (const [scheme, width] of [['dark', 320], ['light', 760]]) await highContrast(open, output, report, scheme, width);
 }
