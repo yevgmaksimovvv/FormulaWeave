@@ -64,12 +64,22 @@ namespace FormulaWeave.Word
                 invocation == generation && active(), BatchRules.WrongWindow);
         }
 
+        private string ReadXml(object range)
+        {
+            CheckWindow();
+            string xml;
+            try { xml = WordRecord.ReadXml(application, range); }
+            catch (UserError error) { throw new ToolError(error.Message); }
+            CheckWindow();
+            return xml;
+        }
+
         private BatchState Read(BatchPlan plan = null, bool selection = true)
         {
             CheckWindow();
             BatchRules.Require(!(bool)((dynamic)application).UndoRecord.IsRecordingCustomRecord,
                 "Завершите другое действие в Word и обновите список.");
-            var state = new BatchState(document, window, plan, selection);
+            var state = new BatchState(document, window, ReadXml, plan, selection);
             CheckWindow();
             return state;
         }
@@ -151,7 +161,7 @@ namespace FormulaWeave.Word
 
         private void Apply(BatchState before, BatchPlan plan)
         {
-            var ranges = BatchRange.Resolve(document, before, plan);
+            var ranges = BatchRange.Resolve(document, before, plan, ReadXml);
             var proof = Prove(before, plan, ranges);
             BatchRules.Require(proof.Signature == plan.NativeSignature, BatchRules.Stale);
             Record(before, proof, "FormulaWeave — замена обозначений", delegate(Action beginWrite) {
@@ -171,7 +181,7 @@ namespace FormulaWeave.Word
             if (action == "tools.number")
             {
                 BatchRules.Require(before.AddError == "", before.AddError);
-                BatchRange.Equation(document, before.Selected);
+                BatchRange.Equation(document, before.Selected, ReadXml);
                 equations.Add(before.Selected.Ordinal);
                 position = before.Selected.End;
                 display = before.Selected.Display;
@@ -246,7 +256,7 @@ namespace FormulaWeave.Word
                     array.All(k => k is string && ((string)k).Length <= 64), BatchRules.Invalid);
                 var next = new BatchPlan(original.Source, array.Cast<string>().ToArray(), StringField(request, "text"));
                 var checkedState = Fresh(original);
-                var ranges = BatchRange.Resolve(document, checkedState, next);
+                var ranges = BatchRange.Resolve(document, checkedState, next, ReadXml);
                 next.NativeSignature = Prove(checkedState, next, ranges).Signature;
                 prepared = next;
                 return new {
@@ -262,7 +272,7 @@ namespace FormulaWeave.Word
             {
                 var state = Fresh(original);
                 var entry = state.Source.Items.SingleOrDefault(i => i.Id == target);
-                dynamic math = BatchRange.Equation(document, entry);
+                dynamic math = BatchRange.Equation(document, entry, ReadXml);
                 CheckWindow();
                 state.CheckSelection(document, window);
                 CheckWindow();

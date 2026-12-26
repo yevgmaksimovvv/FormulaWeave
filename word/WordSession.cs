@@ -119,8 +119,8 @@ namespace FormulaWeave.Word
 
         private string ReadXml(object range)
         {
-            if ((bool)app.UndoRecord.IsRecordingCustomRecord) throw new UserError(WordRecord.Busy);
-            return (string)((dynamic)range).WordOpenXML;
+            if (editorActive != null && !editorActive()) throw new UserError(Bridge.Changed);
+            return WordRecord.ReadXml((object)app, range);
         }
 
         private Target Capture(bool docs, bool paste, Target expected, Action<object, int, int> readStructure = null)

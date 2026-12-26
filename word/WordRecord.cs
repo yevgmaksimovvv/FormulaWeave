@@ -24,6 +24,18 @@ namespace FormulaWeave.Word
             EnsureIdle();
         }
 
+        // Reading XML can close a custom record. Other COM calls (even
+        // evaluating a Range) may pump messages, so guard the property
+        // itself, after resolving the range and checking its context.
+        internal static string ReadXml(object application, object range)
+        {
+            dynamic app = application;
+            if ((bool)app.UndoRecord.IsRecordingCustomRecord) throw new UserError(Busy);
+            string xml = (string)((dynamic)range).WordOpenXML;
+            if ((bool)app.UndoRecord.IsRecordingCustomRecord) throw new UserError(Busy);
+            return xml;
+        }
+
         private void EnsureIdle()
         {
             if ((bool)record.IsRecordingCustomRecord) throw new UserError(Busy);

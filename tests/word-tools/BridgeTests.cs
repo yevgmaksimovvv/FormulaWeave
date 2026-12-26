@@ -77,7 +77,11 @@ namespace FormulaWeave.Word
                 get
                 {
                     if (Literal != null) return Literal;
-                    if (whole) return doc.Visible;
+                    if (whole)
+                    {
+                        if (doc.OnStoryText != null) doc.OnStoryText();
+                        return doc.Visible;
+                    }
                     if (doc.Marked && Start == 8 && End == 26) return doc.Code;
                     if (doc.Marked && Start == 27 && End == 28) return doc.Number;
                     int from = doc.VisibleOffset(Start);
@@ -225,6 +229,7 @@ namespace FormulaWeave.Word
             public string Tail { get; set; }
             public bool Hidden { get; set; }
             public Action OnRead { get; set; }
+            public Action OnStoryText { get; set; }
             public Action OnStructure { get; set; }
             public Action Nested { get; set; }
             public string Style { get; set; }

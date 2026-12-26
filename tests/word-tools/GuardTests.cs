@@ -42,8 +42,43 @@ namespace FormulaWeave.Word
             Assert(undo.Starts == 1 && doc.Writes == 0 && doc.Undos == 0, "Использована команда после отказа.");
         }
 
+        private static void CheckForeignRecording()
+        {
+            foreach (string op in new[] { "scan", "prepare", "apply", "number", "goto" })
+            {
+                var app = new SimApp();
+                var doc = app.ActiveDocument;
+                var client = new Client(app);
+                object command = null;
+                if (op == "apply" || op == "number") command = Command(app, client, op);
+                if (op == "goto") command = new { token = client.Scan()["token"], target = "m1" };
+                if (op == "prepare")
+                {
+                    var scan = client.Scan();
+                    command = new { token = scan["token"], picks = Picks(scan, "denominator", "T", true), text = "τ" };
+                }
+                Action interrupt = delegate {
+                    doc.OnStoryText = doc.OnStructure = null;
+                    doc.Record.StartCustomRecord("Другая операция");
+                };
+                if (op == "scan") doc.OnStoryText = interrupt;
+                else doc.OnStructure = interrupt;
+                doc.OnRead = delegate {
+                    if (doc.Record.IsRecordingCustomRecord) doc.Record.EndCustomRecord();
+                };
+                var refusal = client.Post(op, command, false);
+                Assert((string)refusal["error"] == WordRecord.Busy && !refusal.ContainsKey("items") &&
+                    doc.Record.CustomRecordName == "Другая операция" && doc.Record.IsRecordingCustomRecord &&
+                    doc.Record.Starts == 1 && doc.Record.Ends == 0 && !doc.ReadDuringRecord &&
+                    doc.Writes == 0 && doc.Undos == 0 && doc.Value == "T", "Чужая группа при чтении " + op);
+                doc.Record.EndCustomRecord();
+                Assert(Rows(client.Scan()["items"]).Length == 1, "Повторное чтение после закрытия чужой группы.");
+            }
+        }
+
         private static void TestGuard()
         {
+            CheckForeignRecording();
             foreach (string op in new[] { "apply", "number", "reference", "update" })
             {
                 foreach (var change in new Action<SimApp, Client>[] {

@@ -59,7 +59,8 @@ namespace FormulaWeave.Word
                 (int)cursor.Range.Start == Start && (int)cursor.Range.End == End, BatchRules.Stale);
         }
 
-        internal BatchState(object document, object window, BatchPlan expected = null, bool selection = true)
+        internal BatchState(object document, object window, Func<object, string> readXml,
+            BatchPlan expected = null, bool selection = true)
         {
             dynamic doc = document;
             dynamic view = window;
@@ -80,7 +81,7 @@ namespace FormulaWeave.Word
             BatchRules.Require(Length > 0 && Length <= 500000, BatchRules.TooLarge);
             Saved = (bool)doc.Saved;
             TextHash = BatchRules.Hash((string)content.Text);
-            Source = BatchSource.Parse((string)content.WordOpenXML, expected);
+            Source = BatchSource.Parse(readXml((object)content), expected);
             BatchRules.Require(Source.FieldRisk.Length == 0, Source.FieldRisk);
             dynamic equations = doc.OMaths;
             BatchRules.Require((int)equations.Count == Source.Items.Count, BatchRules.Inconsistent);
@@ -251,14 +252,14 @@ namespace FormulaWeave.Word
             return code >= 0x1D400 && code <= 0x1D7FF && displayed.Normalize(NormalizationForm.FormKC) == source;
         }
 
-        internal static object Equation(object document, BatchEntry item)
+        internal static object Equation(object document, BatchEntry item, Func<object, string> readXml)
         {
             BatchRules.Require(item != null && item.Omml != null, BatchRules.Restricted);
             dynamic equation = ((dynamic)document).OMaths[item.Ordinal];
             dynamic range = equation.Range;
             BatchRules.Require((int)range.Start == item.Start && (int)range.End == item.End &&
                 BatchState.Safe((object)range), BatchRules.Restricted);
-            var individual = BatchSource.Parse((string)range.WordOpenXML);
+            var individual = BatchSource.Parse(readXml((object)range));
             BatchRules.Require(individual.Items.Count == 1 && individual.Items[0].Omml == item.Omml,
                 BatchRules.Ambiguous);
             return equation;
@@ -280,13 +281,13 @@ namespace FormulaWeave.Word
             range = span;
         }
 
-        internal static BatchRange[] Resolve(object document, BatchState state, BatchPlan plan)
+        internal static BatchRange[] Resolve(object document, BatchState state, BatchPlan plan, Func<object, string> readXml)
         {
             var ranges = new List<BatchRange>();
             foreach (var group in plan.Picks.GroupBy(p => p.Ordinal))
             {
                 var item = state.Source.Items[group.Key - 1];
-                var equation = Equation(document, item);
+                var equation = Equation(document, item, readXml);
                 foreach (var pick in group)
                 {
                     BatchRules.Require(item.Slots.Any(s => s.Key == pick.Key && s.Role == pick.Role &&
