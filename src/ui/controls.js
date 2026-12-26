@@ -58,7 +58,8 @@ export function attachControls({field,source,focus,focusTabs,undo,redo,copy,noti
       event.stopImmediatePropagation();
       fn();
     }
-    if(ctrl && !event.altKey && ['KeyZ','KeyY'].includes(key) && [source,field].includes(active)) {
+    if(ctrl && !event.altKey && ['KeyZ','KeyY'].includes(key) &&
+        ([source,field].includes(active) || active?.closest('.fw-appearance'))) {
       handle(key==='KeyZ'&&!event.shiftKey?undo:redo);
     } else if(ctrl && !event.altKey && key==='KeyC' && active===field) handle(copy);
     else if(event.altKey&&!ctrl && key==='Digit1') handle(focus);

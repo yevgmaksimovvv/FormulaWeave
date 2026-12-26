@@ -9,6 +9,7 @@ import { describe, linkDescription } from './description.js';
 import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachControls } from './controls.js';
+import { installFieldAppearance, toField } from './appearance.js';
 
 const $ = id=>document.getElementById(id);
 function text(node,value) { if(node.textContent!==value) node.textContent=value; }
@@ -33,6 +34,7 @@ export function createEditor() {
   field.menuItems=[];
   field.smartFence=true;
   const setDescription=linkDescription(field);
+  const setFieldAppearance=installFieldAppearance(field);
   const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
   const session=createSession();
   const shell=createShell();
@@ -40,6 +42,7 @@ export function createEditor() {
   const canvas=document.querySelector('.canvas'), empty=canvas.querySelector('.empty');
   const updateOverflow=observeOverflow(field,$('field'));
   const listeners=new Set();
+  const draftKeys=new WeakMap();
   let painting=false, lastValue='', description='', visualWarning='', hintState='';
   populateOptions(format,{auto:'Авто',...formats});
   populateOptions($('target'),targets);
@@ -48,6 +51,32 @@ export function createEditor() {
     if(field.disabled) return source.focus();
     if(document.activeElement!==field) HTMLElement.prototype.focus.call(field);
     if(!field.hasFocus()) field.focus();
+  }
+  // Closing a native dialog can focus the contenteditable keyboard sink while
+  // leaving the browser's insertion point inside the dismissed dialog. Arrow
+  // keys still reach MathLive in that state, but printable keys have no target.
+  // Restore only the native selection, never the math selection or the draft.
+  sink?.addEventListener('focus',()=>queueMicrotask(()=>{
+    if(document.activeElement!==field || field.shadowRoot.activeElement!==sink || !sink.isContentEditable) return;
+    const selection=window.getSelection();
+    const anchor=field.shadowRoot.getSelection?.()?.anchorNode ??
+      selection?.getComposedRanges?.({shadowRoots:[field.shadowRoot]})[0]?.startContainer ??
+      selection?.anchorNode;
+    if(!sink.contains(anchor)) selection?.selectAllChildren(sink);
+  }));
+  // History can return to an earlier draft even though its revision changes.
+  // Expose an opaque identity, never the editable object or its context.
+  function getDraftKey() {
+    const {draft}=session.current;
+    if(!draftKeys.has(draft)) draftKeys.set(draft,Object.freeze({}));
+    return draftKeys.get(draft);
+  }
+  function bindDraftContext(revision,context) {
+    const key=getDraftKey();
+    if(!session.bindDraftContext(revision,context)) return false;
+    // Only the association changed. Keep the identity of this history entry.
+    draftKeys.set(session.current.draft,key);
+    return true;
   }
   function getDraft() {
     const {draft,view}=session.current;
@@ -73,8 +102,8 @@ export function createEditor() {
       // Only core-generated LaTeX reaches the renderer. The original source
       // (including XML, pasted text and unsupported commands) stays in the model.
       field.disabled=false;
-      const preview=editableText(draft);
-      field.setValue(preview??'',{format:'latex',silenceNotifications:true});
+      const preview=editableText(draft.appearance?.base ?? draft);
+      field.setValue(toField(preview??''),{format:'latex',silenceNotifications:true});
       if (field.errors.length) throw Error();
       if(selection && selection.ranges.every(r=>r.every(offset=>offset>=0 && offset<=field.lastOffset))) {
         field.selection=selection;
@@ -122,10 +151,10 @@ export function createEditor() {
   function showWarning() {
     updateWarningFocus();
     const box=$('warning');
-    if(box.hidden || ![field,source].includes(document.activeElement)) return;
+    if(box.hidden || box.getAttribute('role')==='status' || ![field,source].includes(document.activeElement)) return;
     if(box.getBoundingClientRect().bottom+10>window.innerHeight) box.scrollIntoView({block:'nearest'});
   }
-  function render() {
+  function render(revealWarning=true) {
     const {draft,view,saved}=session.current;
     const {kind,error,slots,ready,tree}=draft;
     let projection, output;
@@ -133,7 +162,7 @@ export function createEditor() {
     catch (failure) {
       session.selectFormat('auto');
       shell.notify(failure.message,'error');
-      return render();
+      return render(revealWarning);
     }
     let copyError='';
     if(ready) {
@@ -141,7 +170,9 @@ export function createEditor() {
       catch(failure) {copyError=failure.message;}
     }
     const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,visualWarning);
-    const warning=kind==='slots'?'':error || copyError || warnings.join('\n');
+    const advisory=ready && !copyError ? draft.advisory : '';
+    const hintOnly=advisory && !warnings.length;
+    const warning=kind==='slots'?'':error || copyError || [advisory,...warnings].filter(Boolean).join('\n');
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
     toggle($('copy'),'disabled',!ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);
@@ -171,6 +202,8 @@ export function createEditor() {
     toggle($('restore'),'hidden',!saved);
     toggle($('sourceOptions'),'hidden',!saved && !reinterpret);
     const box=$('warning');
+    const role=hintOnly?'status':'alert';
+    if(box.getAttribute('role')!==role) box.setAttribute('role',role);
     toggle(box,'hidden',!warning);
     if(box.textContent!==warning) box.scrollTop=0;
     text(box,warning);
@@ -201,13 +234,14 @@ export function createEditor() {
     description=kind==='invalid'?error:describe(tree);
     setDescription(description);
     resize();
-    if(warning) requestAnimationFrame(showWarning);
+    if(warning && !hintOnly && revealWarning) requestAnimationFrame(showWarning);
   }
 
-  function update(replace=true) {
+  function update(replace=true,revealWarning=true) {
     if($('notification').classList.contains('success')) $('notification').hidden=true;
+    setFieldAppearance(session.current.draft.appearance);
     if(replace) showPreview();
-    render();
+    render(revealWarning);
     notifyListeners();
   }
   function setDraft(source,format='auto',options={}) {
@@ -234,13 +268,13 @@ export function createEditor() {
     if(['power','index','sum','integral','limit'].includes(template)) {
       latex=latex.replace('#0','\\mleft.#0\\mright.');
     }
-    field.insert(latex,{format:'latex',focus:true,selectionMode:'placeholder'});
+    field.insert(toField(latex),{format:'latex',focus:true,selectionMode:'placeholder'});
     syncVisual();
   }
   function travel(action) {
     if(!action()) return false;
     update();
-    if(document.activeElement!==source) focus();
+    if(document.activeElement!==source && !document.activeElement?.closest('.fw-appearance')) focus();
     return true;
   }
   const undo=()=>travel(session.undo), redo=()=>travel(session.redo);
@@ -298,8 +332,11 @@ export function createEditor() {
   render();
   focus();
   return Object.freeze({
-    getDraft,setDraft,setTree,setViewFormat,undo,redo,focus,
-    bindDraftContext:session.bindDraftContext,
+    getDraft,getDraftKey,setDraft,setTree,setViewFormat,undo,redo,focus,
+    bindDraftContext,
+    getAppearance:session.getAppearance,
+    // Extra warning lines must not scroll the next style button out of reach.
+    setAppearance(options) {session.setAppearance(options);update(true,false);},
     exportFormula:format=>exportDraft(session.current.draft,format),
     onChange(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
     getTarget:transfer.getTarget,setTarget:transfer.setTarget,

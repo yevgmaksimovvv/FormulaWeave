@@ -13,6 +13,8 @@
     "test:ui": "node tests/ui/browser.mjs",
     "test:docx": "node --test \"tests/docx/*.test.js\"",
     "test:docx-ui": "node tests/docx/browser.mjs",
+    "test:library": "node --test \"tests/library/*.test.js\"",
+    "test:library:ui": "node tests/library/browser.mjs",
     "test:core": "node --test \"tests/core/*.test.js\""
   },
   "dependencies": {

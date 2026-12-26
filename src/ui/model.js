@@ -26,8 +26,30 @@ function blank(node) {
     !node.value.replace(/[\s\u200B-\u200F\u2060-\u2064\uFEFF]/gu, '');
 }
 
+// A trailing binary operator may be deliberate. Look only at the top line
+// of a fraction argument, never at a charge in a superscript or a text run.
+function fractionHint(part, label) {
+  while (part.type === 'style') part = part.body;
+  if (part.type !== 'row') return '';
+  let sign;
+  for (let i=part.children.length-1; i>=0; i--) {
+    let node = part.children[i];
+    while (node.type === 'style') node = node.body;
+    if (blank(node)) continue;
+    if (!sign) {
+      if (node.type !== 'symbol' || node.kind !== 'operator' || !['+', '−', '-', '=', '×', '÷'].includes(node.value)) return '';
+      sign = node.value;
+    } else {
+      if (node.type === 'symbol' && node.kind === 'operator') return '';
+      return 'Проверьте ' + label + '. Он заканчивается знаком «' + sign + '».';
+    }
+  }
+  return '';
+}
+
 export function inspectTree(tree, supplied=false) {
   const missing = [];
+  let advisory = '';
   const kinds = new Set();
   let cells = 0, count = 0, emptyCell = false, emptyLastLine = false, separateBody = false;
   function visit(node, followed=false) {
@@ -51,6 +73,7 @@ export function inspectTree(tree, supplied=false) {
         break;
       }
       case 'fraction':
+        advisory ||= fractionHint(node.numerator, 'числитель') || fractionHint(node.denominator, 'знаменатель');
         required(node.numerator, 'Заполните числитель дроби.');
         required(node.denominator, 'Заполните знаменатель дроби.');
         break;
@@ -90,7 +113,7 @@ export function inspectTree(tree, supplied=false) {
   }
   visit(tree);
   if (!missing.length && blank(tree)) missing.push('Введите выражение.');
-  return { missing, emptyCell, emptyLastLine, separateBody, kinds, cells, count };
+  return { missing, advisory, emptyCell, emptyLastLine, separateBody, kinds, cells, count };
 }
 
 export function emptyDraft(context = null) {
@@ -217,6 +240,8 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
     ready:kind==='ready' || kind==='notice', kind,
     error:incomplete ? unique(inspection.missing).join(' ') : slots?'Заполните пустые поля формулы.':'',
     slots:Math.max(slots, inspection.missing.length),
+    // A typing hint is local to this tree. It is not a conversion loss.
+    advisory:inspection.advisory,
     warnings:notices, provenance, preview:preview.text, previewWarnings:preview.warnings, kinds:inspection.kinds,
     promoted:!!group?.promoted,
   };

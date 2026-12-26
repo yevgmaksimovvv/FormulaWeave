@@ -1,4 +1,5 @@
 import { makeDraft, prepareCopy, targets, unique } from './model.js';
+import { decorate, fromField } from './appearance.js';
 
 const key='formulaweave.copy-target';
 const isTarget = target => Object.hasOwn(targets,target);
@@ -32,9 +33,9 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     const {draft}=session.current;
     if(!draft.ready) throw Error(draft.error || 'Сначала введите формулу.');
     const partial=allowSelection && !field.selectionIsCollapsed && !wholeSelection();
-    const item=partial ? makeDraft(field.getValue(field.selection,'latex'),'mathlive',{
+    const item=partial ? decorate(makeDraft(fromField(field.getValue(field.selection,'latex')),'mathlive',{
       warnings:unique(draft.provenance??[],draft.previewWarnings),
-    },true) : draft;
+    },true), draft.appearance) : draft;
     if(!item.ready) throw Error('Выделите фрагмент целиком, вместе с его аргументами.');
     return { ...prepareCopy(item,selector.value,provider), partial };
   }
