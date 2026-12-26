@@ -19,3 +19,14 @@ jobs:
       - name: Build and verify with synthetic files and an in-memory registry
         shell: pwsh
         run: ./tests/installer/Test.ps1
+
+  source:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify the full package and rebuild offline without installing
+        shell: pwsh
+        run: ./tests/installer/TestFromSource.ps1 -ExpectedRevision $env:GITHUB_SHA
