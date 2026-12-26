@@ -1,5 +1,8 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { checkSeries } from './check.mjs';
 
 export function documentXml(docx) {
   const part = 'word/document.xml';
@@ -25,7 +28,52 @@ export function makeSeries(equations) {
   add('word/document.xml',
     '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
     equations.map(eq => '<w:p>' + eq + '</w:p>').join('') + '<w:sectPr/></w:body></w:document>');
-  return zipSync(parts);
+  return zipSync(parts,{mtime:new Date(2000,0,1)});
+}
+
+export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+// Keep file names, document content, parser diagnostics and free-form
+// metadata out of the report. An unattributed document is still checkable.
+function protocol(args) {
+  const {app,version,imported,exported,edit = 'not-tested'} = args;
+  if (!['not-tested','passed','failed'].includes(edit)) return null;
+  if ([app,version,imported,exported].every(v => v === undefined)) {
+    return {app:null,version:null,imported:null,exported:null,edit};
+  }
+  if (!args.source || !['word','google-docs','libreoffice'].includes(app) ||
+      !['open-docx','upload-docx','convert-docx'].includes(imported) ||
+      !['save-docx','download-docx'].includes(exported)) return null;
+  if (!/^\d{1,5}(\.\d{1,5}){1,3}$/u.test(version) &&
+      !(app === 'google-docs' && version === 'web-unversioned')) return null;
+  return {app,version,imported,exported,edit};
+}
+
+function inspectFile(path,samples) {
+  let hash = null;
+  try {
+    const bytes = readFileSync(path);
+    hash = sha256(bytes);
+    const rows = checkSeries(samples,documentXml(bytes));
+    const status = rows.every(r => r.result === 'preserved') ? 'match' : 'mismatch';
+    return {sha256:hash,status,count:rows.length,rows};
+  } catch (error) {
+    if (error.code === 'equation-count') return {sha256:hash,status:'mismatch',count:error.actual};
+    return {sha256:hash,status:'error',reason:hash ? 'unreadable-document' : 'unreadable-file'};
+  }
+}
+
+export function reviewSeries(args,samples) {
+  const metadata = protocol(args);
+  const input = args.source ? inspectFile(args.source,samples) : null;
+  const {rows,...output} = inspectFile(args.series,samples);
+  const states = [input?.status,output.status];
+  const status = !metadata || states.includes('error') ? 'error'
+    : states.includes('mismatch') ? 'mismatch' : 'match';
+  return {
+    transfer:{status,input,output,metadata,reason:metadata ? undefined : 'invalid-protocol'},
+    series:rows ?? {error:output.reason ?? 'equation-count'},
+  };
 }
 
 export function pandoc(executable,args,input) {

@@ -49,3 +49,19 @@ export const stacked = {
   omml:wrap(sum(tag('eqArr',rows.map(line => arg(run(line))).join('')))),
   alternate:wrap(sum(grid(rows.map(line => [line])))),
 };
+
+// Each pair changes only the spelling of an existing task. These probes are
+// outside the throughput samples and do not increase the corpus denominator.
+const sine = examples.find(s => s.id === 'function');
+export const variants = {
+  latex:[
+    {label:'plain',sample:sine},
+    {label:'left-right',sample:{...sine,latex:'\\sin\\left(\\theta\\right)=\\frac{a}{b}'}},
+    {label:'braced',sample:{...sine,latex:'\\sin{(\\theta)}=\\frac{a}{b}'}},
+  ],
+  omml:[
+    {label:'implicit',sample:implicit},
+    {label:'explicit',sample:{...implicit,omml:implicit.omml.replace('<m:naryPr>',
+      '<m:naryPr><m:chr m:val="∫"/>')}},
+  ],
+};

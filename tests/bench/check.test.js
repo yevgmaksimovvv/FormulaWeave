@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { examples, implicit, office, stacked } from '../../bench/cases.mjs';
-import { checkCopy, checkLatex, checkOffice, checkSeries } from '../../bench/check.mjs';
+import { examples, implicit, office, stacked, variants } from '../../bench/cases.mjs';
+import { argumentShape, checkCopy, checkLatex, checkOffice, checkSeries } from '../../bench/check.mjs';
 import { rotate, stats } from '../../bench/common.mjs';
 import { assess, summarize } from '../../bench/flow.mjs';
 import { convertFormula } from '../../src/core/index.js';
@@ -62,6 +62,43 @@ test('a default integral sign is different from an explicitly empty sign',() => 
   assert.equal(checkLatex(implicit,'\\int_1^0 f(t)'),'different');
 });
 
+test('repairing malformed TeX is not evidence that the submitted groups were intact',() => {
+  const {fraction,power,padded} = sample;
+  for (const [s,t] of [
+    [fraction,fraction.latex.slice(0,-1)], [power,power.latex+'}'],
+    [padded,padded.latex.replace('\\end{matrix}','')],
+    [padded,padded.latex.replace('\\end{matrix}','\\end{pmatrix}')],
+    [padded,padded.latex.replace('p&','{p&') + '}'],
+  ]) assert.equal(checkLatex(s,t),'invalid');
+});
+
+test('extra text in an OMML property or outside an m:t cannot disappear',() => {
+  const s = sample.fraction;
+  for (const changed of [
+    s.omml.replace('<m:num>','<m:num>x+'),
+    s.omml.replace('<m:r>','<m:r><![CDATA[42+]]>'),
+    s.omml.replace('<m:r>','<m:r><m:unknown>42+</m:unknown>'),
+    s.omml.replace('<m:radPr>','<m:radPr><m:r><m:t>42+</m:t></m:r>'),
+    s.omml.replace('<m:t>x','<m:t><m:unknown>x</m:unknown>'),
+  ]) assert.equal(checkOffice(s,changed),'invalid');
+});
+
+test('separate diagnostics keep an explicit integral and alternate sine inputs out of the denominator',() => {
+  assert.equal(variants.latex.length,3);
+  for (const {sample:s} of variants.latex) {
+    const xml = convertFormula(s.latex,'latex','omml').text;
+    assert.equal(checkOffice(sample.function,xml),'preserved');
+    assert.equal(argumentShape(xml),'delimiter');
+  }
+  const fn = sample.function.omml;
+  for (const [text,shape] of [['(','opening-only'],['(θ)','text-parentheses']]) {
+    assert.equal(argumentShape(fn.replace(/<m:d>.*<\/m:d>/,'<m:r><m:t>'+text+'</m:t></m:r>')),shape);
+  }
+  assert.equal(argumentShape(sample.fraction.omml),'no-function');
+  assert.equal(variants.omml.length,2);
+  for (const {sample:s} of variants.omml) assert.equal(checkOffice(implicit,s.omml),'preserved');
+});
+
 test('two rows in the lower limit accept equation arrays and one-column matrices',() => {
   for (const xml of [stacked.omml,stacked.alternate]) {
     assert.equal(checkOffice(stacked,xml),'preserved');
@@ -96,6 +133,14 @@ test('the copied fraction and a standalone MathML wrapper are distinct observati
   assert.deepEqual(checkCopy(fragment),{correct:true,standalone:false});
   assert.equal(checkCopy(fragment.replace('3','2')).correct,false);
   assert.equal(checkCopy(fragment.replaceAll('msqrt','mrow')).correct,false);
+  for (const width of ['0','0em','0.0pt','-0px']) {
+    assert.equal(checkCopy(fragment.replace('<mfrac>','<mfrac linethickness="'+width+'">')).correct,false);
+  }
+  for (const extra of ['<mspace width="5em"/>','<mo>&#x2062;</mo>','<mtext/>']) {
+    assert.equal(checkCopy(fragment.replace('<mfrac>','<mfrac>'+extra)).correct,false);
+  }
+  assert.throws(() => checkCopy(fragment.replace('<msqrt>','<msqrt><mspace>42+</mspace>')));
+  assert.throws(() => checkCopy(fragment.replace('<msqrt>','<msqrt><![CDATA[42+]]>')));
   assert.throws(() => checkCopy(full.replace('1998','1999')));
 });
 

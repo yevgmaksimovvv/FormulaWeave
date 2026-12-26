@@ -22,7 +22,7 @@ jobs:
       - name: Check both directions and synthetic DOCX
         run: |
           node bench/formats.mjs --runs 3 --out bench/.local/formats.json --create bench/.local/series.docx
-          node bench/formats.mjs --runs 3 --out bench/.local/read.json --series bench/.local/series.docx
+          node bench/formats.mjs --runs 3 --out bench/.local/read.json --source bench/.local/series.docx --series bench/.local/series.docx --strict
       - run: npx --no-install playwright install --with-deps chromium --only-shell
       - name: Check all input and copy paths without timing thresholds
         run: node bench/web.mjs --runs 1 --out bench/.local/web.json

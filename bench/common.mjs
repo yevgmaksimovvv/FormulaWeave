@@ -4,10 +4,10 @@ import { arch, platform, release, cpus } from 'node:os';
 import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 
-export function stats(samples) {
+export function stats(samples,{signed=false} = {}) {
   if (!samples.length) return {n:0,median:null,p95:null};
   const sorted = samples.slice().sort((a,b) => a-b);
-  if (!sorted.every(x => Number.isFinite(x) && x >= 0)) throw Error('Invalid measurement');
+  if (!sorted.every(x => Number.isFinite(x) && (signed || x >= 0))) throw Error('Invalid measurement');
   const n = sorted.length;
   return {n, median:(sorted[Math.floor((n-1)/2)] + sorted[Math.floor(n/2)]) / 2,
     p95:sorted[Math.ceil(n*0.95)-1]};

@@ -1,5 +1,5 @@
 import { DOMParser } from '@xmldom/xmldom';
-import { convertLatexToMathMl } from 'mathlive/ssr';
+import { convertLatexToMathMl, validateLatex } from 'mathlive/ssr';
 import { office } from './cases.mjs';
 
 const math = 'http://www.w3.org/1998/Math/MathML';
@@ -8,9 +8,48 @@ const children = el => Array.from(el?.childNodes ?? []).filter(x => x.nodeType =
 const direct = (el,key,ns=office) => children(el).find(c => c.namespaceURI === ns && c.localName === key);
 const clean = text => text.replace(/\s/gu,'').replaceAll('−','-');
 const on = value => !['off','0','false'].includes(value);
+const is = (el,ns,name) => el?.namespaceURI === ns && el.localName === name;
+const hasText = el => Array.from(el.childNodes).some(c => [3,4].includes(c.nodeType) && c.data.trim());
 function xml(source) {
   return new DOMParser({ onError(level,message) { throw Error(message); } })
     .parseFromString(source, 'application/xml').documentElement;
+}
+
+// Check even the properties and runs omitted by the projection. Text may
+// only occur in a leaf m:t directly below m:r in the measured vocabulary.
+function invalidText(el) {
+  if (is(el,office,'t')) return !is(el.parentNode,office,'r') || children(el).length !== 0;
+  if (is(el,office,'r') && children(el).some(c =>
+    !is(c,office,'t') && !is(c,office,'rPr') && !is(c,word,'rPr'))) return true;
+  if (el.localName.endsWith('Pr') && clean(el.textContent)) return true;
+  return hasText(el) || children(el).some(invalidText);
+}
+
+function paragraphSignals(item) {
+  let paragraph = item.parentNode;
+  while (paragraph && !is(paragraph,word,'p')) paragraph = paragraph.parentNode;
+  if (!paragraph) return is(item.ownerDocument.documentElement,word,'document') ? ['missing-paragraph'] : [];
+  const outside = el => !is(el,office,'oMath') && (Array.from(el.childNodes).some(c =>
+    [3,4].includes(c.nodeType) && c.data.replace(/[\s\u200B\u2060]/gu,'')) || children(el).some(outside));
+  const signals = [];
+  if (outside(paragraph)) signals.push('adjacent-text');
+  if (paragraph.getElementsByTagNameNS(office,'oMath').length !== 1) signals.push('shared-paragraph');
+  return signals;
+}
+
+// No content is returned by this diagnostic, only the location of the
+// function argument. A missing function and a split argument differ.
+export function argumentShape(source) {
+  const root = xml(source);
+  const fn = root.getElementsByTagNameNS(office,'func')[0];
+  if (!fn) return 'no-function';
+  const arg = direct(fn,'e');
+  if (!arg) return 'no-argument';
+  if (direct(arg,'d')) return 'delimiter';
+  const text = clean(arg.textContent);
+  if (text === '(') return 'opening-only';
+  if (text === '(θ)') return 'text-parentheses';
+  return 'other';
 }
 
 // Compare the editable arguments, including position and multiplicity. Runs
@@ -60,6 +99,7 @@ export function checkOffice(sample,source) {
   if (!items.length) return 'no-object';
   if (items.length !== 1) return 'multiple-objects';
   const actual = items[0];
+  if (invalidText(actual)) return 'invalid';
   if (sample.id === 'unknown') return actual.textContent.includes('notacommand') ? 'literal' : 'different';
   if (sample.id === 'stacked' && actual.textContent.includes('\\substack')) return 'literal';
   const reference = xml(sample.omml);
@@ -79,10 +119,16 @@ export function checkOffice(sample,source) {
 
 export function checkSeries(samples,documentXml) {
   const equations = Array.from(xml(documentXml).getElementsByTagNameNS(office,'oMath'));
-  if (equations.length !== samples.length) {
-    throw Error('Expected ' + samples.length + ' equations in order, got ' + equations.length);
-  }
-  return samples.map((sample,i) => ({id:sample.id, result:checkOffice(sample,equations[i].toString())}));
+  if (equations.length !== samples.length) throw Object.assign(
+    Error('Expected ' + samples.length + ' equations in order, got ' + equations.length),
+    {code:'equation-count',actual:equations.length});
+  return samples.map((sample,i) => {
+    const item = equations[i];
+    const equationResult = checkOffice(sample,item.toString());
+    const signals = paragraphSignals(item);
+    const result = equationResult === 'preserved' && signals.length ? 'outside-equation' : equationResult;
+    return {id:sample.id,result,equationResult,signals};
+  });
 }
 
 // A common third parser for both LaTeX writers. Only the property checks
@@ -91,19 +137,44 @@ function mathTree(el) {
   if (el.namespaceURI !== math) throw Error('Unexpected MathML namespace');
   const name = el.localName;
   if (name === 'merror') throw Error('MathML conversion failed');
-  if (name === 'mspace' || (name === 'mo' && el.textContent === '\u2062')) return null;
+  const elements = children(el);
   if (['mi','mn','mo','mtext'].includes(name)) {
-    if (children(el).length) throw Error('Expected MathML token');
+    if (elements.length) throw Error('Expected MathML token');
+    if (name === 'mo' && el.textContent === '\u2062') return null;
     const text = clean(el.textContent);
     return text ? [name,el.getAttribute('mathvariant'),text] : null;
   }
-  if (Array.from(el.childNodes).some(c => c.nodeType === 3 && c.data.trim())) {
-    throw Error('Unexpected text outside MathML token');
+  if (hasText(el)) throw Error('Unexpected text outside MathML token');
+  if (name === 'mspace') {
+    if (elements.length) throw Error('Expected empty mspace');
+    return null;
   }
-  const parts = children(el).map(mathTree).filter(Boolean);
-  if (name === 'mfrac' && parts.length !== 2) throw Error('Expected numerator and denominator');
+  // Count original operands before normalising spacing or invisible operators.
+  const arity = {mfrac:2,mroot:2,msub:2,msup:2,munder:2,mover:2,msubsup:3,munderover:3}[name];
+  const parts = elements.map(mathTree).filter(Boolean);
+  if (arity && (elements.length !== arity || parts.length !== arity)) return ['wrong-arity'];
+  if (name === 'mfrac' && el.hasAttribute('linethickness')) {
+    const width = el.getAttribute('linethickness').trim();
+    if (!/^(thin|medium|thick)$/u.test(width) && !(/^(?:\d+(?:\.\d*)?|\.\d+)(?:em|ex|px|pt|%)?$/u.test(width)
+        && parseFloat(width) > 0)) return ['invalid-bar'];
+  }
   if (['mrow','math'].includes(name) && parts.length === 1) return parts[0];
   return [name === 'munderover' ? 'msubsup' : name,...parts];
+}
+
+// MathLive repairs some incomplete input. Check paired groups and named
+// environments before rendering this restricted corpus of LaTeX.
+function balanced(text) {
+  const stack = [];
+  for (const [token,command,env] of text.matchAll(/\\(begin|end)\s*\{([a-zA-Z*]+)\}|\\(?:[a-zA-Z]+|.)|[{}]/gu)) {
+    if (command === 'begin') stack.push(env);
+    else if (command === 'end') {
+      if (stack.pop() !== env) return false;
+    } else if (token === '{') stack.push('{');
+    else if (token === '}' && stack.pop() !== '{') return false;
+    else if (token === '\\begin' || token === '\\end') return false;
+  }
+  return !stack.length;
 }
 
 function parseMathML(text) {
@@ -114,6 +185,7 @@ function parseMathML(text) {
 }
 
 export function checkLatex(sample,text) {
+  if (!balanced(text) || validateLatex(text).length) return 'invalid';
   const shape = tex => parseMathML(convertLatexToMathMl(tex)).shape;
   const actual = shape(text);
   if (actual === shape(sample.latex)) return 'preserved';
