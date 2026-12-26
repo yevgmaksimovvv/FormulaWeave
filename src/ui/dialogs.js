@@ -1,0 +1,98 @@
+const $ = id=>document.getElementById(id);
+const examples=[
+  ['Дробь с корнем','\\frac{\\sqrt{x+1}}{y-2}','<mfrac><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt><mrow><mi>y</mi><mo>−</mo><mn>2</mn></mrow></mfrac>'],
+  ['Теорема Пифагора','a^2+b^2=c^2','<msup><mi>a</mi><mn>2</mn></msup><mo>+</mo><msup><mi>b</mi><mn>2</mn></msup><mo>=</mo><msup><mi>c</mi><mn>2</mn></msup>'],
+  ['Площадь круга','S=\\pi r^2','<mi>S</mi><mo>=</mo><mi>π</mi><msup><mi>r</mi><mn>2</mn></msup>'],
+  ['Интеграл','\\int_0^1 x^2\\,dx=\\frac13','<msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup><msup><mi>x</mi><mn>2</mn></msup><mi>d</mi><mi>x</mi><mo>=</mo><mfrac><mn>1</mn><mn>3</mn></mfrac>']
+];
+export function setupDialogs(load,description) {
+  const dialog=$('dialog'), body=$('dialogBody');
+  function open(title,html) {
+    $('dialogTitle').textContent=title;
+    body.innerHTML=html;
+    if (!dialog.open) dialog.showModal();
+  }
+  $('close').onclick=()=>dialog.close();
+  dialog.addEventListener('click',event=>{
+    if(event.target!==dialog) return;
+    const rect=dialog.getBoundingClientRect();
+    if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom) dialog.close();
+  });
+  $('examples').onclick=()=>{
+    open('Примеры формул',examples.map(([label,_,math])=>
+      `<button class="choice">${label}<math aria-hidden="true">${math}</math></button>`
+    ).join('')+'<p>Пример заменит текущую формулу. Вернуть её можно сочетанием <kbd>Ctrl + Z</kbd>.</p>');
+    body.querySelectorAll('button').forEach((btn,i)=>btn.onclick=()=>{
+      dialog.close();
+      load(examples[i][1]);
+    });
+    body.querySelector('button').focus();
+  };
+  $('shortcuts').onclick=()=>open('Сочетания клавиш',`<dl class="key-list">
+    <dt>К формуле</dt><dd><kbd>Alt + 1</kbd></dd>
+    <dt>К быстрому вводу</dt><dd><kbd>Alt + 2</kbd></dd>
+    <dt>К инструментам</dt><dd><kbd>Alt + 3</kbd></dd>
+    <dt>Структура формулы</dt><dd><kbd>Alt + 4</kbd></dd>
+    <dt>Копировать формулу</dt><dd><kbd>Ctrl + C</kbd></dd>
+    <dt>Вставить в формулу</dt><dd><kbd>Ctrl + V</kbd></dd>
+    <dt>Сменить инструмент</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd>
+    <dt>Перейти к кнопкам</dt><dd><kbd>Tab</kbd></dd>
+    <dt>Вставить шаблон</dt><dd><kbd>Enter</kbd></dd>
+    <dt>К пустому полю</dt><dd><kbd>Tab</kbd></dd>
+    <dt>К предыдущему полю</dt><dd><kbd>Shift + Tab</kbd></dd>
+    <dt>Отменить действие</dt><dd><kbd>Ctrl + Z</kbd></dd>
+    <dt>Повторить действие</dt><dd><kbd>Ctrl + Y</kbd></dd>
+    <dt>Закрыть окно</dt><dd><kbd>Esc</kbd></dd>
+  </dl>`);
+  $('guide').onclick=()=>open('Как набрать дробь с корнем',`
+    <p>Выберите <b>Дробь</b>. В числителе выделится пустой квадрат. Нажмите <b>Корень</b> и наберите <b>x+1</b>.</p>
+    <p>Нажмите <kbd>Tab</kbd> и наберите <b>y−2</b> в знаменателе. Исправить любой знак можно прямо в формуле.</p>
+    <p>Чтобы взять под корень уже набранную часть, выделите её и нажмите <b>Корень</b>.</p>
+    <p>В строку «Быстрый ввод» можно ввести <code>sqrt(x+1)/(y-2)</code>. Режим «Авто» распознает запись. Выберите другой формат, чтобы увидеть его представление.</p>
+    <p>Выберите Word, Google Docs или формат рядом с кнопкой «Копировать». При запрете браузера нажмите <kbd>Ctrl + C</kbd> в открывшемся окне.</p>
+    <p>В поле формулы <kbd>Ctrl + C</kbd> копирует выделенную часть или всю формулу. В строке ввода копируется выделенный текст.</p>
+    <p>Редактор работает на этом устройстве. После закрытия окна черновик исчезнет.</p>`);
+$('structure').onclick=()=>{
+    open('Структура формулы','<p class="readable"></p>');
+    body.firstElementChild.textContent=description();
+  };
+
+  function copyDialog({title, message, text, warnings=[], confirm}) {
+    open(title,'');
+    if(warnings.length) {
+      const list=document.createElement('ul');
+      list.className='warnings';
+      for(const warning of warnings) {
+        const item=document.createElement('li');
+        item.textContent=warning;
+        list.append(item);
+      }
+      body.append(list);
+    }
+    const explanation=document.createElement('p');
+    explanation.textContent=message;
+    const result=document.createElement('textarea');
+    result.setAttribute('aria-label','Текст для копирования');
+    result.className='output';
+    result.rows=4;
+    result.value=text;
+    result.readOnly=true;
+    result.spellcheck=false;
+    body.append(explanation,result);
+    if(confirm) {
+      const button=document.createElement('button');
+      button.className='primary';
+      button.textContent='Скопировать';
+      button.onclick=()=>{
+        dialog.close();
+        confirm();
+      };
+      body.append(button);
+      button.focus();
+    } else {
+      result.focus();
+      result.select();
+    }
+  }
+  return {copyDialog};
+}

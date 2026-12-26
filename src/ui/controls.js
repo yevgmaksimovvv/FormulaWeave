@@ -1,0 +1,88 @@
+import { icon } from './icons.js';
+const $=id=>document.getElementById(id);
+
+export function attachControls({field,source,focus,focusTabs,undo,redo,copy,notify,getPanel,updateOverflow}) {
+  for(const name of ['undo','redo','clear','copy']) {
+    $(name).addEventListener('pointerdown',event=>{
+      if(event.pointerType==='mouse') event.preventDefault();
+    });
+  }
+  $('undo').onclick=undo;
+  $('redo').onclick=redo;
+  document.querySelector('.stage').addEventListener('click',event=>{
+    if(event.target!==field) focus();
+  });
+  function zoom(delta) {
+    const next=parseInt($('zoomReset').textContent,10)+delta;
+    const amount=delta===0?100:Math.max(50,Math.min(200,next));
+    $('zoomReset').textContent=amount+'%';
+    $('zoomReset').setAttribute('aria-label',amount+'% — сбросить масштаб');
+    if((amount===200 && document.activeElement===$('zoomIn')) ||
+       (amount===50 && document.activeElement===$('zoomOut'))) $('zoomReset').focus();
+    $('zoomIn').disabled=amount===200;
+    $('zoomOut').disabled=amount===50;
+    document.documentElement.style.setProperty('--zoom',amount/100);
+    updateOverflow();
+  }
+  $('zoomReset').onclick=()=>zoom(0);
+  $('zoomIn').onclick=()=>zoom(25);
+  $('zoomOut').onclick=()=>zoom(-25);
+  $('expand').onclick=()=>{
+    const expanded=document.body.classList.toggle('expanded');
+    $('expand').setAttribute('aria-pressed',String(expanded));
+    $('expand').setAttribute('aria-label',expanded?'Свернуть редактор':'Развернуть редактор');
+    $('expand').title=$('expand').getAttribute('aria-label');
+    $('expand').innerHTML=icon(expanded?'collapse':'expand');
+    focus();
+  };
+
+  let lastPosition='';
+  field.addEventListener('keyup',event=>{
+    if (!['Tab','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.code)) return;
+    if(document.activeElement!==field) return;
+    const selected=field.getValue(field.selection,'latex');
+    const line=selected.includes('\\placeholder')?'Выбрано пустое поле. Позиция '+field.position+'.':
+      selected?'Выделен фрагмент.':'Позиция '+field.position+' из '+field.lastOffset+'.';
+    if(lastPosition===line) return;
+    $('positionNotice').textContent=line;
+    lastPosition=line;
+  },true);
+
+  document.addEventListener('keydown',event=>{
+    if($('dialog').open || getPanel()!=='editor' || event.isComposing) return;
+    const ctrl=event.ctrlKey||event.metaKey;
+    const key=event.code;
+    const active=document.activeElement;
+    function handle(fn) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      fn();
+    }
+    if(ctrl && !event.altKey && ['KeyZ','KeyY'].includes(key) && [source,field].includes(active)) {
+      handle(key==='KeyZ'&&!event.shiftKey?undo:redo);
+    } else if(ctrl && !event.altKey && key==='KeyC' && active===field) handle(copy);
+    else if(event.altKey&&!ctrl && key==='Digit1') handle(focus);
+    else if(event.altKey&&!ctrl && key==='Digit2') handle(()=>source.focus());
+    else if(event.altKey&&!ctrl && key==='Digit3') handle(focusTabs);
+    else if(event.altKey&&!ctrl && key==='Digit4') handle(()=>$('structure').click());
+    else if(key==='Escape' && document.body.classList.contains('expanded')) handle(()=>$('expand').click());
+    else if(key==='Escape' && active!==field) handle(focus);
+    else if(key==='Enter'&&ctrl&&active===source) handle(focus);
+    else if(active===field && event.key==='\\' && !ctrl) {
+      // Commands must go through the checked linear parser, not MathLive's raw
+      // command mode. A backslash can start a fresh LaTeX entry immediately.
+      handle(()=>{
+        if(source.value) {
+          source.focus();
+          notify('Введите команду LaTeX в строке быстрого ввода.');
+        } else {
+          $('format').value='latex';
+          $('format').dispatchEvent(new Event('change'));
+          source.focus();
+          source.value='\\';
+          source.dispatchEvent(new Event('input'));
+        }
+      });
+    }
+  },true);
+}

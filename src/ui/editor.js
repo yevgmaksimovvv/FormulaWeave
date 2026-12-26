@@ -1,0 +1,298 @@
+import { MathfieldElement } from 'mathlive';
+import { icon, mark } from './icons.js';
+import { setupPalette } from './palette.js';
+import { setupDialogs } from './dialogs.js';
+import { observeOverflow } from './overflow.js';
+import { formats, targets, unique, exportDraft, project, editableText } from './model.js';
+import { createSession } from './session.js';
+import { describe, linkDescription } from './description.js';
+import { createShell, populateOptions } from './extensions.js';
+import { attachTransfer } from './transfer.js';
+import { attachControls } from './controls.js';
+
+const $ = id=>document.getElementById(id);
+function text(node,value) { if(node.textContent!==value) node.textContent=value; }
+function toggle(node,property,value) { if(node[property]!==value) node[property]=value; }
+const placeholders = {
+  auto:'Например, sqrt(x+1)/(y-2)', latex:'Например, \\frac{x+1}{2}',
+  unicodemath:'Например, √(x+1)/(y−2)', ascii:'Например, sqrt(x+1)/(y-2)',
+  mathml:'<math><mi>x</mi></math>', omml:'Вставьте XML уравнения Office Math',
+};
+
+export function createEditor() {
+  for (const element of document.querySelectorAll('[data-icon]')) {
+    element.outerHTML=element.dataset.icon==='mark'?mark:icon(element.dataset.icon);
+  }
+  MathfieldElement.fontsDirectory=null;
+  MathfieldElement.soundsDirectory=null;
+  MathfieldElement.locale='ru';
+  const field=new MathfieldElement({mathVirtualKeyboardPolicy:'manual'});
+  field.id='editor';
+  field.setAttribute('aria-label','Формула');
+  $('field').append(field);
+  field.menuItems=[];
+  field.smartFence=true;
+  const setDescription=linkDescription(field);
+  const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
+  const session=createSession();
+  const shell=createShell();
+  const source=$('source'), format=$('format');
+  const canvas=document.querySelector('.canvas'), empty=canvas.querySelector('.empty');
+  const updateOverflow=observeOverflow(field,$('field'));
+  const listeners=new Set();
+  let painting=false, lastValue='', description='', visualWarning='', hintState='';
+  populateOptions(format,{auto:'Авто',...formats});
+  populateOptions($('target'),targets);
+
+  function focus() {
+    if(field.disabled) return source.focus();
+    if(document.activeElement!==field) HTMLElement.prototype.focus.call(field);
+    if(!field.hasFocus()) field.focus();
+  }
+  function getDraft() {
+    const {draft,view}=session.current;
+    return {
+      source:draft.source, format:draft.format, tree:structuredClone(draft.tree),
+      warnings:unique(draft.warnings,draft.previewWarnings,visualWarning),
+      error:draft.error, ready:draft.ready, revision:session.revision,
+      context:draft.context, viewFormat:view, target:transfer.getTarget(),
+    };
+  }
+  function notifyListeners() {
+    for(const fn of listeners) {
+      try {fn(getDraft());}
+      catch {shell.notify('Не удалось обновить связанный раздел. Проверьте его состояние.','error');}
+    }
+  }
+
+  function showPreview() {
+    const {draft,selection}=session.current;
+    painting=true;
+    visualWarning='';
+    try {
+      // Only core-generated LaTeX reaches the renderer. The original source
+      // (including XML, pasted text and unsupported commands) stays in the model.
+      field.disabled=false;
+      const preview=editableText(draft);
+      field.setValue(preview??'',{format:'latex',silenceNotifications:true});
+      if (field.errors.length) throw Error();
+      if(selection && selection.ranges.every(r=>r.every(offset=>offset>=0 && offset<=field.lastOffset))) {
+        field.selection=selection;
+      }
+      field.disabled=preview===null;
+    } catch {
+      field.setValue('',{silenceNotifications:true});
+      field.disabled=true;
+      visualWarning='Эта формула не отображается в визуальном поле. Правьте её в строке ввода.';
+    } finally {
+      // MathLive mirrors the selection only when the field has focus.
+      // Silent setValue also bypasses this mirror. Keep the actual textbox
+      // value consistent after loading, clearing or travelling in history.
+      if(sink) text(sink,field.selectionIsCollapsed?'':field.getValue(field.selection,'latex-expanded'));
+      lastValue=field.value;
+      painting=false;
+    }
+  }
+
+  // Use native textarea sizing when available. Only the fallback needs
+  // scrollHeight, and it runs at most once per frame after DOM updates.
+  const autoSize=CSS.supports('field-sizing','content');
+  let pendingSize=0;
+  function resize() {
+    if(!autoSize && !pendingSize) pendingSize=requestAnimationFrame(()=>{
+      pendingSize=0;
+      source.style.height='auto';
+      source.style.height=source.scrollHeight+'px';
+    });
+    updateOverflow();
+  }
+  new ResizeObserver(([entry])=>{
+    if(entry.contentRect.width) canvas.style.setProperty('--placeholder',entry.contentRect.width+'px');
+  }).observe(empty);
+  window.addEventListener('resize',resize);
+  document.fonts.ready.then(resize);
+
+  function showWarning() {
+    const box=$('warning');
+    if(box.hidden || ![field,source].includes(document.activeElement)) return;
+    if(box.getBoundingClientRect().bottom+10>window.innerHeight) box.scrollIntoView({block:'nearest'});
+  }
+  function render() {
+    const {draft,view,saved}=session.current;
+    const {kind,error,slots,ready,tree}=draft;
+    let projection, output;
+    try {projection=project(draft,view);}
+    catch (failure) {
+      session.selectFormat('auto');
+      shell.notify(failure.message,'error');
+      return render();
+    }
+    let copyError='';
+    if(ready) {
+      try {output=transfer.forCopy(false);}
+      catch(failure) {copyError=failure.message;}
+    }
+    const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,visualWarning);
+    const warning=kind==='slots'?'':error || copyError || warnings.join('\n');
+    const statusKind=copyError?'invalid':ready && warning?'notice':kind;
+    toggle($('copy'),'disabled',!ready || !!copyError);
+    toggle($('undo'),'disabled',!session.canUndo);
+    toggle($('redo'),'disabled',!session.canRedo);
+    toggle($('clear'),'disabled',!draft.source && !tree);
+    toggle($('structure'),'disabled',!tree);
+    const showEmpty=!lastValue;
+    canvas.classList.toggle('is-empty',showEmpty);
+    toggle(empty,'hidden',!showEmpty);
+    if(showEmpty) {
+      if(field.disabled) text(empty,'Используйте быстрый ввод');
+      else if(kind==='invalid') text(empty,'Исправьте запись внизу');
+      else if(!empty.childElementCount) empty.innerHTML='Введите формулу<span> или выберите шаблон</span>';
+    }
+    text(format.options[0],tree && formats[draft.format]?'Авто · '+formats[draft.format]:'Авто');
+    toggle(format,'value',view);
+    if(source.value!==projection.text) source.value=projection.text;
+    toggle(source,'placeholder',placeholders[view]);
+    const invalid=String(kind==='invalid' || kind==='incomplete');
+    if(source.getAttribute('aria-invalid')!==invalid) source.setAttribute('aria-invalid',invalid);
+    toggle($('original'),'hidden',!projection.derived);
+    if(projection.derived) text($('original'),'Исходник'+(formats[draft.format]?' · '+formats[draft.format]:''));
+    const reinterpret=projection.derived && !['mathml','omml'].includes(view) &&
+      !['mathml','omml'].includes(draft.format);
+    toggle($('reinterpret'),'hidden',!reinterpret);
+    if(reinterpret) text($('reinterpret'),'Прочитать исходник как '+formats[view]);
+    toggle($('restore'),'hidden',!saved);
+    toggle($('sourceOptions'),'hidden',!saved && !reinterpret);
+    const box=$('warning');
+    toggle(box,'hidden',!warning);
+    text(box,warning);
+    toggle(box,'className',statusKind);
+    const status=$('status');
+    if(status.className!==statusKind || status.dataset.count!==String(slots)) {
+      status.dataset.count=String(slots);
+      status.className=statusKind;
+      const suffix=slots%100>=11 && slots%100<=14?'полей':
+        slots%10===1?'поле':[2,3,4].includes(slots%10)?'поля':'полей';
+      const count=`<span>Ещё ${slots} ${suffix}</span>`;
+      status.innerHTML={
+        empty:'',
+        invalid:icon('alert')+'<span>Ошибка<span class="extra"> ввода</span></span>',
+        incomplete:slots?count:icon('alert')+'<span>Нет ввода</span>',
+        slots:count,
+        notice:icon('alert')+'<span>Проверить</span>',
+        ready:icon('checked')+'<span>Готово<span class="extra"> к копированию</span></span>'
+      }[statusKind];
+    }
+    const nextHint=kind==='slots'?'slots':tree?'move':'start';
+    if(hintState!==nextHint) $('hint').innerHTML=kind==='slots'?
+      '<kbd>Tab</kbd> Дальше <kbd class="next">Shift + Tab</kbd><span class="secondary">Назад</span>':
+      !tree?'<kbd>Alt + 3</kbd> К инструментам':
+      '<kbd>←</kbd><kbd>→</kbd> Курсор <kbd class="next">↑</kbd><kbd class="secondary">↓</kbd><span class="secondary">Между строками</span>';
+    hintState=nextHint;
+    description=kind==='invalid'?error:describe(tree);
+    setDescription(description);
+    resize();
+    if(warning) requestAnimationFrame(showWarning);
+  }
+
+  function update(replace=true) {
+    if($('notification').classList.contains('success')) $('notification').hidden=true;
+    if(replace) showPreview();
+    render();
+    notifyListeners();
+  }
+  function setDraft(source,format='auto',options={}) {
+    session.setDraft(source,format,options);
+    update();
+  }
+  function setTree(tree,options={}) {
+    session.setTree(tree,options);
+    update();
+  }
+  function syncVisual(event) {
+    if(painting || event?.type==='input' && event.composedPath()[0]!==field) return;
+    const value=field.value;
+    if(lastValue===value) return;
+    lastValue=value;
+    visualWarning='';
+    session.edit(value,true);
+    session.select(field.selection);
+    update(session.current.draft.promoted);
+  }
+  function insert(latex,template=null) {
+    if(field.disabled) return shell.notify('Сначала завершите правку в строке ввода.','warning');
+    focus();
+    if(['power','index','sum','integral','limit'].includes(template)) {
+      latex=latex.replace('#0','\\mleft.#0\\mright.');
+    }
+    field.insert(latex,{format:'latex',focus:true,selectionMode:'placeholder'});
+    syncVisual();
+  }
+  function travel(action) {
+    if(!action()) return false;
+    update();
+    if(document.activeElement!==source) focus();
+    return true;
+  }
+  const undo=()=>travel(session.undo), redo=()=>travel(session.redo);
+  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description);
+  const transfer=attachTransfer({
+    field,session,dialogs,notify:shell.notify,refresh:render,insert,syncVisual,
+    load:item=>{session.load(item);update();focus();},
+  });
+
+  // MathLive coalesces input events. Settling the value on keyup keeps a
+  // correction separate from the previous keystroke even at high typing speed.
+  field.addEventListener('input',syncVisual);
+  field.addEventListener('keyup',syncVisual,true);
+  field.addEventListener('selection-change',()=>{
+    if(!painting && lastValue===field.value) session.select(field.selection);
+  });
+  const focusTabs=setupPalette(insert);
+  attachControls({field,source,focus,focusTabs,undo,redo,copy:transfer.copy,
+    notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
+  source.addEventListener('focus',showWarning);
+  source.addEventListener('input',()=>{
+    session.edit(source.value);
+    update();
+  });
+  function setViewFormat(value) {
+    const revision=session.revision;
+    session.selectFormat(value);
+    if(session.revision!==revision) update();
+    else render();
+  }
+  format.onchange=()=>{
+    try {
+      setViewFormat(format.value);
+    } catch(error) {
+      format.value=session.current.view;
+      shell.notify(error.message,'error');
+    }
+  };
+  $('original').onclick=()=>{
+    session.selectFormat('auto');
+    render();
+    source.focus();
+  };
+  $('reinterpret').onclick=()=>{
+    session.edit(session.current.draft.source);
+    update();
+    source.focus();
+  };
+  $('restore').onclick=()=>travel(session.restore);
+  $('clear').onclick=()=>{
+    session.clear();
+    update();
+    focus();
+  };
+  render();
+  focus();
+  return Object.freeze({
+    getDraft,setDraft,setTree,setViewFormat,undo,redo,focus,
+    exportFormula:format=>exportDraft(session.current.draft,format),
+    onChange(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
+    getTarget:transfer.getTarget,setTarget:transfer.setTarget,
+    setPasteReader:transfer.setPasteReader,setCopyProvider:transfer.setCopyProvider,
+    ...shell,
+  });
+}

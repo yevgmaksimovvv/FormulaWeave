@@ -1,0 +1,347 @@
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolve, sep } from 'node:path';
+import { chromium } from 'playwright';
+import { extensions, palette } from './additional.mjs';
+import { semantics } from './semantics.mjs';
+import { parseFormula, serializeFormula } from '../../src/core/index.js';
+
+const evidence=process.env.FORMULAWEAVE_EVIDENCE;
+const dist=resolve('dist');
+const report={runs:[],accessibility:[]};
+const latex=String.raw`\frac{\sqrt{x+1}}{y-2}`;
+const tree=parseFormula(latex).tree;
+const xml=serializeFormula(tree,'mathml').text;
+const inWord=xml.replace('display="block"','display="inline"');
+const inDocs=`\\(${latex}\\)`;
+const host='https://formulaweave.invalid';
+const axe=fileURLToPath(import.meta.resolve('axe-core/axe.min.js'));
+
+function installClipboardMock() {
+  // Even if the application's key binding fails, no native clipboard event
+  // is allowed to read or write the host clipboard during these tests.
+  for(const name of ['copy','cut','paste']) window.addEventListener(name,event=>{
+    if(event.isTrusted) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  },true);
+  const mock={writes:[],deny:false,async writeText(text) {
+    if(this.deny) throw new DOMException('Denied','NotAllowedError');
+    this.writes.push(text);
+  }};
+  Object.defineProperty(navigator,'clipboard',{value:mock});
+}
+async function inspectAccessibility(page,mode) {
+  const values=await page.evaluate(async()=>{
+    // The stylesheets are already loaded. axe must not re-fetch them via XHR
+    // because the offline application intentionally forbids connect-src.
+    const result=await axe.run(document,{preload:false,runOnly:{type:'tag',values:[
+      'wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice',
+    ]}});
+    return {
+      violations:result.violations.map(v=>[v.id,v.nodes.map(n=>[n.target,n.failureSummary])]),
+      incomplete:result.incomplete.map(v=>v.id),
+      passed:result.passes.length,
+    };
+  });
+  report.accessibility.push({mode,...values});
+  assert.deepEqual(values.violations,[],mode+' accessibility violations');
+}
+async function browserPage(browser,width,height,dpr,virtual=false,fixture=null,label='') {
+  const ctx=await browser.newContext({
+    viewport:{width,height},deviceScaleFactor:dpr,locale:'ru-RU',serviceWorkers:'block',
+    offline:true,permissions:[],
+  });
+  const errors=[];
+  const files=new Set();
+  await ctx.addInitScript(installClipboardMock);
+  await ctx.addInitScript({path:axe});
+  await ctx.route('**/*',async route=>{
+    const url=new URL(route.request().url());
+    const local=virtual ? url.origin===host : url.protocol==='file:';
+    const path=local && (virtual?resolve(dist,decodeURIComponent(url.pathname.slice(1))):fileURLToPath(url));
+    if(!path || !path.startsWith(dist+sep)) {
+      errors.push('Неожиданный запрос '+url.href);
+      return route.abort();
+    }
+    const name=path.slice(dist.length+1);
+    files.add(name);
+    if(virtual && fixture && name==='app.js') return route.fulfill({contentType:'text/javascript',body:fixture});
+    if(virtual) return route.fulfill({path});
+    return route.continue();
+  });
+  const page=await ctx.newPage();
+  page.setDefaultTimeout(5000);
+  page.on('pageerror',error=>errors.push(String(error)));
+  page.on('requestfailed',request=>errors.push(request.url()+' '+request.failure()?.errorText));
+  page.on('console',message=>{
+    if(['warning','error'].includes(message.type())) errors.push(message.text());
+  });
+  await page.goto(virtual ? host+'/index.html' : pathToFileURL(resolve(dist,'index.html')).href);
+  await page.waitForSelector('#editor');
+  await page.evaluate(()=>document.fonts.ready);
+  const id=selector=>page.locator('#'+selector);
+  const click=name=>id(name).click();
+  const button=label=>page.getByRole('button',{name:label,exact:true}).click();
+  const press=async (...keys)=>{for(const key of keys) await page.keyboard.press(key);};
+  const source=()=>id('source').inputValue();
+  const value=()=>id('editor').evaluate(f=>f.value);
+  const setTarget=target=>id('target').selectOption(target);
+  const fill=text=>id('source').fill(text);
+  const writes=()=>page.evaluate(()=>navigator.clipboard.writes);
+  const focused=()=>page.evaluate(()=>document.activeElement.id);
+  const mode=(label || (fixture?'extensions':virtual?'host':'file'))+'-'+width+'x'+height+'-'+dpr;
+  const shot=async label=>{
+    if(!evidence) return;
+    await page.mouse.move(1,1);
+    await page.evaluate(()=>document.fonts.ready);
+    await page.screenshot({path:resolve(evidence,mode+'-'+label+'.png'),fullPage:true});
+  };
+  const paste=(data,intoSource=false)=>page.evaluate(({data,intoSource})=>{
+    const target=intoSource?document.querySelector('#source'):
+      document.querySelector('#editor').shadowRoot.querySelector('[part="keyboard-sink"]');
+    const clipboardData=new DataTransfer();
+    for(const [type,content] of Object.entries(data)) clipboardData.setData(type,content);
+    return target.dispatchEvent(new ClipboardEvent('paste',{cancelable:true,bubbles:true,composed:true,clipboardData}));
+  },{data,intoSource});
+  const observe=async type=>page.evaluate(type=>{
+    const target=type==='source'?document.querySelector('#source'):
+      document.querySelector('#editor').shadowRoot.querySelector('[part="keyboard-sink"]');
+    const clipboardData=new DataTransfer();
+    const pass=target.dispatchEvent(new ClipboardEvent('copy',{cancelable:true,bubbles:true,composed:true,clipboardData}));
+    return {pass,types:[...clipboardData.types],text:clipboardData.getData('text/plain')};
+  },type);
+  const finish=async()=>{
+    assert.deepEqual(errors,[],mode+' browser errors');
+    assert.ok(files.has('golos-cyrillic.woff2') && files.has('golos-latin.woff2'),mode);
+    assert.ok(![...files].some(path=>/\.(wav|mp3|ogg)$/i.test(path)));
+    report.runs.push({mode,files:[...files].sort(),errors});
+    console.log(mode,'OK');
+    await ctx.close();
+  };
+  return {page,id,click,button,press,source,value,fill,writes,setTarget,focused,shot,paste,observe,finish,mode};
+}
+
+async function editing(browser,width,height,dpr,virtual) {
+  const {page,id,click,button,press,source,value,fill,writes,setTarget,focused,shot,paste,observe,finish,mode}
+    =await browserPage(browser,width,height,dpr,virtual);
+  const audit=async state=>{
+    if(!virtual && [1280,360].includes(width)) await inspectAccessibility(page,mode+'-'+state);
+  };
+  const blocked=async part=>{
+    assert.ok(await id('copy').isDisabled());
+    assert.match(await id('warning').innerText(),part);
+  };
+  const ready=async()=>{
+    assert.ok(await id('copy').isEnabled(),await id('warning').innerText());
+    assert.equal(await id('status').getAttribute('class'),'ready');
+  };
+  assert.equal(await focused(),'editor');
+  assert.equal(await source(),'');
+  assert.ok(await id('copy').isDisabled());
+  await shot('empty');
+  await audit('empty');
+  await press('Alt+3','Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.title),'Дробь');
+  await press('Enter','Alt+3','Tab','ArrowRight','Enter');
+  assert.equal(await focused(),'editor');
+  assert.equal(await value(),'\\frac{\\sqrt{\\placeholder{}}}{\\placeholder{}}');
+  assert.ok(await id('copy').isDisabled());
+  assert.match(await id('status').innerText(),/2/);
+  await shot('slots');
+  await page.keyboard.type('x+1');
+  await press('Tab');
+  await page.keyboard.type('y-3');
+  await press('Backspace','2');
+  assert.equal(await value(),latex);
+  assert.equal(await source(),latex);
+  await ready();
+  await shot('filled');
+  await audit('filled');
+  const cdp=await page.context().newCDPSession(page);
+  const accessibility=await cdp.send('Accessibility.getFullAXTree');
+  const description=accessibility.nodes.find(n=>n.role?.value==='textbox' && n.name?.value==='Формула')?.description?.value;
+  assert.match(description,/Числитель.*Под корнем.*икс плюс 1.*Конец корня.*Знаменатель.*игрек минус 2/);
+  await press('Alt+4');
+  assert.equal(await page.locator('#dialog .readable').textContent(),description);
+  await press('Escape','Alt+1','Shift+ArrowLeft','5');
+  assert.equal(await value(),latex.replace('2','5'));
+  await press('Control+z');
+  assert.equal(await value(),latex);
+  await press('Control+y');
+  assert.equal(await value(),latex.replace('2','5'));
+  await press('Backspace','Backspace','Backspace');
+  await blocked(/знаменател/);
+  await shot('blank');
+  await press('Control+c');
+  assert.deepEqual(await writes(),[]);
+  await press('7');
+  assert.equal(await value(),latex.replace('y-2','7'));
+  await ready();
+  await click('clear');
+  await button('Дробь');
+  await page.keyboard.type('x+1');
+  await press('Shift+ArrowLeft','Shift+ArrowLeft','Shift+ArrowLeft');
+  await button('Корень');
+  await press('Tab');
+  await page.keyboard.type('y-2');
+  assert.equal(await value(),latex);
+  assert.equal(await id('target').inputValue(),'word');
+  await press('Control+c');
+  assert.deepEqual(await writes(),[inWord]);
+  assert.ok(!await id('dialog').isVisible());
+  await setTarget('docs');
+  await click('copy');
+  assert.deepEqual(await writes(),[inWord,inDocs]);
+  assert.deepEqual(await observe('field'),{pass:false,types:['text/plain'],text:inDocs});
+  await press('Alt+1','Shift+ArrowLeft','Control+c');
+  assert.equal((await writes()).at(-1),'\\(2\\)');
+  await press('ArrowRight','Alt+2');
+  assert.equal(await focused(),'source');
+  assert.deepEqual(await observe('source'),{pass:true,types:[],text:''});
+  assert.ok(await paste({'text/plain':'ordinary text'},true));
+  await page.evaluate(()=>{navigator.clipboard.deny=true;});
+  await click('copy');
+  await id('dialog').waitFor();
+  const selected=()=>page.locator('#dialog textarea').evaluate(t=>t.value.slice(t.selectionStart,t.selectionEnd));
+  assert.equal(await selected(),inDocs);
+  await shot('manual-copy');
+  await press('Escape');
+  await page.evaluate(()=>{navigator.clipboard.deny=false;});
+  await click('clear');
+  assert.equal(await paste({'text/plain':inDocs,'text/html':'<img src=x>'}),false);
+  assert.deepEqual(parseFormula(await source()).tree,tree);
+  assert.equal(await value(),latex);
+  for(const bad of ['\\input{file}','\\includegraphics{image}','<img src=x>','<!DOCTYPE math><math/>','\\frac{a}{}']) {
+    assert.equal(await paste({'text/plain':bad}),false);
+    assert.equal(await value(),latex);
+    assert.equal(await source(),inDocs);
+  }
+  await paste({'text/html':'<img src=x>'});
+  assert.equal(await value(),latex);
+  assert.equal(await page.locator('img,iframe,object').count(),0);
+  await setTarget('word');
+  for(const format of ['latex','ascii','unicodemath','mathml','omml']) {
+    await id('format').selectOption(format);
+    const expected=serializeFormula(tree,format).text;
+    if(format==='latex') assert.equal(await source(),inDocs);
+    else assert.equal(await source(),expected);
+    assert.equal(await value(),latex);
+    await setTarget(format);
+    await click('copy');
+    assert.equal((await writes()).at(-1),expected);
+  }
+  await click('original');
+  assert.equal(await source(),inDocs);
+  await setTarget('word');
+  await fill('\\frac{a}{b}\\ne 0');
+  await ready();
+  await fill('\\frac{a}{}\\ne 0');
+  await blocked(/знаменател/);
+  await fill('\\frac{\\sqrt{}}{y-2}');
+  await blocked(/корнем/);
+  await fill('\\frac{}{y-2}');
+  await blocked(/числител/);
+  await audit('missing');
+  await fill(latex);
+  await press('Control+z');
+  await blocked(/числител/);
+  await press('Control+y');
+  await ready();
+  await fill('\\frac{x');
+  await blocked(/закрыт|скобк|ожидал|аргумент/i);
+  assert.equal(await value(),'');
+  await fill(latex);
+  await ready();
+  await click('examples');
+  await audit('examples');
+  await button('Площадь круга');
+  assert.match(await source(),/\\pi/);
+  await press('Control+z');
+  assert.equal(await source(),latex);
+  await click('functions');
+  await audit('functions');
+  await click('symbols');
+  await audit('symbols');
+  await click('clear');
+  await press('Alt+3');
+  assert.equal(await focused(),'symbols');
+  assert.match(await page.evaluate(()=>getComputedStyle(document.activeElement).outline),/solid/);
+  await press('Alt+1','a');
+  await button('Не равно');
+  await press('b');
+  await ready();
+  assert.equal(await value(),'a\\ne b');
+  await click('templates');
+  await click('clear');
+  await button('Матрица');
+  await press('1','Tab','2','Tab','3','Tab','4','Backspace');
+  assert.ok(await id('copy').isEnabled());
+  assert.match(await id('warning').innerText(),/пустые ячейки/);
+  await page.waitForFunction(()=>document.querySelector('#warning').getBoundingClientRect().bottom<=innerHeight+1);
+  await shot('matrix-notice');
+  await click('copy');
+  assert.match(await id('dialogBody').innerText(),/пустые ячейки/);
+  await press('Escape');
+  await click('clear');
+  await setTarget('docs');
+  await fill('\\textcolor[HTML]{A32754}{q}');
+  await id('format').selectOption('ascii');
+  assert.equal(await source(),'q');
+  assert.match(await id('warning').innerText(),/цвет/);
+  const previous=(await writes()).length;
+  await click('copy');
+  assert.ok(await id('dialog').isVisible());
+  assert.equal((await writes()).length,previous);
+  await button('Скопировать');
+  assert.match((await writes()).at(-1),/textcolor/);
+  await fill('q+1');
+  await click('restore');
+  assert.equal(await source(),'\\textcolor[HTML]{A32754}{q}');
+  await click('clear');
+  await fill(latex);
+  await id('zoomIn').focus();
+  await press('Enter','Enter','Enter','Enter');
+  assert.equal(await focused(),'zoomReset');
+  assert.match(await id('zoomReset').getAttribute('aria-label'),/^200%/);
+  await press('Alt+2','End','Backspace');
+  await page.waitForFunction(()=>!document.querySelector('#warning').hidden && document.querySelector('#warning').getBoundingClientRect().bottom<=innerHeight+1);
+  await shot('zoom-error');
+  await click('zoomReset');
+  await fill('x'+'+x'.repeat(65));
+  await press('Alt+1','End');
+  await page.waitForFunction(()=>document.querySelector('#field').classList.contains('more-left'));
+  await press('Home');
+  await page.waitForFunction(()=>document.querySelector('#field').classList.contains('more-right'));
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth===document.documentElement.clientWidth));
+  assert.ok(await page.evaluate(()=>document.fonts.check('16px Golos','Запись') && document.fonts.check('italic 42px KaTeX_Math','x')));
+  if(virtual) {
+    await page.reload();
+    assert.equal(await id('target').inputValue(),'docs');
+    assert.equal(await source(),'');
+  }
+  await finish();
+}
+if(evidence) await mkdir(evidence,{recursive:true});
+const browser=await chromium.launch({headless:true});
+report.browser=browser.version();
+try {
+  await semantics(browser,browserPage,320,640);
+  await semantics(browser,browserPage,1440,900);
+  await extensions(browser,browserPage);
+  await palette(browser,browserPage);
+  for(const size of [[360,710,1],[1280,720,1],[420,840,2],[320,640,1],[1440,920,1],[360,710,2,true]]) {
+    await editing(browser,...size);
+  }
+} catch(error) {
+  const page=browser.contexts().at(-1)?.pages().at(-1);
+  if(evidence && page) await page.screenshot({path:resolve(evidence,'failure.png'),fullPage:true});
+  if(page) console.error(await page.evaluate(()=>[document.activeElement?.id,
+    document.getElementById('editor')?.value,document.getElementById('warning')?.innerText]));
+  throw error;
+} finally {
+  if(evidence) await writeFile(resolve(evidence,'browser.json'),JSON.stringify(report,null,2)+'\n');
+  await browser.close();
+}
