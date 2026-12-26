@@ -1,0 +1,83 @@
+import { checkString, checkTree, diagnostics, limits } from './tree.js';
+import { parseLinear } from './linear-input.js';
+import { writeLatex } from './latex-output.js';
+import { writeKeyboard } from './keyboard-output.js';
+import { readXML } from './xml.js';
+import { readMathML, writeMathML } from './mathml.js';
+import { readOMML } from './omml-input.js';
+import { writeOMML } from './omml-output.js';
+
+const formats = new Set(['latex', 'mathlive', 'ascii', 'unicodemath', 'omml', 'mathml']);
+
+function detectLinear(input) {
+  if (/^(?:\$|\\[([])/.test(input) || /\\(?:[a-zA-Z]+)\s*(?:\{|\[)/.test(input)) return 'latex';
+  if (/\\(?:matrix|sqrt|pmatrix|eqarray)\s*\(/.test(input) || /[√∛∜■█▒⁡〖〗]/.test(input)) return 'unicodemath';
+  if (/\\[a-zA-Z]+/.test(input)) return 'latex';
+  return /[^\x00-\x7F]/.test(input) ? 'unicodemath' : 'ascii';
+}
+
+function unboxLatex(input) {
+  for (const [open, close] of [['$$', '$$'], ['$', '$'], ['\\(', '\\)'], ['\\[', '\\]']]) {
+    if (!input.startsWith(open)) continue;
+    if (input.length < open.length + close.length || !input.endsWith(close)) {
+      throw new Error(`Не найден закрывающий разделитель LaTeX «${close}».`);
+    }
+    return input.slice(open.length, -close.length).trim();
+  }
+  return input;
+}
+
+function read(source, format, warn) {
+  checkString(source);
+  const input = source.trim();
+  if (!input) throw new Error('Введите формулу.');
+  if (format !== 'auto' && !formats.has(format)) throw new Error('Неизвестный входной формат формулы.');
+  let tree;
+  if (format === 'mathml' || format === 'omml' || format === 'auto' && /^<[?!_\p{L}]/u.test(input)) {
+    const element = readXML(input);
+    if (format === 'auto') format = ['oMath', 'oMathPara'].includes(element.localName) ? 'omml' : 'mathml';
+    tree = format === 'omml' ? readOMML(element, warn) : readMathML(element, warn);
+  } else {
+    if (format === 'auto') format = detectLinear(input);
+    const linearFormat = format === 'mathlive' ? 'latex' : format;
+    const expression = linearFormat === 'latex' ? unboxLatex(input) : input;
+    if (!expression) throw new Error('Между разделителями нет формулы.');
+    tree = parseLinear(expression, linearFormat, warn);
+  }
+  checkTree(tree);
+  return { tree, format, source };
+}
+
+function write(tree, format, warn) {
+  let output;
+  switch (format) {
+    case 'latex': case 'mathlive': output = writeLatex(tree, warn, format === 'mathlive'); break;
+    case 'unicodemath': output = writeKeyboard(tree, false, warn); break;
+    case 'ascii': output = writeKeyboard(tree, true, warn); break;
+    case 'mathml': output = writeMathML(tree, warn); break;
+    case 'omml': output = writeOMML(tree, warn); break;
+    default: throw new Error('Выберите выходной формат формулы.');
+  }
+  if (output.length > limits.source) warn('Результат длиннее ограничения на повторный ввод. Разделите формулу перед повторным разбором.');
+  return output;
+}
+
+export function parseFormula(source, format = 'auto') {
+  const d = diagnostics();
+  const result = read(source, format, d.warn);
+  return { ...result, warnings: d.values() };
+}
+
+export function serializeFormula(tree, format) {
+  checkTree(tree);
+  const d = diagnostics();
+  const text = write(tree, format, d.warn);
+  return { text, warnings: d.values() };
+}
+
+export function convertFormula(source, from, to) {
+  const d = diagnostics();
+  const result = read(source, from ?? 'auto', d.warn);
+  const text = write(result.tree, to, d.warn);
+  return { ...result, text, warnings: d.values() };
+}
