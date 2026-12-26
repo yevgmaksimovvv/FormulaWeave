@@ -3,7 +3,8 @@ import { wordMatch } from './verify.js';
 const entry = 'https://formulaweave.invalid/index.html';
 const unavailable = 'Связь с Word доступна только в установленной надстройке.';
 const refresh = 'Заново получите выделение из Word.';
-const unknown = 'Не удалось подтвердить вставку. Сначала проверьте документ в Word.';
+const unknown = 'Не удалось подтвердить вставку. Сначала проверьте документ и историю отмены Word. ' +
+  'Нажмите Ctrl+Z в Word, только если верхняя команда в списке — эта правка FormulaWeave.';
 const controlCodes = /[\u0000-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
 let nextId = 0;
 

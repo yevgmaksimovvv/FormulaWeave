@@ -46,7 +46,7 @@ test('ответ с прежним числителем, цветом или о�
     const { revision } = await read;
     const write = client.insert({ revision, omml: sent });
     webview.select('equation', { omml: received });
-    await assert.rejects(write, /проверьте документ/);
+    await assert.rejects(write, /проверьте документ.*верхняя команда.*FormulaWeave/);
     assert.equal(client.state.status, 'error');
     await assert.rejects(client.insert({ revision, omml: sent }), /Заново/);
   }

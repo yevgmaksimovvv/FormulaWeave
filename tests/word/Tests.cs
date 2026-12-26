@@ -236,9 +236,14 @@ namespace FormulaWeave.Tests
                 word.ActiveDocument.Failure = failure;
                 word.ActiveDocument.Saved = true;
                 editor = new Bridge(new WordSession(word));
-                Insert(editor, Selection(editor, "caret")["token"], false);
-                Check(word.ActiveDocument.Undos == (failure == "not-math" ? 1 : 0), "safe rollback");
-                Check(word.ActiveDocument.Text == "Head | Tail\r" && word.UndoRecord.Ends == 1, "rollback contents");
+                var answer = Insert(editor, Selection(editor, "caret")["token"], false);
+                doc = word.ActiveDocument;
+                bool partial = failure == "not-math";
+                Check(doc.Undos == 0 && word.UndoRecord.Ends == 1, "failure preserves undo stack");
+                Check(doc.Text == (partial ? "Head [x+1y−2]| Tail\r" : "Head | Tail\r") && doc.Package == null &&
+                    (string)answer["error"] == (partial ? WordRecord.Unknown : WordRecord.Unchanged),
+                    "report actual effect after " + failure);
+                if (partial) Check(doc.Undo(1) && doc.Text == "Head | Tail\r", "user can undo partial insertion");
             }
         }
 
@@ -282,9 +287,14 @@ namespace FormulaWeave.Tests
                 var first = Insert(editor, Selection(editor, "caret")["token"], true);
                 string original = doc.Package, content = doc.Text;
                 doc.Failure = failure;
-                Replace(editor, first["token"], colored, false);
-                Check(doc.Text == content && doc.Package == original, "preserve equation when color did not match");
-                Check(doc.Undos == (failure == "wrong-color" ? 1 : 0), "undo only a proven style change");
+                var answer = Replace(editor, first["token"], colored, false);
+                bool changed = failure == "wrong-color";
+                Check(doc.Text == content && doc.Package == (changed ? EquationXml.Package(colored).Replace("245BBC", "FF0000") : original),
+                    "detect changed color even with identical text");
+                Check(doc.Undos == 0 && doc.HistoryDepth == (changed ? 2 : 1) &&
+                    (string)answer["error"] == (changed ? WordRecord.Unknown : WordRecord.Unchanged),
+                    "report style-only change without taking user undo");
+                if (changed) Check(doc.Undo(1) && doc.Package == original, "manual undo restores color");
                 Check(doc.HistoryDepth == 1 && doc.Undo(1) && doc.Package == null, "preserve older undo entry");
             }
             {
@@ -311,9 +321,22 @@ namespace FormulaWeave.Tests
                 string xml = Fraction(stale || style == "" ? "z" : "x").Replace("<m:r>", "<m:r>" + style);
                 var error = Replace(editor, initial["token"], xml, false);
                 Check(!((string)error["error"]).Contains("повторите"), "no blind retry");
-                Check(doc.Text == oldText && doc.Package == oldXml && doc.EquationStart == oldStart &&
-                    doc.EquationEnd == oldEnd, "restore native equation after " + failure);
-                Check(doc.Undos == (skip ? 0 : 1) && doc.HistoryDepth == 1, "preserve preceding undo after " + failure);
+                var expectedXml = skip || failure == "not-math" ? oldXml : EquationXml.Package(xml);
+                if (failure == "wrong") expectedXml = expectedXml.Replace(">z+1<", ">q+1<");
+                string expectedText = skip || (!stale && style != "") ? oldText :
+                    oldText.Replace("x+1", failure == "wrong" ? "q+1" : "z+1");
+                Check(doc.Text == expectedText && doc.Package == expectedXml && doc.EquationStart == oldStart &&
+                    doc.EquationEnd == oldEnd, "exact state at failure " + failure);
+                Check(doc.Undos == 0 && doc.HistoryDepth == (skip ? 1 : 2) &&
+                    (string)error["error"] == (skip ? WordRecord.Unchanged : WordRecord.Unknown),
+                    "preserve preceding undo after " + failure);
+                if (!skip)
+                {
+                    Check(doc.Undo(1) && doc.Text == oldText && doc.Package == oldXml &&
+                        doc.EquationStart == oldStart && doc.EquationEnd == oldEnd, "user restores prior equation");
+                    Check(doc.Redo(1) && doc.Text == expectedText && doc.Package == expectedXml &&
+                        doc.Undo(1) && doc.Package == oldXml, "user can redo and undo the same step");
+                }
                 Check(doc.Undo(1) && doc.Text == "Head | Tail\r" && doc.Package == null, "previous action still undoable");
             }
             foreach (bool refused in new[] { true, false })
@@ -326,8 +349,10 @@ namespace FormulaWeave.Tests
                 doc.IgnoreUndo = !refused;
                 doc.Failure = "select";
                 var failed = Insert(editor, before["token"], false, false, "z");
-                Check(doc.Undos == 1 && ((string)failed["error"]).Contains("Проверьте документ"),
-                    "undo unavailable or returned success without restoring original");
+                Check(doc.Undos == 0 && doc.HistoryDepth == 2 && doc.Text.Contains("z+1") &&
+                    (string)failed["error"] == WordRecord.Unknown, "no automatic undo even when unavailable");
+                Check(doc.Undo(1) == !refused && doc.Text.Contains("z+1") && doc.HistoryDepth == 2,
+                    "simulated manual undo can fail or report success without restoring original");
             }
             {
                 var word = new FakeWord();
@@ -419,6 +444,7 @@ namespace FormulaWeave.Tests
                 Xml();
                 Session();
                 VisibleSession();
+                VerifyHistoryBoundary();
                 VerifyWrites();
                 Offline();
                 Ribbon();

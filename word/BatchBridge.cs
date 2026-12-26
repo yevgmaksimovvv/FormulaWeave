@@ -11,7 +11,6 @@ namespace FormulaWeave.Word
     internal sealed class WordTools
     {
         internal const string Page = "https://formulaweave.invalid/index.html";
-        private const string Check = "Word не подтвердил результат. Часть изменений могла сохраниться. Проверьте документ и историю отмены перед повтором.";
         private readonly object application, owner, document, window;
         private readonly Func<bool> active;
         private readonly Action invalidateEditor;
@@ -82,116 +81,66 @@ namespace FormulaWeave.Word
             return current;
         }
 
-        private static bool Own(object record, string title)
+        private bool Unchanged(BatchState before)
         {
-            dynamic current = record;
-            return (bool)current.IsRecordingCustomRecord && (int)current.CustomRecordLevel == 1 &&
-                (string)current.CustomRecordName == title;
-        }
-
-        private string MainState()
-        {
-            dynamic content = ((dynamic)document).Content;
-            return ((int)content.End) + "/" + BatchRules.Hash((string)content.Text);
+            try
+            {
+                var state = Read(null, false);
+                return state.TextHash == before.TextHash && state.Length == before.Length &&
+                    state.Name == before.Name && state.Source.Stamp == before.Source.Stamp &&
+                    state.Source.Styles == before.Source.Styles;
+            }
+            catch (Exception) { return false; }
         }
 
         private void Record(BatchState before, BatchProof proof, string title,
             Action<Action> run, Action<BatchState> verify)
         {
             CheckWindow();
-            object record = ((dynamic)application).UndoRecord;
-            dynamic undo = record;
-            bool attempted = false, completed = false, ended = false;
-            string written = null, failureState = null;
-            BatchRules.Require(!(bool)undo.IsRecordingCustomRecord, "Завершите другое действие в Word и повторите.");
+            var group = new WordRecord((object)((dynamic)application).UndoRecord, title);
             Action current = delegate {
                 CheckWindow();
                 BatchState.Writable(document, window);
-                BatchRules.Require(Own(record, title) && invocation == generation && active(), BatchRules.Stale);
+                group.RequireOwned();
+                BatchRules.Require(invocation == generation && active(), BatchRules.Stale);
             };
-            // Only the call immediately preceding a native setter may mark a
-            // write as attempted. A rejected preflight must never consume Undo.
             Action beginWrite = delegate {
                 current();
-                if (attempted) return;
-                proof.Check();
-                current();
-                invalidateEditor();
-                attempted = true;
+                if (!group.Attempted)
+                {
+                    proof.Check();
+                    current();
+                    invalidateEditor();
+                }
+                group.BeforeWrite();
             };
             try
             {
-                try
-                {
-                    undo.StartCustomRecord(title);
+                int length = 0;
+                string hash = null;
+                group.Execute(delegate {
                     current();
                     run(beginWrite);
                     current();
-                    BatchRules.Require(attempted, BatchRules.Stale);
-                    completed = true;
-                }
-                finally
-                {
-                    if (Own(record, title))
-                    {
-                        try
-                        {
-                            if (attempted)
-                            {
-                                current();
-                                written = MainState();
-                                if (!completed) failureState = proof.AtFailure();
-                                current();
-                            }
-                        }
-                        finally
-                        {
-                            // Close only our own record, including a rejected
-                            // empty one. Leave a replaced or nested record alone.
-                            if (Own(record, title))
-                            {
-                                undo.EndCustomRecord();
-                                ended = true;
-                            }
-                        }
-                    }
-                }
-                BatchRules.Require(ended && written != null, Check);
-                // On Word 16, reading WordOpenXML itself ends the active
-                // custom record. Never scan between native writes.
+                    dynamic content = ((dynamic)document).Content;
+                    length = (int)content.End;
+                    hash = BatchRules.Hash((string)content.Text);
+                    current();
+                });
+                // WordOpenXML itself may end a custom record. Only verify the
+                // final XML after the explicit close has been confirmed.
                 var result = Read(null, false);
-                BatchRules.Require(written == result.Length + "/" + result.TextHash, Check);
+                BatchRules.Require(result.Length == length && result.TextHash == hash, BatchRules.Inconsistent);
                 verify(result);
             }
             catch (Exception failure)
             {
-#if TOOL_TESTS
-                if (Diagnostics) Console.Error.WriteLine("Проверка записи: " + failure.GetType().Name);
-#endif
-                if (!attempted) throw;
-                // Word offers no reliable handle to the top of the Undo
-                // stack once the record is closed. A failure detected only
-                // during post-verification might be a newer user operation.
-                if (completed || !ended || written == null || failureState == null) throw new ToolError(Check);
-                if (written == before.Length + "/" + before.TextHash)
-                    throw new ToolError(failure is ToolError ? failure.Message :
-                        "Word не подтвердил изменение. Проверьте выбранное место перед повтором.");
-                // The native setter failed inside the record. Require more
-                // than the text checksum before touching the undo stack.
-                try
+                if (!group.Attempted)
                 {
-                    CheckWindow();
-                    BatchState.Writable(document, window);
-                    BatchRules.Require(proof.AtFailure() == failureState && MainState() == written &&
-                        !(bool)undo.IsRecordingCustomRecord, Check);
-                    CheckWindow();
-                    BatchRules.Require((bool)((dynamic)document).Undo(1), Check);
-                    var restored = Read(null, false);
-                    BatchRules.Require(restored.Length == before.Length && restored.TextHash == before.TextHash &&
-                        restored.Source.Stamp == before.Source.Stamp, Check);
+                    if (failure is UserError) throw new ToolError(failure.Message);
+                    throw;
                 }
-                catch (Exception) { throw new ToolError(Check); }
-                throw new ToolError("Word изменил результат иначе, чем в предпросмотре. Правка отменена.");
+                throw new ToolError(group.Ended && Unchanged(before) ? WordRecord.Unchanged : WordRecord.Unknown);
             }
         }
 

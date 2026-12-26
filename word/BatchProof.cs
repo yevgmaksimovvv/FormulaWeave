@@ -58,34 +58,27 @@ namespace FormulaWeave.Word
                 if (command == "tools.reference")
                     BatchRules.Require(state.LinkPosition(document) == "", BatchRules.Stale);
             }
+            // Even when editing only a denominator, a renamed or shifted
+            // bookmark can invalidate the association with its equation.
+            dynamic bookmarks = doc.Bookmarks;
+            int count = (int)bookmarks.Count;
+            BatchRules.Require(count >= 0 && count <= 4096, BatchRules.TooLarge);
+            for (int i = 1; i <= count; ++i)
+            {
+                dynamic mark = bookmarks[i];
+                dynamic region = mark.Range;
+                evidence.Append('@').Append(BatchRules.Hash((string)mark.Name))
+                    .Append(':').Append((int)region.StoryType).Append(':').Append((int)region.Start)
+                    .Append(':').Append((int)region.End);
+            }
+            BatchRules.Require((int)bookmarks.Count == count, BatchRules.Stale);
             evidence.Append(NumberBook.FieldStamp(document));
             state.CheckSelection(document, window);
             return BatchRules.Hash(evidence.ToString());
         }
 
-        // A failure detected before EndCustomRecord may be recoverable.
-        // Confirm that both the target and surrounding state still match
-        // what was observed inside the owned record, including non-text edits.
-        internal string AtFailure()
-        {
-            dynamic doc = document;
-            dynamic selection = ((dynamic)window).Selection;
-            var evidence = new StringBuilder(BatchState.Appearance((object)doc.Content));
-            evidence.Append((bool)doc.Saved).Append(':').Append(BatchState.Label((string)doc.Name))
-                .Append(':').Append((int)selection.StoryType).Append(':').Append((int)selection.Type)
-                .Append(':').Append((int)selection.Range.Start).Append(':').Append((int)selection.Range.End)
-                .Append(':').Append(BatchState.Appearance((object)selection.Range));
-            foreach (int ordinal in ordinals)
-            {
-                dynamic equation = doc.OMaths[ordinal], span = equation.Range;
-                evidence.Append('#').Append((int)span.Start).Append(':').Append((int)span.End)
-                    .Append(':').Append(BatchState.Appearance((object)span))
-                    .Append(':').Append(EquationStructure.Read((object)equation, (int)span.Start, (int)span.End));
-            }
-            foreach (var range in ranges) evidence.Append(':').Append(range.CurrentAppearance());
-            evidence.Append(':').Append(NumberBook.FieldStamp(document));
-            return BatchRules.Hash(evidence.ToString());
-        }
+        // This signature is a precondition for a new write. It must never
+        // be treated as evidence of ownership of an already closed record.
 
         internal void Check()
         {

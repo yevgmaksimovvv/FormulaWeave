@@ -79,7 +79,7 @@ namespace FormulaWeave.Word
     {
         private static readonly XNamespace M = BatchRules.M, W = BatchRules.W;
         internal int Ordinal, Paragraph, Table, Row, Column, Start, End;
-        internal bool Display, CanNumber;
+        internal bool Display, CanNumber, HiddenNumber;
         internal string SectionId, Section, SectionKey, Omml, Number, Reason = "";
         internal int SectionStart;
         internal readonly List<BatchSlot> Slots = new List<BatchSlot>();

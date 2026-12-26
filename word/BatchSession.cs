@@ -31,7 +31,8 @@ namespace FormulaWeave.Word
             dynamic span = value, font = span.Font;
             return BatchRules.Hash(String.Join("\u001F", new object[] { font.Name, font.Size, font.Color,
                 font.Bold, font.Italic, font.Underline, font.Hidden, font.StrikeThrough, font.DoubleStrikeThrough,
-                font.Subscript, font.Superscript, font.SmallCaps, font.AllCaps, span.HighlightColorIndex }));
+                font.Subscript, font.Superscript, font.SmallCaps, font.AllCaps, span.HighlightColorIndex,
+                span.ParagraphFormat.Alignment }));
         }
 
         internal static void Writable(object document, object window)
@@ -306,11 +307,6 @@ namespace FormulaWeave.Word
                 (string)current.Text == original && BatchState.Safe(range) &&
                 BatchState.Appearance(range) == Appearance && (int)current.Characters.Count == 1 &&
                 (string)current.Characters[1].Text == original, BatchRules.Stale);
-        }
-
-        internal string CurrentAppearance()
-        {
-            return BatchState.Appearance(range);
         }
 
         internal void Replace(object document, string text, Action beginWrite)

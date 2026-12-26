@@ -223,11 +223,21 @@ namespace FormulaWeave.Word
             return unsafeItems;
         }
 
-        private static string PrintedNumber(XElement p)
+        private static void InspectNumber(BatchEntry item, XElement p, bool hiddenDefault,
+            Dictionary<string, XElement> styles, HashSet<XElement> underField)
         {
+            // The presence of a printed label blocks duplicates even when its
+            // digits cannot safely be displayed. Never project hidden text.
             string text = String.Concat(p.Descendants(W + "t").Where(InStory).Select(t => t.Value));
-            var match = Regex.Match(text, @"\(([0-9]{1,9}(?:[-.][0-9]{1,9}){0,4})\)\s*\z");
-            return match.Success ? match.Groups[1].Value : null;
+            if (text.IndexOf('(') < 0) return;
+            bool masked = hiddenDefault || !SafeAncestor(p) || underField.Contains(p) ||
+                Concealed(p) || MaskedStyle(p, styles);
+            const string pattern = @"\(([0-9]{1,9}(?:[-.][0-9]{1,9}){0,4})\)";
+            var match = Regex.Match(text, masked ? pattern : pattern + @"\s*\z");
+            if (!match.Success) return;
+            item.CanNumber = false;
+            item.HiddenNumber |= masked;
+            item.Number = item.HiddenNumber ? null : match.Groups[1].Value;
         }
 
         private void Inventory(XElement body, XElement styles)
@@ -271,8 +281,7 @@ namespace FormulaWeave.Word
                     var entry = new BatchEntry {
                         Ordinal = Items.Count + 1, Paragraph = i + 1, Section = title, SectionId = "s" + sectionStart,
                         SectionKey = sectionKey, SectionStart = sectionStart,
-                        Display = raw.Parent.Name == M + "oMathPara",
-                        Number = maths.Count == 1 ? PrintedNumber(p) : null
+                        Display = raw.Parent.Name == M + "oMathPara"
                     };
                     Items.Add(entry);
                     if (table != null)
@@ -289,15 +298,12 @@ namespace FormulaWeave.Word
                         entry.Omit(BatchRules.Restricted);
                         continue;
                     }
-                    entry.CanNumber = !heading && sectionEnd == null && maths.Count == 1 && entry.Number == null &&
+                    entry.CanNumber = !heading && sectionEnd == null && maths.Count == 1 &&
                         !p.Descendants().Any(n => n.Name == W + "fldSimple" || n.Name == W + "fldChar" ||
                             n.Name == W + "hyperlink" || n.Name == W + "sdt" || n.Name == W + "numPr");
-                    if (entry.Display && i + 1 < paragraphs.Count &&
-                        !paragraphs[i + 1].Descendants(M + "oMath").Any() && PrintedNumber(paragraphs[i + 1]) != null)
-                    {
-                        entry.Number = PrintedNumber(paragraphs[i + 1]);
-                        entry.CanNumber = false;
-                    }
+                    if (maths.Count == 1) InspectNumber(entry, p, hiddenDefault, byId, underField);
+                    if (entry.Display && i + 1 < paragraphs.Count && !paragraphs[i + 1].Descendants(M + "oMath").Any())
+                        InspectNumber(entry, paragraphs[i + 1], hiddenDefault, byId, underField);
                     entry.ReadMath(raw);
                     volume += entry.Omml == null ? 0 : entry.Omml.Length;
                     BatchRules.Require(volume <= 1024 * 1024, BatchRules.TooLarge);

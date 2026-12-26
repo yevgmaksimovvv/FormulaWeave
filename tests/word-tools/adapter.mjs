@@ -39,7 +39,7 @@ export async function checkAdapter(docx) {
       }),
     };
     assert.deepEqual(data, { token: 'current', target: 'm1' });
-    return { ok: true };
+    return { ok: true, changed: true, target: data.target };
   }, docx);
 
   const first = await client.refresh();

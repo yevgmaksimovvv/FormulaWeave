@@ -52,6 +52,7 @@ namespace FormulaWeave.Word
                     (app, c) => app.ActiveDocument.Prefix = "Longer",
                     (app, c) => app.ActiveDocument.Name = "Другая копия.docx",
                     (app, c) => app.ActiveDocument.Color++,
+                    (app, c) => app.ActiveDocument.Alignment = 2,
                     (app, c) => app.ActiveDocument.Style = "<w:rPr><w:strike/></w:rPr>",
                     (app, c) => app.ActiveDocument.Style = "<w:rPr><w:dstrike/></w:rPr>",
                     (app, c) => app.ActiveDocument.Hidden = true,

@@ -80,7 +80,7 @@ namespace FormulaWeave.Word
                 last = mark.End;
                 if (mark.IsReference) continue;
                 var entry = source.Items.SingleOrDefault(i => i.End + 2 == mark.Start);
-                BatchRules.Require(entry != null && entry.Omml != null, Invalid);
+                BatchRules.Require(entry != null && entry.Omml != null && !entry.HiddenNumber, Invalid);
                 mark.Ordinal = entry.Ordinal;
                 entry.Number = mark.Current;
                 entry.CanNumber = false;

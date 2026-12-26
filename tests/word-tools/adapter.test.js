@@ -58,6 +58,27 @@ test('Поздний предпросмотр не разрешает запис
   await assert.rejects(client.apply({}), /изменился/);
 });
 
+test('После неоднозначной записи нужна ручная проверка в Word, повтор старой команды недоступен', async () => {
+  for (const action of ['number', 'reference', 'apply', 'update']) {
+    for (const result of [{ ok: true }, { ok: true, count: 2, changed: 1 }, null]) {
+      let writes = 0;
+      const client = createWordTools(name => {
+        if (name === 'tools.scan') return snapshot();
+        if (name === 'tools.prepare') return preview();
+        writes++;
+        if (!result) throw new Error('Внутренняя ошибка канала');
+        return result;
+      }, sampleMath);
+      const state = await client.refresh();
+      const arg = action === 'apply' ? await client.prepare(client.search({ symbol: 'T' }), 'τ') :
+        action === 'reference' ? state.numbering.targets[0] : undefined;
+      await assert.rejects(client[action](arg), /историю отмены.*верхняя команда.*FormulaWeave/);
+      await assert.rejects(client[action](arg), /изменился/);
+      assert.equal(writes, 1);
+    }
+  }
+});
+
 test('Устаревшее подтверждение правки, перехода или нумерации не показывает успех', async () => {
   for (const action of ['number', 'reference', 'goto', 'update', 'apply']) {
     const wait = Promise.withResolvers();

@@ -1,6 +1,8 @@
 // The main-story XML and COM objects stay in Word. The editor sees isolated
 // OMML, position labels and opaque selection / confirmation tickets.
 const stale = 'Документ или выбор изменился. Обновите список формул Word.';
+const unconfirmed = 'Не удалось подтвердить результат. Проверьте документ и историю отмены Word. ' +
+  'Нажмите Ctrl+Z в Word, только если верхняя команда в списке — эта правка FormulaWeave.';
 const unsupported = 'В Word можно заменить одиночную букву или цифру в аргументе дроби, корня, индекса или предела. Для другой правки откройте копию DOCX.';
 const filterKeys = ['kind', 'story', 'place', 'sectionId', 'number', 'paragraph', 'ordinal', 'table', 'row', 'column', 'objectId'];
 
@@ -82,13 +84,17 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
     requireValue(!running, 'Дождитесь ответа Word.');
     running = true;
     const before = generation;
+    const failure = ['number', 'reference', 'apply', 'update'].includes(action) ? unconfirmed : stale;
+    let answered = false;
     try {
       const result = await request('tools.' + action, payload);
-      requireValue(generation === before);
-      requireValue(result?.ok !== false, result?.error || stale);
+      answered = true;
+      requireValue(generation === before, failure);
+      requireValue(result?.ok === true, result?.error || failure);
       return result;
     } catch (error) {
       if (before === generation) reset();
+      if (!answered && failure === unconfirmed) throw new Error(unconfirmed);
       throw error;
     } finally {
       running = false;
@@ -175,14 +181,17 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
     return preview;
   }
 
-  async function finish(action, fields, includeToken = true) {
+  async function finish(action, fields, count) {
     requireValue(scan && !running);
-    const payload = includeToken ? { token, ...fields } : fields;
+    const payload = action === 'apply' ? fields : { token, ...fields };
     reset();
     const requested = generation;
     const reply = await send(action, payload);
-    requireValue(requested === generation, action === 'goto' ? stale :
-      'Не удалось подтвердить результат. Проверьте открытый документ и историю отмены Word.');
+    requireValue(requested === generation, action === 'goto' ? stale : unconfirmed);
+    if (action === 'apply') requireValue(reply.count === count, unconfirmed);
+    if (action === 'reference' || action === 'number') requireValue(reply.changed === true, unconfirmed);
+    if (action === 'update') requireValue(typeof reply.changed === 'boolean', unconfirmed);
+    if (action === 'goto') requireValue(reply.target === fields.target);
     return reply;
   }
 
@@ -191,7 +200,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
     get snapshot() { return scan; },
     async apply(preview) {
       requireValue(pending && pending.preview === preview);
-      return finish('apply', { plan: pending.key }, false);
+      return finish('apply', { plan: pending.key }, preview.total);
     },
     async goto(item) {
       requireValue(scan?.items.includes(item) && item.omml);

@@ -40,6 +40,7 @@ namespace FormulaWeave.Word
                     Subscript = 0, Superscript = 0, SmallCaps = 0, AllCaps = 0 }; }
             }
             public int HighlightColorIndex { get { return 0; } }
+            public object ParagraphFormat { get { return new { Alignment = doc.Alignment }; } }
             public bool[] Information { get { return new bool[47]; } }
             public One Fields
             {
@@ -87,6 +88,7 @@ namespace FormulaWeave.Word
                     doc.Writes++;
                     Assert(doc.Record.IsRecordingCustomRecord, "Запись вне UndoRecord.");
                     if (doc.Failure == 1) throw new InvalidOperationException("Сбой до записи.");
+                    doc.RecordWrite();
                     if (doc.Nested != null) doc.Nested();
                     doc.Value = doc.Failure == 2 ? "u" : value;
                     if (doc.Failure == 3) throw new InvalidOperationException("Сбой после записи.");
@@ -98,6 +100,7 @@ namespace FormulaWeave.Word
                 doc.Writes++;
                 Assert(doc.AllowLink && Start == End && End == doc.Content.End - 1 &&
                     !doc.PendingLink && package.Contains("> ()<"), "Цель вставки ссылки.");
+                doc.RecordWrite();
                 doc.PendingLink = true;
             }
 
@@ -121,6 +124,7 @@ namespace FormulaWeave.Word
             public bool Update()
             {
                 doc.Writes++;
+                doc.RecordWrite();
                 doc.Number = "1";
                 doc.SequenceUpdates++;
                 return true;
@@ -131,6 +135,17 @@ namespace FormulaWeave.Word
         {
             private readonly SimDocument doc;
             internal SimBookmarks(SimDocument doc) { this.doc = doc; }
+            public int Count { get { return (doc.Marked ? 1 : 0) + (doc.Link != null && doc.Link.Bookmark != null ? 1 : 0); } }
+            public object this[int index]
+            {
+                get
+                {
+                    if (doc.Marked && index == 1) return new { Name = doc.Mark, Range = doc.Range(7, 29) };
+                    if (doc.Link != null && index == Count)
+                        return new { Name = doc.Link.Bookmark, Range = doc.Range(doc.Link.At, doc.Link.Stop) };
+                    throw new InvalidOperationException("Неизвестная закладка.");
+                }
+            }
             public bool Exists(string name)
             {
                 return doc.Marked && doc.Mark == name || doc.Link != null && doc.Link.Bookmark == name;
@@ -155,6 +170,7 @@ namespace FormulaWeave.Word
         internal sealed class SimUndo
         {
             public bool IsRecordingCustomRecord { get; set; }
+            public bool Dirty { get; set; }
             public int CustomRecordLevel { get; set; }
             public string CustomRecordName { get; set; }
             public int Starts { get; private set; }
@@ -165,6 +181,7 @@ namespace FormulaWeave.Word
             {
                 Assert(!IsRecordingCustomRecord && title.Length > 0, "Вложенная запись.");
                 IsRecordingCustomRecord = true;
+                Dirty = false;
                 CustomRecordLevel = 1;
                 CustomRecordName = title;
                 Starts++;
@@ -204,6 +221,8 @@ namespace FormulaWeave.Word
             public int FractionType { get; set; }
             public int ScriptType { get; set; }
             public int Color { get; set; }
+            public int Alignment { get; set; }
+            public string Tail { get; set; }
             public bool Hidden { get; set; }
             public Action OnRead { get; set; }
             public Action OnStructure { get; set; }
@@ -245,8 +264,9 @@ namespace FormulaWeave.Word
                         "</w:fldSimple><w:bookmarkEnd w:id=\"1\"/>" + Text(")") : "";
                     string extra = Link != null ? Text(" (") + Link.Xml + Text(")") :
                         External != null ? External.Xml : "";
-                    return Flat(Paragraph(Text(Prefix + " ") + MathXml(Fraction(Run("x"),
-                        "<m:r>" + Style + "<m:t>" + Value + "</m:t></m:r>")) + field + Text(" ;") + extra));
+                    string props = Alignment == 0 ? "" : "<w:pPr><w:jc w:val=\"right\"/></w:pPr>";
+                    return Flat(Paragraph(props + Text(Prefix + " ") + MathXml(Fraction(Run("x"),
+                        "<m:r>" + Style + "<m:t>" + Value + "</m:t></m:r>")) + field + Text(" ;") + extra + Tail));
                 }
             }
             public One OMaths
@@ -265,11 +285,55 @@ namespace FormulaWeave.Word
                     return new One(new { Type = 1, Range = Range(2, 5), Functions = new One(function) });
                 }
             }
+            private readonly Stack<Action> history = new Stack<Action>(), future = new Stack<Action>();
+            public int Depth { get { return history.Count; } }
+
+            private Action Snapshot()
+            {
+                string value = Value, number = Number, mark = Mark, style = Style, prefix = Prefix;
+                string external = External == null ? null : External.Instruction;
+                int alignment = Alignment, color = Color;
+                bool pending = PendingLink;
+                var link = Link;
+                return delegate {
+                    Value = value; Number = number; Mark = mark; Style = style; Prefix = prefix;
+                    Alignment = alignment; Color = color; PendingLink = pending; Link = link;
+                    if (External != null) External.Instruction = external;
+                };
+            }
+
+            internal void UserEdit(Action change)
+            {
+                Assert(!Record.IsRecordingCustomRecord, "Независимая правка пользователя.");
+                history.Push(Snapshot());
+                future.Clear();
+                change();
+            }
+
+            internal void RecordWrite()
+            {
+                Assert(Record.IsRecordingCustomRecord && Record.CustomRecordName.StartsWith("FormulaWeave") &&
+                    Record.CustomRecordLevel == 1, "Запись вне собственной группы.");
+                if (Record.Dirty) return;
+                history.Push(Snapshot());
+                future.Clear();
+                Record.Dirty = true;
+            }
+
             public bool Undo(int n)
             {
-                Assert(n == 1 && !Record.IsRecordingCustomRecord, "Отмена чужой записи.");
                 ++Undos;
-                Value = "T";
+                Assert(n == 1 && !Record.IsRecordingCustomRecord && history.Count > 0, "Ручная отмена.");
+                future.Push(Snapshot());
+                history.Pop()();
+                return true;
+            }
+
+            public bool Redo(int n)
+            {
+                Assert(n == 1 && !Record.IsRecordingCustomRecord && future.Count > 0, "Ручной повтор.");
+                history.Push(Snapshot());
+                future.Pop()();
                 return true;
             }
         }
@@ -352,11 +416,21 @@ namespace FormulaWeave.Word
 
             for (int failure = 1; failure <= 3; ++failure)
             {
-                doc.Failure = failure;
-                plan = Prepare(client);
-                client.Post("apply", new { plan = plan }, false);
-                Assert(doc.Value == "T" && doc.Undos == failure - 1 &&
-                    app.UndoRecord.Starts == failure && app.UndoRecord.Ends == failure, "Откат сбоя " + failure);
+                var failed = new SimApp();
+                var current = failed.ActiveDocument;
+                var sender = new Client(failed);
+                current.Failure = failure;
+                plan = Prepare(sender);
+                var answer = sender.Post("apply", new { plan = plan }, false);
+                string expected = failure == 1 ? "T" : failure == 2 ? "u" : "τ";
+                Assert(current.Value == expected && current.Undos == 0 &&
+                    failed.UndoRecord.Starts == 1 && failed.UndoRecord.Ends == 1, "Состояние после сбоя " + failure);
+                Assert((string)answer["error"] == (failure == 1 ? WordRecord.Unchanged : WordRecord.Unknown),
+                    "Различение неподтверждённой записи и отсутствия изменений.");
+                if (failure != 1)
+                    Assert(current.Undo(1) && current.Value == "T" && current.Redo(1) && current.Value == expected,
+                        "Ручная отмена и повтор после отказа.");
+                else Assert(current.Depth == 0, "Нет фиктивной записи.");
             }
             doc.Failure = 0;
             plan = Prepare(client);
@@ -367,8 +441,9 @@ namespace FormulaWeave.Word
             client.Post("apply", new { plan = plan });
             client.Post("apply", new { plan = plan }, false);
             Assert(!doc.ReadDuringRecord, "Чтение XML разделило действие Word.");
-            Assert(doc.Value == "τ" && doc.Undos == 2 && app.UndoRecord.Starts == 4 &&
-                app.UndoRecord.Ends == 4, "Однократная запись.");
+            Assert(doc.Value == "τ" && doc.Undos == 0 && app.UndoRecord.Starts == 1 &&
+                app.UndoRecord.Ends == 1 && doc.Depth == 1, "Однократная запись.");
+            Assert(doc.Undo(1) && doc.Value == "T" && doc.Redo(1) && doc.Value == "τ", "Ручная отмена и повтор замены.");
         }
     }
 }

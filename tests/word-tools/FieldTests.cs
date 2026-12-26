@@ -50,6 +50,7 @@ namespace FormulaWeave.Word
             {
                 Updatings++;
                 Assert(Type == 3 && doc.Link == this && doc.Record.IsRecordingCustomRecord, "Обновление чужого поля.");
+                doc.RecordWrite();
                 Value = doc.Number;
             }
         }
@@ -96,6 +97,9 @@ namespace FormulaWeave.Word
                     doc.SequenceUpdates == (value == "9" ? 1 : 0) && doc.Link.Updatings == (value == "9" ? 2 : 1) &&
                     doc.Record.Starts == 1 && doc.Record.Ends == 1 && doc.Undos == 0 &&
                     !doc.ReadDuringRecord, "Свежая ссылка на ранее устаревший номер.");
+                Assert(doc.Depth == 1 && doc.Undo(1) && doc.Link == null && doc.Number == value &&
+                    doc.Redo(1) && doc.Link.Value == "1" && doc.Number == "1",
+                    "Ссылка и обновление номера отменяются и повторяются вместе.");
             }
 
             foreach (bool late in new[] { false, true })

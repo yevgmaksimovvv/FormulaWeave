@@ -38,7 +38,35 @@ foreach ($file in $files) {
 foreach ($name in 'FormulaWeave.Word.dll','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll') {
     Copy-Item -LiteralPath (Join-Path $Package $name) -Destination $testDir
 }
-$assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $testDir 'FormulaWeave.Word.dll')))
+$addIn = Join-Path $testDir 'FormulaWeave.Word.dll'
+# Dynamic Word calls are compiled with the member name in the user-string
+# heap. Check that grouping is present, and that neither late-bound calls
+# nor direct references use the application's undo/redo commands.
+$file = [IO.File]::OpenRead($addIn)
+try {
+    $pe = [System.Reflection.PortableExecutable.PEReader]::new($file)
+    try {
+        $reader = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+        $members = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $handle = [System.Reflection.Metadata.Ecma335.MetadataTokens]::UserStringHandle(0)
+        while ($true) {
+            $handle = [System.Reflection.Metadata.Ecma335.MetadataReaderExtensions]::GetNextHandle($reader, $handle)
+            if ($handle.IsNil) { break }
+            [void]$members.Add($reader.GetUserString($handle))
+        }
+        foreach ($ref in $reader.MemberReferences) {
+            [void]$members.Add($reader.GetString($reader.GetMemberReference($ref).Name))
+        }
+        foreach ($required in 'StartCustomRecord','EndCustomRecord','CustomRecordLevel','CustomRecordName') {
+            if (!$members.Contains($required)) { throw "В DLL не найдено обращение к $required." }
+        }
+        if ($members.Contains('Undo') -or $members.Contains('Redo')) {
+            throw 'В DLL обнаружена команда отмены или повтора Word. Проверьте владельца операции.'
+        }
+    } finally { $pe.Dispose() }
+} finally { $file.Dispose() }
+Write-Output 'OK. В DLL есть группировка Word, прямых команд Undo и Redo нет.'
+$assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($addIn))
 $stream = $assembly.GetManifestResourceStream('FormulaWeave.Word.Exchange.js')
 if (!$stream) { throw 'Нет встроенного модуля обмена.' }
 $embedded = Join-Path $testDir 'word-exchange.js'

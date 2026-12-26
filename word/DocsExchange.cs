@@ -299,7 +299,8 @@ namespace FormulaWeave.Word
                     else if (command.Paste)
                     {
                         Status = "Вставка не подтверждена.";
-                        Advice = "Проверьте документ в Word перед повторной попыткой.";
+                        Advice = error is UserError && error.Message == WordRecord.Unchanged ?
+                            WordRecord.Unchanged : WordRecord.Unknown;
                     }
                     else Reject(false, "Проверьте выделение и повторите копирование.", false);
                 }
