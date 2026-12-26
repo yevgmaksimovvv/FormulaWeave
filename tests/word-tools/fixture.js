@@ -37,7 +37,7 @@ export function simulateWord({ data, delayEditor }) {
   const channel = new EventTarget();
   let items = structuredClone(data.items);
   let refs = [];
-  let stamp = 0, plan, token;
+  let stamp = 0, plan, token, editorToken;
   const history = [], redo = [];
   const send = msg => queueMicrotask(() => channel.dispatchEvent(new MessageEvent('message', { data: msg })));
   const backup = () => structuredClone({ items, refs });
@@ -63,7 +63,25 @@ export function simulateWord({ data, delayEditor }) {
   function dispatch(request) {
     const fail = () => { throw Error('Недействительная цель. Обновите список.'); };
     const { action } = request;
-    if (action === 'selection') return { token: 'editor', kind: 'caret' };
+    if (action === 'selection') {
+      const row = items.find(item => item.id === channel.editorId);
+      editorToken = 'editor.' + ++stamp;
+      return row ? { token: editorToken, kind: 'equation', omml: row.omml } : { token: editorToken, kind: 'caret' };
+    }
+    if (action === 'insert') {
+      if (!editorToken || request.token !== editorToken || !request.omml) fail();
+      let index = items.findIndex(item => item.id === channel.editorId);
+      if (index < 0) {
+        index = items.length;
+        items.push({ ...items.at(-1), id: 'm' + (index + 1), ordinal: index + 1,
+          paragraph: items.at(-1).paragraph + 1, number: null, display: false });
+      }
+      items[index] = { ...items[index], omml: request.omml, slots: [] };
+      channel.editorId = items[index].id;
+      token = plan = null;
+      editorToken = 'editor.' + ++stamp;
+      return { token: editorToken, kind: 'equation', omml: request.omml };
+    }
     if (action === 'tools.reset') { token = plan = null; return {}; }
     if (action === 'tools.scan') {
       if (channel.other && !request.refresh) throw Error('Окно Word изменилось. Нажмите «Обновить», чтобы выбрать активный документ Word.');
@@ -73,6 +91,7 @@ export function simulateWord({ data, delayEditor }) {
       return inventory();
     }
     if (action === 'tools.apply') {
+      editorToken = null;
       if (!plan || plan.key !== request.plan || channel.stale) fail();
       record();
       for (const change of plan.changes) {
@@ -139,7 +158,7 @@ export function simulateWord({ data, delayEditor }) {
       this.hold = null;
       for (const msg of this.held.splice(0)) send({ ...msg, ...patch });
     },
-    deactivate() { token = plan = null; send({ action: 'tools.invalidated' }); },
+    deactivate() { editorToken = token = plan = null; send({ action: 'tools.invalidated' }); },
     undo() { redo.push(backup()); ({ items, refs } = history.pop()); this.deactivate(); },
     redo() { history.push(backup()); ({ items, refs } = redo.pop()); this.deactivate(); },
     extras() {

@@ -531,3 +531,53 @@ dialog header {gap:8px;margin-bottom:16px}
   .tool-actions .icon {width:17px}
   #target {padding-inline:7px 21px}
 }
+
+/* At strong zoom the editor can be narrower than a phone. Keep navigation
+   in source order and let the existing keyboard-aware palette reflow. */
+@media(max-width:390px) {
+  #navigation:has([aria-controls="word-tools"]) {justify-content:space-between;gap:2px}
+  #navigation:has([aria-controls="word-tools"]) button {font-size:12px;min-width:0;padding-inline:3px}
+}
+@media(max-width:310px) {
+  .bar:has(#navigation:not([hidden])) {display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
+  .brand {font-size:15px;gap:5px;min-width:0}
+  .brand .mark {width:25px;height:25px}
+  #navigation {width:100%;justify-content:center;gap:3px}
+  #navigation:has([aria-controls="word-tools"]) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #navigation button {white-space:normal;min-width:0;overflow-wrap:anywhere;font-size:12px;padding-inline:3px}
+  #tools {grid-template-columns:minmax(0,1fr)}
+  .tool-head {justify-content:center;padding-inline:5px}
+  .tool-head .tabs {flex-wrap:wrap;justify-content:center;gap:1px 9px}
+  .tool-head .tabs button {min-height:36px}
+  .tool-actions {grid-area:3/1;justify-content:space-around;margin-inline:3px}
+  .tool-actions button {flex-grow:1}
+  #palette,#palette[aria-labelledby="functions"] {grid-template-columns:repeat(auto-fit,minmax(64px,1fr))}
+  #palette[aria-labelledby="functions"] .tile:nth-last-child(-n+2) {grid-column:auto;flex-direction:column;gap:0;height:53px}
+  #palette[aria-labelledby="symbols"] {grid-template-columns:repeat(auto-fit,minmax(32px,1fr))}
+  #palette .tile {min-width:0;white-space:normal;overflow-wrap:anywhere}
+  #editorPanel .actions {flex-wrap:wrap}
+  #extensionActions button,#sourceOptions button {min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .controls,.hint {flex-wrap:wrap;justify-content:center}
+  .controls {padding-inline:5px}
+  .zoom .divider {display:none}
+  .zoom button {min-width:28px}
+  #format,.source-head .format,#status {max-width:100%}
+  #warning,dialog {overflow-wrap:anywhere}
+  .key-list {grid-template-columns:minmax(0,1fr);gap:4px}
+  .key-list dd {text-align:left;margin-bottom:8px}
+  dialog .choice {flex-wrap:wrap;gap:6px;padding-inline:0}
+}
+@media(max-width:255px) {
+  .actions .export {display:grid;grid-template-columns:minmax(0,1fr);width:100%}
+  #copy {border-radius:11px 11px 0 0}
+  .target {border-radius:0 0 11px 11px}
+  .target::before {inset:0 10px auto;width:auto;height:1px}
+  .target select {width:100%;text-align:center}
+  .canvas.is-empty .empty {font-size:15px;max-width:100%}
+  .canvas.is-empty .empty span {font-size:13px}
+  #format {padding-left:6px}
+  .picker.format {min-width:0}
+  #editorPanel .history {margin:0 auto}
+  dialog {width:calc(100% - 12px);padding:10px}
+  dialog h2 {font-size:16px}
+}

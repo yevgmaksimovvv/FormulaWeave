@@ -257,11 +257,6 @@ label.wt-choice:hover strong {color:var(--accent-strong)}
   .wt-action button {flex-grow:1}
 }
 @media(max-width:310px) {
-  body:has(#word-tools) .bar:has(#navigation:not([hidden])) {display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
-  body:has(#word-tools) .brand {font-size:15px;gap:5px;min-width:0}
-  body:has(#word-tools) .brand .mark {width:25px;height:25px}
-  body:has(#word-tools) #navigation {display:flex;flex-wrap:wrap;justify-content:center;gap:3px;margin:0}
-  body:has(#word-tools) #navigation button {white-space:normal;min-width:0;font-size:12px;padding-inline:4px}
   .wt-title,.wt-side-title {flex-wrap:wrap;padding-block:4px}
   #wt-filters,#wt-num-controls {grid-template-columns:minmax(0,1fr)}
   #wt-section-start {display:block;margin-top:-5px}
@@ -289,8 +284,10 @@ label.wt-choice:hover strong {color:var(--accent-strong)}
 }
 @media(forced-colors:active) {
   #word-tools button {border:1px solid ButtonText}
-  #word-tools .tabs [aria-selected=true] {border-block-end:3px solid Highlight}
+  #word-tools .dw-arrow .icon,#wt-policy .icon,#word-tools .dw-fileicon .icon {color:CanvasText}
+  #word-tools .wt-target:has(:checked) {outline:2px solid Highlight;outline-offset:-3px}
   #word-tools :focus-visible {outline:3px solid Highlight}
   #word-tools .dw-math math,#word-tools .dw-math math * {color:CanvasText!important}
-  #word-tools .dw-added,#word-tools .dw-removed {text-decoration:underline}
+  #word-tools .dw-added {text-decoration:underline}
+  #word-tools .dw-removed {text-decoration:underline dotted}
 }

@@ -14,7 +14,7 @@ function contrast(a, b) {
   return (hi+.05)/(lo+.05);
 }
 
-async function palette(page) {
+export async function palette(page) {
   return page.evaluate(() => {
     const values = {};
     for (const name of ['Canvas','CanvasText','ButtonFace','ButtonText','Highlight','HighlightText']) {
@@ -31,7 +31,7 @@ async function palette(page) {
 
 // Full-page captures can lose forced colors outside the emulated viewport.
 // Inspect the actual painted pixels, including glyphs inside the shadow tree.
-async function painted(ui, name, selector, foreground) {
+export async function painted(ui, name, selector, foreground) {
   const {page, find} = ui;
   const target = find(selector).first();
   await target.scrollIntoViewIfNeeded();

@@ -6,6 +6,7 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fixture, simulateWord } from './fixture.js';
+import { checkPanels } from './panels.mjs';
 
 const root = resolve(process.argv[2] ?? 'dist');
 const output = process.env.FORMULAWEAVE_EVIDENCE;
@@ -20,9 +21,9 @@ const browser = await chromium.launch({ headless: true, args: [
   '--disable-background-networking', '--disable-sync', '--disable-component-update', '--host-resolver-rules=MAP * ~NOTFOUND',
 ] });
 const quick = process.argv.includes('--quick');
-async function open(width, height, { file = false, late = false, colors = 'none' } = {}) {
+async function open(width, height, { file = false, late = false, colors = 'none', scale = 1 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, offline: true, serviceWorkers: 'block',
-    locale: 'ru-RU', permissions: [], acceptDownloads: false, forcedColors: colors });
+    locale: 'ru-RU', permissions: [], acceptDownloads: false, forcedColors: colors, deviceScaleFactor: scale });
   await ctx.route('**/*', route => {
     const url = route.request().url();
     if (file && url.startsWith(pathToFileURL(root + sep).href)) return route.continue();
@@ -353,11 +354,16 @@ async function interrupted(width) {
 }
 
 try {
-  for (const [w, h] of [[1050, 760], [1000, 700], [760, 600], [360, 780], [240, 520], [180, 390]]) await example(w, h);
-  if (!quick) {
-    await boundaries();
-    for (const w of [360, 1000]) await interrupted(w);
+  if (!process.argv.includes('--combined')) {
+    for (const [w, h] of [[1050, 760], [1000, 700], [760, 600], [360, 780], [320, 680], [240, 520], [180, 390]]) {
+      await example(w, h);
+    }
+    if (!quick) {
+      await boundaries();
+      for (const w of [360, 1000]) await interrupted(w);
+    }
   }
+  if (!quick) await checkPanels(open, output, report);
   assert.deepEqual(errors, []);
 } finally {
   if (output) await writeFile(resolve(output, 'checks.json'), JSON.stringify({ browser: browser.version(), report, errors }, null, 2));
