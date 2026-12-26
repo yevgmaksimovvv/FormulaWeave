@@ -98,6 +98,33 @@ export function parseFormula(source, format = 'auto') {
   return { ...result, warnings: d.values() };
 }
 
+// Данные MathLive в редакторе подписаны как LaTeX. Уточняем только переносы,
+// которые иначе потеряют пустую строку, сохраняя исходные команды и обёртки.
+export function mathLiveDraftSource(source, tree) {
+  checkString(source);
+  const ends = [];
+  let input;
+  try {
+    input = unboxLatex(source.trim());
+    const parsed = parseLinear(input, 'mathlive', () => {}, ends);
+    // У переданного извне дерева может быть собственная текстовая подпись.
+    if (!ends.length || !sameTree(tree, parsed)) return source;
+  } catch {
+    return source;
+  }
+  const offset = source.indexOf(input);
+  const pieces = [];
+  let start = 0;
+  for (const end of ends) {
+    pieces.push(source.slice(start, offset + end), '{}');
+    start = offset + end;
+  }
+  pieces.push(source.slice(start));
+  const explicit = pieces.join('');
+  checkString(explicit);
+  return explicit;
+}
+
 export function serializeFormula(tree, format) {
   const d = diagnostics();
   checkTree(tree, d.warn);

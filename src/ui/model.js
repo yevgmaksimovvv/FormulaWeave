@@ -1,4 +1,4 @@
-import { parseFormula, serializeFormula } from '../core/index.js';
+import { mathLiveDraftSource, parseFormula, serializeFormula } from '../core/index.js';
 import { checkString, checkTree } from '../core/tree.js';
 
 export const formats = Object.freeze({
@@ -193,6 +193,10 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
   const group = visual && source.includes('\\mleft.') ? templateGroups(parsed,slots) : null;
   const tree = group?.tree ?? parsed.tree;
   const inspection = inspectTree(tree,!!provided);
+  if (!visual && inspection.emptyLastLine &&
+      (parsed.format==='mathlive' || provided && ['auto','latex'].includes(parsed.format))) {
+    source=mathLiveDraftSource(source,tree);
+  }
   // MathLive can omit the braces around an exponent or a final empty row.
   // Restore them in the LaTeX shown in the source field, including standalone gathered.
   if (visual && (group || inspection.emptyLastLine || !slots && /[\^_]/.test(source))) {

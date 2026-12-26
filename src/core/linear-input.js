@@ -15,11 +15,15 @@ const isDigit = c => /^[0-9]$/.test(c);
 const isSeparator = value => relation.test(value) || ['&', '@', '\\\\', '\\end', '\\right'].includes(value);
 const ungroup = node => node.type === 'fence' && node.left === '(' && node.right === ')' ? node.body : node;
 
-function stripComments(input, warn) {
+function stripComments(input, warn, breaks) {
   const spans = [];
   let start = 0;
   for (let i = 0; i < input.length; i++) {
-    if (input[i] === '\\') { i++; continue; }
+    if (input[i] === '\\') {
+      if (breaks && input[i + 1] === '\\') breaks.push(i + 2);
+      i++;
+      continue;
+    }
     if (input[i] !== '%') continue;
     warn('Комментарии LaTeX оставлены только в исходнике.');
     spans.push(input.slice(start, i));
@@ -80,11 +84,18 @@ function tokenize(input, latex) {
   return tokens;
 }
 
-export function parseLinear(source, format, warn) {
+export function parseLinear(source, format, warn, emptyRowEnds) {
   const latex = format === 'latex' || format === 'mathlive';
-  const input = (latex ? stripComments(source, warn) : source).trim();
+  const breaks = emptyRowEnds && [];
+  const input = (latex ? stripComments(source, warn, breaks) : source).trim();
   if (!input) throw new Error('В записи не осталось математического выражения.');
   const tokens = tokenize(input, latex);
+  // Номера переносов не меняются при удалении комментариев. Позиции нужны
+  // только при подготовке исходной строки MathLive для редактирования в LaTeX.
+  if (breaks) {
+    let next = 0;
+    for (const t of tokens) if (t.value === '\\\\') t.originalEnd = breaks[next++];
+  }
   let i = 0, depth = 0;
   const token = (offset = 0) => tokens[i + offset];
   const peek = (offset = 0) => token(offset)?.value;
@@ -159,6 +170,7 @@ export function parseLinear(source, format, warn) {
       // MathLive выдаёт его после удаления последней буквы в отдельной строке.
       const endOfEnvironment = peek() === '\\end' && format !== 'mathlive';
       if (stops.includes(peek()) && (layout === 'matrix' || endOfEnvironment)) break;
+      if (layout === 'equations' && peek() === '\\end') emptyRowEnds?.push(token(-1).originalEnd);
       if (layout === 'equations' && (peek() === '[' || peek() === '*')) {
         error('Неоднозначный перенос строки. Заключите начало следующей строки в группу или уберите параметр переноса.');
       }
