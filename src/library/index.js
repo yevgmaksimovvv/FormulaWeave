@@ -296,10 +296,19 @@ export function installLibrary(editor) {
   }
 
   async function importFile() {
-    if (editor.getPanel() !== 'library' || busy || dialog.open) return;
+    const openDialog = () => document.querySelector('dialog[open]');
+    if (editor.getPanel() !== 'library' || busy || openDialog()) return;
     const controller = new AbortController();
     const {signal} = controller;
     const fromButton = document.activeElement === ui.upload;
+    function canFinish() {
+      if (signal.aborted || panel.hidden || editor.getPanel() !== 'library') return false;
+      if (!openDialog()) return true;
+      // Leave the active modal and its keyboard focus alone. Keep the outcome
+      // in the library so it is still available when that modal closes.
+      ui.message.textContent = store.state.message + ' Импорт отменён. Для повтора выберите файл заново.';
+      return false;
+    }
     async function readSelected() {
       const file = await chooseBackup(signal);
       if (signal.aborted || !file) return;
@@ -326,12 +335,12 @@ export function installLibrary(editor) {
         navigation.disconnect();
         busy = '';
         syncControls();
-        if (!signal.aborted && fromButton && !panel.hidden && document.activeElement === document.body) {
+        if (!signal.aborted && fromButton && !panel.hidden && !openDialog() && document.activeElement === document.body) {
           ui.upload.focus({preventScroll:true});
         }
       }
-      if (signal.aborted || !incoming) return;
-      if (editor.getPanel() !== 'library' || dialog.open || before !== store.state) {
+      if (!incoming || !canFinish()) return;
+      if (before !== store.state) {
         throw new Error('Откройте библиотеку и выберите файл ещё раз.');
       }
       const {next, additions, skipped} = planMerge(before.items, incoming);
@@ -352,7 +361,7 @@ export function installLibrary(editor) {
         submit:() => commit(before, next, 'Формулы добавлены в библиотеку.'),
         after:() => ui.query.focus(),
       });
-    } catch (error) { if (!signal.aborted && !panel.hidden) report(error); }
+    } catch (error) { if (canFinish()) report(error); }
   }
 
   ui.restore.onclick = async () => {

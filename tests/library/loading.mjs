@@ -231,3 +231,50 @@ export async function reloadFocus(ui, open, changed) {
   assert.deepEqual(JSON.parse(await ui.download()).items, newer);
   console.log('Фокус после повторного чтения списка OK', changed ? 'запись изменилась' : 'запись переместилась');
 }
+
+export async function modalDuringImport(ui, invalid) {
+  const {page, find, press} = ui;
+  const items = expressions(70);
+  if (invalid) items.at(-1).source = '\\frac{x}{}';
+  await ui.set('x+7');
+  await ui.library();
+  await pauseTimers(page);
+  await page.evaluate(pauseFirstTask);
+  await ui.upload(await encodeLibrary(items));
+  await waiting(ui);
+  await find('#guide').focus();
+  if (!invalid) {
+    await press('Enter');
+    await find('#dialog[open]').waitFor();
+  } else {
+    // A different module's dialog need not share the editor dialog's ID.
+    await page.evaluate(() => {
+      const dialog = document.createElement('dialog');
+      const button = document.createElement('button');
+      button.textContent = 'Проверка';
+      dialog.append(button);
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
+  await page.evaluate(() => {window.focusBefore = document.activeElement;});
+  assert.equal(await find('dialog[open]').count(),1);
+  await finish(ui);
+  await message(ui,/Импорт отменён/);
+  await page.clock.resume();
+  assert.ok(await page.evaluate(() => window.focusBefore === document.activeElement &&
+    !!document.activeElement.closest('dialog[open]')));
+  assert.equal(await find('dialog[open]').count(),1);
+  assert.ok(await find('.fw-dialog').isHidden());
+  assert.ok(await find('#notification').isHidden());
+  await press('Escape');
+  await find('dialog[open]').waitFor({state:'detached'});
+  assert.ok(await find('#guide').evaluate(el => el === document.activeElement));
+  assert.match(await find('.fw-info').innerText(),/Импорт отменён/);
+  assert.equal(await ui.source(),'x+7');
+  assert.deepEqual(await ui.names(),[]);
+  await ui.upload(await encodeLibrary(expressions(1)));
+  await ui.confirm();
+  assert.deepEqual(await ui.names(),['Пример 1']);
+  console.log('Чужой диалог и его фокус сохранены при завершении импорта OK',invalid ? 'отказ' : 'успех');
+}
