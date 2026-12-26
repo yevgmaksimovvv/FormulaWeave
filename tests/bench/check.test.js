@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { examples, implicit, office } from '../../bench/cases.mjs';
+import { examples, implicit, office, stacked } from '../../bench/cases.mjs';
 import { checkCopy, checkLatex, checkOffice, checkSeries } from '../../bench/check.mjs';
 import { rotate, stats } from '../../bench/common.mjs';
 import { assess, summarize } from '../../bench/flow.mjs';
@@ -60,6 +60,15 @@ test('a default integral sign is different from an explicitly empty sign',() => 
   assert.equal(checkLatex(implicit,'_{0}^{1}f(t)'),'different');
   assert.equal(checkLatex(implicit,'\\int_0^1 f(t)'),'preserved');
   assert.equal(checkLatex(implicit,'\\int_1^0 f(t)'),'different');
+});
+
+test('two rows in the lower limit accept equation arrays and one-column matrices',() => {
+  for (const xml of [stacked.omml,stacked.alternate]) {
+    assert.equal(checkOffice(stacked,xml),'preserved');
+    assert.equal(checkOffice(stacked,xml.replace('i≠k','i=k')),'different');
+  }
+  assert.equal(checkOffice(stacked,stacked.omml.replace('i=1','\\substack')),'literal');
+  assert.equal(checkOffice(stacked,stacked.omml.replace('</m:e><m:e>','')),'different');
 });
 
 test('same characters can conceal a wrong argument, group or style',() => {

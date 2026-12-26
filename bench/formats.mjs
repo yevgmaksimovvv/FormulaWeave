@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { latexToOmml } from '@quirekit/math-omml';
 import { ommlToLatex } from 'dwml-ts';
 import { convertFormula } from '../src/core/index.js';
-import { examples, implicit, unknown } from './cases.mjs';
+import { examples, implicit, stacked, unknown } from './cases.mjs';
 import { checkLatex, checkOffice, checkSeries } from './check.mjs';
 import { environment, options, report, rotate, save, stats, version } from './common.mjs';
 import { asDocument, documentXml, makeSeries, pandoc } from './docx.mjs';
@@ -39,7 +39,7 @@ function attempt(run,sample) {
 function inspect({name,cases,run}) {
   const write = name.startsWith('latex/');
   const check = write ? checkOffice : checkLatex;
-  const inputs = write ? [...cases,unknown] : cases;
+  const inputs = write ? [...cases,stacked,unknown] : cases;
   const rows = data.samples[name] = inputs.map(sample => {
     const observed = attempt(run,sample);
     let result = observed.error ? 'exception' : 'rejected';
@@ -52,11 +52,15 @@ function inspect({name,cases,run}) {
     return {id:sample.id,result,...observed};
   });
   const positive = rows.slice(0,cases.length);
+  const diagnostic = sample => {
+    const row = rows.find(row => row.id === sample.id);
+    if (row) return {result:row.result,warned:!!row.warnings.length};
+  };
   data.summary[name] = {
     total:positive.length, preserved:positive.filter(r => r.result === 'preserved').length,
     warned:positive.filter(r => r.warnings.length).map(r => r.id),
     deviations:positive.filter(r => r.result !== 'preserved').map(r => [r.id,r.result]),
-    negative:write ? {result:rows.at(-1).result,warned:!!rows.at(-1).warnings.length} : undefined,
+    negative:diagnostic(unknown),stacked:diagnostic(stacked),
   };
 }
 

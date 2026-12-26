@@ -61,9 +61,10 @@ export function checkOffice(sample,source) {
   if (items.length !== 1) return 'multiple-objects';
   const actual = items[0];
   if (sample.id === 'unknown') return actual.textContent.includes('notacommand') ? 'literal' : 'different';
+  if (sample.id === 'stacked' && actual.textContent.includes('\\substack')) return 'literal';
   const reference = xml(sample.omml);
-  const same = mode => JSON.stringify(project(actual,mode)) === JSON.stringify(project(reference,mode));
-  if (same('full')) return 'preserved';
+  const same = (mode,expected = reference) => JSON.stringify(project(actual,mode)) === JSON.stringify(project(expected,mode));
+  if (same('full') || (sample.alternate && same('full',xml(sample.alternate)))) return 'preserved';
   if (sample.id === 'styled' && same('plain')) return 'style';
   if (['matrix','padded'].includes(sample.id) && !actual.getElementsByTagNameNS(office,'m').length) {
     return 'no-grid';

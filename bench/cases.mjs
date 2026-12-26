@@ -12,10 +12,11 @@ const grid = rows => tag('m', rows.map(row =>
   tag('mr', row.map(cell => arg(cell ? run(cell) : '')).join(''))).join(''));
 function large(symbol, lower, upper, body) {
   const prop = (symbol ? val('chr',symbol) : '') + val('limLoc',symbol === '∑' ? 'undOvr' : 'subSup');
-  return tag('nary', tag('naryPr',prop) + tag('sub',run(lower)) + tag('sup',run(upper)) + arg(body));
+  return tag('nary', tag('naryPr',prop) + tag('sub',lower) + tag('sup',run(upper)) + arg(body));
 }
+const wrap = body => '<m:oMath xmlns:m="' + office + '">' + body + '</m:oMath>';
 function sample(id, latex, body) {
-  return {id, latex, omml: '<m:oMath xmlns:m="' + office + '">' + body + '</m:oMath>'};
+  return {id, latex, omml:wrap(body)};
 }
 
 export const examples = [
@@ -25,8 +26,8 @@ export const examples = [
   sample('subsup','x_{i+1}^{2}',tag('sSubSup',arg(run('x')) + tag('sub',run('i+1')) + tag('sup',run('2')))),
   sample('cuberoot','\\sqrt[3]{x+1}',tag('rad',tag('deg',run('3')) + arg(run('x+1')))),
   sample('greek','\\alpha+\\beta\\leq\\gamma',run('α+β≤γ')),
-  sample('sum','\\sum_{i=1}^{n}i^2',large('∑','i=1','n',square('i'))),
-  sample('integral','\\int_{0}^{1}t^2\\,dt',large('∫','0','1',square('t')) + run('\u2009dt')),
+  sample('sum','\\sum_{i=1}^{n}i^2',large('∑',run('i=1'),'n',square('i'))),
+  sample('integral','\\int_{0}^{1}t^2\\,dt',large('∫',run('0'),'1',square('t')) + run('\u2009dt')),
   sample('function','\\sin(\\theta)=\\frac{a}{b}',func(run('sin','p'),parens(run('θ'))) + run('=') + frac(run('a'),run('b'))),
   sample('styled','\\mathbf{v}+v',run('v','b') + run('+v')),
   sample('matrix','\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}',parens(grid([['1','2'],['3','4']]))),
@@ -37,4 +38,14 @@ export const examples = [
 // Negative input is checked apart from throughput. The default operator when
 // m:chr is absent must also work in the reverse direction.
 export const unknown = {id:'unknown', latex:'\\notacommand{x}'};
-export const implicit = sample('implicit','\\int_0^1{f(t)}',large(null,'0','1',run('f(t)')));
+export const implicit = sample('implicit','\\int_0^1{f(t)}',large(null,run('0'),'1',run('f(t)')));
+
+// Extra diagnostic outside the original corpus. Both encodings keep the
+// two conditions on distinct rows inside the lower bound.
+const rows = ['i=1','i≠k'];
+const sum = lower => large('∑',lower,'n',run('i'));
+export const stacked = {
+  id:'stacked',latex:'\\sum_{\\substack{i=1\\\\i\\ne k}}^{n}i',
+  omml:wrap(sum(tag('eqArr',rows.map(line => arg(run(line))).join('')))),
+  alternate:wrap(sum(grid(rows.map(line => [line])))),
+};
