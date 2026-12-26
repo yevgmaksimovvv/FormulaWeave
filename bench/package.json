@@ -1,0 +1,10 @@
+{
+  "name": "formulaweave-bench",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@quirekit/math-omml": "0.4.0",
+    "dwml-ts": "0.7.1",
+    "fflate": "0.8.4"
+  }
+}

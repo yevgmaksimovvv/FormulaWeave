@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'">
+  <title>MathLive</title>
+  <link rel="stylesheet" href="../node_modules/mathlive/mathlive-fonts.css">
+  <script src="../node_modules/mathlive/mathlive.min.js"></script>
+  <script>
+    MathfieldElement.fontsDirectory = null;
+    MathfieldElement.soundsDirectory = null;
+    MathfieldElement.locale = 'ru';
+  </script>
+  <style>math-field { display: block; font-size: 58px; min-height: 100px; }</style>
+</head>
+<body>
+  <math-field math-virtual-keyboard-policy="manual"></math-field>
+</body>
+</html>
