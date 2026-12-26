@@ -25,6 +25,22 @@ function Assert-ReleaseHost([byte[]] $Bytes) {
             throw 'Нужна совместимая FormulaWeave.Word.dll x64.'
         }
 
+        $configuration = foreach ($handle in $meta.GetAssemblyDefinition().GetCustomAttributes()) {
+            $attribute = $meta.GetCustomAttribute($handle)
+            if ($attribute.Constructor.Kind -ne 'MemberReference') { continue }
+            $ctor = $meta.GetMemberReference([Reflection.Metadata.MemberReferenceHandle] $attribute.Constructor)
+            if ($ctor.Parent.Kind -ne 'TypeReference') { continue }
+            $type = $meta.GetTypeReference([Reflection.Metadata.TypeReferenceHandle] $ctor.Parent)
+            if ($meta.GetString($type.Namespace) -cne 'System.Reflection' -or
+                $meta.GetString($type.Name) -cne 'AssemblyConfigurationAttribute') { continue }
+            $blob = $meta.GetBlobReader($attribute.Value)
+            if ($blob.ReadUInt16() -ne 1) { throw 'Повреждена метка конфигурации сборки.' }
+            $blob.ReadSerializedString()
+        }
+        if (@($configuration).Count -ne 1 -or $configuration -cne 'Release') {
+            throw 'Нужна надстройка с меткой Release. Нельзя распространять диагностическую сборку.'
+        }
+
         # In a release build the C# compiler omits all calls to HostTrace.Record.
         $record = $null
         foreach ($type in $meta.TypeDefinitions) {
@@ -89,7 +105,7 @@ function Get-PayloadFiles([string] $Root, [System.Collections.IDictionary] $Pins
     }
     foreach ($name in 'web/index.html', 'web/app.css', 'web/app.js', 'web/mathlive-fonts.css',
         'web/golos-cyrillic.woff2', 'web/golos-latin.woff2', 'web/licenses/Golos-OFL-1.1.txt',
-        'web/licenses/MathLive.txt', 'web/licenses/KaTeX.txt', 'web/licenses/xmldom.txt') {
+        'web/licenses/MathLive.txt', 'web/licenses/KaTeX.txt', 'web/licenses/xmldom.txt', 'web/licenses/fflate.txt') {
         if (!$files.Contains($name)) { throw "Нет файла $name." }
     }
     $fonts = @($files.Keys | Where-Object { $_.StartsWith('web/fonts/') })
@@ -140,6 +156,9 @@ function New-FormulaBundle {
 
     Assert-PlainPath $Output
     if (Test-Path -LiteralPath $Output) { throw 'Выберите новый выходной каталог.' }
+    if (!$Files.Contains('web/licenses/fflate.txt') -or !$Files['web/licenses/fflate.txt'].Length) {
+        throw 'Нет обязательного уведомления web/licenses/fflate.txt.'
+    }
     $work = Join-Path $PSScriptRoot ('.local\' + [Guid]::NewGuid().ToString('N'))
     Assert-PlainPath $work
     [void] [IO.Directory]::CreateDirectory($work)
@@ -189,7 +208,6 @@ using System.Reflection;
             product = 'FormulaWeave'
             version = $Version
             revision = $Revision
-            previewWithoutDocx = !$Files.Contains('web/licenses/fflate.txt')
             signed = $false
             requirements = @('Windows 11 x64', 'Word x64', '.NET Framework 4.8', 'Microsoft Edge WebView2 Runtime')
             portable = 'Распакуйте ZIP и откройте index.html в современном браузере. В ZIP входят файлы web/ без префикса.'
@@ -202,12 +220,12 @@ using System.Reflection;
                 'mathlive' = '0.111.4'
                 '@fontsource-variable/golos-text' = '6.0.0'
                 '@xmldom/xmldom' = '0.9.12'
+                'fflate' = '0.8.4'
             }
             artifacts = $artifacts
             catalogSHA256 = $catalogHash
             files = $hashes
         }
-        if (!$release.previewWithoutDocx) { $release.components['fflate'] = '0.8.4' }
         [IO.File]::WriteAllText($manifest, ($release | ConvertTo-Json -Depth 6))
         $artifacts['manifest.json'] = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash
         $sums = foreach ($item in $artifacts.GetEnumerator()) { "$($item.Value)  $($item.Key)" }

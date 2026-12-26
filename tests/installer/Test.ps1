@@ -34,6 +34,11 @@ $synthetic = Join-Path $work 'Synthetic.cs'
 using System.Diagnostics;
 using System.Reflection;
 [assembly: AssemblyVersion("1.0.0.0")]
+#if TRACE_HOST && !RELEASE
+[assembly: AssemblyConfiguration("Diagnostics")]
+#elif RELEASE
+[assembly: AssemblyConfiguration("Release")]
+#endif
 namespace FormulaWeave.Word {
     static class HostTrace {
         [Conditional("TRACE_HOST")] internal static void Record() { }
@@ -46,11 +51,12 @@ namespace FormulaWeave.Word {
 
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $word = Join-Path $source 'FormulaWeave.Word.dll'
-foreach ($mode in 'TRACE_HOST', 'RELEASE') {
+foreach ($mode in 'TRACE_HOST', 'TRACE_HOST,RELEASE', 'UNMARKED', 'RELEASE') {
     & $compiler /nologo /target:library /platform:x64 /langversion:5 "/define:$mode" "/out:$word" $synthetic
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build synthetic host.' }
     $bytes = [IO.File]::ReadAllBytes($word)
-    if ($mode -eq 'TRACE_HOST') { Assert-Rejection { Assert-ReleaseHost $bytes } 'диагностическую' }
+    if ($mode.StartsWith('TRACE_HOST')) { Assert-Rejection { Assert-ReleaseHost $bytes } 'диагностическую' }
+    elseif ($mode -eq 'UNMARKED') { Assert-Rejection { Assert-ReleaseHost $bytes } 'Release' }
     else { Assert-ReleaseHost $bytes }
 }
 
@@ -78,9 +84,28 @@ $extra = Join-Path $source 'web\private-data.txt'
 Assert-Rejection { Get-PayloadFiles $source $pins } 'Неожиданный файл'
 [IO.File]::Delete($extra)
 $revision = 'b' * 40
-Assert-Rejection {
-    & (Join-Path $installer 'Build.ps1') -WordRoot $source -WordSha256 $pins['FormulaWeave.Word.dll'] -Version 0.1.0 -Revision $revision -OutDir $destination
-} 'SHA-256'
+$options = @{
+    WordRoot = $source
+    WordSha256 = $pins['FormulaWeave.Word.dll']
+    EditorSha256 = (Get-FileHash -LiteralPath (Join-Path $source 'web\app.js')).Hash
+    Version = '0.1.0'
+    Revision = $revision
+    OutDir = $destination
+}
+$build = Join-Path $installer 'Build.ps1'
+Assert-Rejection { & $build @options } 'fflate.txt'
+$license = Join-Path $source 'web\licenses\fflate.txt'
+$bytes = [IO.File]::ReadAllBytes($license)
+[IO.File]::Delete($license)
+Assert-Rejection { & $build @options } 'fflate.txt'
+Assert-Rejection { Get-PayloadFiles $source $pins } 'fflate.txt'
+Assert-Rejection { New-FormulaBundle @{} $destination '0.1.0' $revision } 'fflate.txt'
+if (Test-Path -LiteralPath $destination) { throw 'Output created for missing notice.' }
+[IO.File]::WriteAllBytes($license, $bytes)
+$options.EditorSha256 = '0' * 64
+Assert-Rejection { & $build @options } 'web/app.js'
+$options.WordSha256 = '0' * 64
+Assert-Rejection { & $build @options } 'FormulaWeave.Word.dll'
 
 $files = Get-PayloadFiles $source $pins
 if ($files.Contains('Setup.ps1')) { throw 'Developer tool included in distribution.' }
@@ -88,26 +113,19 @@ New-FormulaBundle $files $destination '0.1.0' $revision | Out-Null
 Assert-Rejection { New-FormulaBundle $files $destination '0.1.0' $revision } 'новый выходной каталог'
 $manifest = Get-Content -LiteralPath (Join-Path $destination 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
 if ($manifest.revision -cne $revision -or $manifest.files.Count -ne $files.Count -or $manifest.signed -or
-    $manifest.previewWithoutDocx -or $manifest.components.fflate -ne '0.8.4') {
+    $manifest.components.fflate -ne '0.8.4' -or $manifest.files['web/licenses/fflate.txt'] -ne (Get-BytesHash $bytes)) {
     throw 'Manifest mismatch.'
 }
-foreach ($row in Get-Content -LiteralPath (Join-Path $destination 'SHA256SUMS.txt')) {
-    $digest, $name = $row -split '  ', 2
-    if ((Get-FileHash -LiteralPath (Join-Path $destination $name)).Hash -cne $digest) { throw "Wrong digest for $name." }
+$check = @{
+    Folder = $destination
+    Revision = $revision
+    WordSha256 = $pins['FormulaWeave.Word.dll']
+    EditorSha256 = Get-BytesHash $files['web/app.js']
 }
-$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $destination 'FormulaWeave-Portable-0.1.0.zip'))
-try {
-    if ($zip.Entries.Count -ne @($files.Keys | Where-Object { $_.StartsWith('web/') }).Count) { throw 'Portable file count.' }
-    foreach ($entry in $zip.Entries) {
-        $stream = $entry.Open()
-        try {
-            $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream))
-            if ($hash -cne $manifest.files["web/$($entry.FullName)"]) { throw 'Portable file mismatch.' }
-        }
-        finally { $stream.Dispose() }
-    }
-}
-finally { $zip.Dispose() }
+$verifier = Join-Path $PSScriptRoot 'CheckBundle.ps1'
+& $verifier @check
+$check.Revision = 'a' * 40
+Assert-Rejection { & $verifier @check } 'Ревизия'
 
 $setup = Join-Path $destination 'FormulaWeave-0.1.0-Setup-x64.exe'
 Test-ProcessExit $setup '--verify' 0

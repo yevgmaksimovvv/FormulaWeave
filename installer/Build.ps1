@@ -5,9 +5,8 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-fA-F]{64}\z')] [string] $WordSha256,
     [Parameter(Mandatory)] [ValidatePattern('\A(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}\z')] [string] $Version,
     [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $Revision,
-    [string] $OutDir,
-    [ValidatePattern('\A[0-9a-fA-F]{64}\z')] [string] $EditorSha256,
-    [switch] $PreviewWithoutDocx
+    [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-fA-F]{64}\z')] [string] $EditorSha256,
+    [string] $OutDir
 )
 
 Set-StrictMode -Version Latest
@@ -19,6 +18,8 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Нужен PowerShe
 # produced by the pinned npm packages and the KaTeX WOFF2 name tables.
 $pins = [ordered] @{
     'FormulaWeave.Word.dll' = $WordSha256
+    'web/app.js' = $EditorSha256
+    'web/licenses/fflate.txt' = '0A1DF3A083D0C010560AA342E87959C8C1070E6FD54545741F083F22D0C8B551'
     'Microsoft.Web.WebView2.Core.dll' = '2B999D1775004E98B32F281F4518F3952DF650970748527EF5B54FA9979D6C9C'
     'Microsoft.Web.WebView2.WinForms.dll' = 'BBC50575B6A191FD433DF854227921937F256E91A81B47C697D95EA8ED027FF6'
     'WebView2Loader.dll' = '8427B1FC58EC707813E5C0A51EB5D69397BB333250A7B891BE4D3B123F1E0F1C'
@@ -29,17 +30,10 @@ $pins = [ordered] @{
     'web/licenses/xmldom.txt' = '4DA724FC305D81606B245B324D4D2586916B9D248B23D82183DF753ACE0FDF71'
     'web/licenses/KaTeX.txt' = '397F34497429888D3458FA8EA218B2D465CCC5C61DA78B3B8CCFAA5BE51BE05D'
 }
-if (!$PreviewWithoutDocx) {
-    $pins['web/licenses/fflate.txt'] = '0A1DF3A083D0C010560AA342E87959C8C1070E6FD54545741F083F22D0C8B551'
-}
-if ($EditorSha256) { $pins['web/app.js'] = $EditorSha256 }
 $WordRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WordRoot)
 if (!$OutDir) { $OutDir = Join-Path $PSScriptRoot "dist\$Version-$($Revision.Substring(0, 10))" }
 $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 $files = Get-PayloadFiles $WordRoot $pins
-if ($PreviewWithoutDocx -and $files.Contains('web/licenses/fflate.txt')) {
-    throw 'Используйте обычный режим сборки при наличии модуля DOCX.'
-}
 $fonts = foreach ($name in ($files.Keys | Where-Object { $_.EndsWith('.woff2') } |
         Sort-Object -Property { [IO.Path]::GetFileName($_) } -Culture en-US -CaseSensitive)) {
     [IO.Path]::GetFileName($name) + ' ' + (Get-BytesHash $files[$name])

@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using System.ComponentModel;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -19,6 +20,18 @@ namespace FormulaWeave.Setup
 
     internal static class SafePath
     {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern bool CreateDirectoryW(string path, IntPtr security);
+
+        // Unlike Directory.CreateDirectory, this never silently adopts an
+        // existing folder. Only successful calls are eligible for rollback.
+        internal static void CreateDirectory(string path)
+        {
+            Fresh(path, true);
+            if (!CreateDirectoryW(path, IntPtr.Zero))
+                throw new IOException("Не удалось создать папку.", new Win32Exception(Marshal.GetLastWin32Error()));
+        }
+
         // Check every component, including missing/broken links. File.Exists alone
         // would treat access errors, a wrong kind and a missing path alike.
         internal static bool Exists(string path, bool directory)
@@ -72,7 +85,7 @@ namespace FormulaWeave.Setup
 
         internal static void Remove(string path, string digest)
         {
-            if (HashFile(path) != digest)
+            if (String.IsNullOrEmpty(digest) || HashFile(path) != digest)
                 throw new Refusal("Файл «" + Path.GetFileName(path) + "» изменён. Удаление остановлено.");
             File.Delete(path);
         }
@@ -205,6 +218,9 @@ namespace FormulaWeave.Setup
         // file system, registry, Word or browser access.
         internal void Unpack(Stream stream, string root)
         {
+            // Older installed receipts are still readable for upgrades/removal.
+            // New embedded bundles must include the DOCX component notice.
+            if (!Files.ContainsKey("web/licenses/fflate.txt")) throw new Refusal(Invalid);
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Read, true))
             {
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

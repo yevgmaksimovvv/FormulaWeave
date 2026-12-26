@@ -21,6 +21,8 @@ namespace FormulaWeave.Setup
         internal bool Machine, MissingRuntime;
         internal int WordCheck, BusyAt;
         internal int Write, FailAt;
+        internal Action<ProductKey> DuringCreate;
+        internal Action<string> DuringShortcut;
 
         internal Sandbox(string root)
         {
@@ -49,6 +51,7 @@ namespace FormulaWeave.Setup
             Fault();
             var parent = Path.GetDirectoryName(key.Path);
             if (Registration.Paths.Contains(parent) && !Keys.ContainsKey(parent)) throw new Exception("parent missing");
+            if (DuringCreate != null) DuringCreate(key);
             Keys.Add(key.Path, new ProductKey(key.Path, key));
         }
         public void Delete(ProductKey key)
@@ -72,6 +75,7 @@ namespace FormulaWeave.Setup
             var target = Path.Combine(app, @"web\index.html");
             SafePath.Require(target, false);
             File.WriteAllText(destination, target);
+            if (DuringShortcut != null) DuringShortcut(destination);
         }
 
         internal string Snapshot()
@@ -98,7 +102,7 @@ namespace FormulaWeave.Setup
             "web/index.html", "web/app.js", "web/app.css", "web/mathlive-fonts.css",
             "web/golos-cyrillic.woff2", "web/golos-latin.woff2", "web/licenses/MathLive.txt",
             "web/licenses/KaTeX.txt", "web/licenses/Golos-OFL-1.1.txt", "web/licenses/xmldom.txt",
-            "web/fonts/Example.woff2"
+            "web/licenses/fflate.txt", "web/fonts/Example.woff2"
         };
 
         private static void Check(bool success, string reason)
@@ -126,7 +130,7 @@ namespace FormulaWeave.Setup
         }
 
         private static Package Example(string version, string extra = null, string skip = null, string change = null,
-            bool listExtra = false, Action<byte[]> capture = null)
+            bool listExtra = false, Action<byte[]> capture = null, string omit = null)
         {
             var zip = new MemoryStream();
             var lines = new List<string> { "FormulaWeave/1", version, new string('a', 40) };
@@ -134,6 +138,7 @@ namespace FormulaWeave.Setup
             {
                 foreach (string name in extra == null ? Names : Names.Concat(new[] { extra }))
                 {
+                    if (name == omit) continue;
                     byte[] data = Encoding.UTF8.GetBytes(version + ":" + name);
                     if (name != extra || listExtra) lines.Add(SafePath.Hash(new MemoryStream(data)) + "\t" + name);
                     if (name == skip) continue;
@@ -181,6 +186,15 @@ namespace FormulaWeave.Setup
             Check(engine.Apply(initial) == "" && File.Exists(box.Paths.Shortcut), "restore deleted link");
             Check(engine.Apply(null) == "" && box.Snapshot() == clean, "clean removal");
             Check(engine.Apply(null) == "" && box.Snapshot() == clean, "idempotent removal");
+
+            var old = Fresh(true);
+            string list = Path.Combine(old.Paths.App, Catalog.Name);
+            var entries = File.ReadAllText(list).Split('\n').Where(x => !x.EndsWith("\tweb/licenses/fflate.txt"));
+            File.WriteAllText(list, String.Join("\n", entries));
+            File.Delete(Path.Combine(old.Paths.App, @"web\licenses\fflate.txt"));
+            old.Keys[Registration.Arp]["FormulaWeaveCatalogSHA256"] = SafePath.HashFile(list);
+            Check(old.Engine().Apply(next) == "" && File.Exists(Path.Combine(old.Paths.App, @"web\licenses\fflate.txt")),
+                "older installed receipt remains upgradable");
         }
 
         private static void RollbackSweep(bool installed, Package target)
@@ -233,6 +247,25 @@ namespace FormulaWeave.Setup
         }
         private static void Conflicts()
         {
+            var both = Fresh(true);
+            both.Machine = true;
+            int steps = 0;
+            var engine = both.Engine(step => ++steps);
+            Unchanged(both, 3, () => engine.Inspect());
+            Unchanged(both, 3, () => engine.Apply(next));
+            Unchanged(both, 3, () => engine.Apply(null));
+            Check(steps == 0 && both.Write == 0, "machine registration blocks all mutations");
+
+            var concurrent = Fresh(true);
+            var recheck = concurrent.Engine(step => { if (step == "staged") concurrent.Machine = true; });
+            Unchanged(concurrent, 3, () => recheck.Apply(next));
+            Check(concurrent.Write == 0, "new machine registration detected before swap");
+
+            var late = Fresh(false);
+            var beforeKeys = late.Engine(step => { if (step == "new-link") late.Machine = true; });
+            Unchanged(late, 3, () => beforeKeys.Apply(initial));
+            Check(late.Write == 0, "new machine registration detected before HKCU writes");
+
             var empty = Fresh(false);
             empty.MissingRuntime = true;
             Unchanged(empty, 4, () => empty.Engine().Apply(next));
@@ -276,6 +309,71 @@ namespace FormulaWeave.Setup
             Check(failure.Keys.Count == 1, "failed rollback signaled");
         }
 
+        private static void PartialFailures()
+        {
+            foreach (bool foreign in new[] { false, true })
+            {
+                var box = Fresh(false);
+                box.DuringCreate = key =>
+                {
+                    var partial = new ProductKey(key.Path);
+                    if (foreign) partial.Add("foreign", "do not remove");
+                    box.Keys.Add(key.Path, partial);
+                    throw new IOException("incomplete key write and cleanup");
+                };
+                Reject(() => box.Engine().Apply(initial), 6);
+                Check(box.Write == 1 && box.Keys.Count == 1 &&
+                    box.Keys[Registration.Prog].Count == (foreign ? 1 : 0), "unconfirmed key preserved");
+                Check(!Directory.Exists(box.Paths.App) && !File.Exists(box.Paths.Shortcut), "other operations reversed");
+                checkpoints++;
+            }
+
+            foreach (bool changed in new[] { false, true })
+            {
+                var box = Fresh(false);
+                string path = null;
+                string content = changed ? "another file" : "partial link";
+                box.DuringShortcut = destination =>
+                {
+                    path = destination;
+                    if (changed) return;
+                    File.WriteAllText(destination, content);
+                    throw new IOException("incomplete save");
+                };
+                var engine = box.Engine(step =>
+                {
+                    if (step != "link-staged") return;
+                    File.WriteAllText(path, content);
+                    throw new IOException("different contents");
+                });
+                Reject(() => engine.Apply(initial), 6);
+                Check(File.ReadAllText(path) == content && box.Write == 0, "unknown link preserved, recovery incomplete");
+                Check(!Directory.Exists(box.Paths.App) && !File.Exists(box.Paths.Shortcut), "no live installation");
+                checkpoints++;
+            }
+
+            var missing = Fresh(false);
+            var paths = new Layout(missing.Paths.Local, Path.Combine(missing.Root, @"Пуск\Программы"));
+            string before = missing.Snapshot();
+            missing.FailAt = 1;
+            try { new Engine(paths, missing, missing).Apply(initial); throw new Exception("expected registry error"); }
+            catch (IOException) { Check(before == missing.Snapshot(), "remove only newly created empty directories"); }
+            checkpoints++;
+
+            var keep = Fresh(false);
+            var other = new Layout(keep.Paths.Local, Path.Combine(keep.Root, "Пуск"));
+            string document = Path.Combine(other.Programs, "other.txt");
+            var preserve = new Engine(other, keep, keep, step =>
+            {
+                if (step != "new-link") return;
+                File.WriteAllText(document, "other");
+                throw new IOException("new file in newly created directory");
+            });
+            Reject(() => preserve.Apply(initial), 6);
+            Check(File.ReadAllText(document) == "other" && !File.Exists(other.Shortcut), "no recursive cleanup");
+            checkpoints++;
+        }
+
         private static void Packages()
         {
             foreach (string name in new[] { "../bad", @"web\bad.js", "/absolute.txt", "C:/bad.txt",
@@ -285,6 +383,7 @@ namespace FormulaWeave.Setup
                 Reject(() => Example("0.1.0", name, listExtra: true));
             }
             Reject(() => Example("0.1.0", skip: "WebView2-NOTICE.txt").Verify());
+            Reject(() => Example("0.1.0", omit: "web/licenses/fflate.txt").Verify());
             Reject(() => Example("0.1.0", change: "web/app.js").Verify());
 
             // A read error on the second pass (after verification) leaves no
@@ -373,6 +472,7 @@ namespace FormulaWeave.Setup
                 RollbackSweep(true, next);
                 RollbackSweep(true, null);
                 Conflicts();
+                PartialFailures();
                 Packages();
                 Reject(() => SafePath.Exists(Path.Combine(work, @"junction\child"), true));
                 var fake = Fresh(false);

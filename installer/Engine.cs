@@ -51,11 +51,17 @@ namespace FormulaWeave.Setup
 
         internal Installation Inspect()
         {
+            if (registry.MachineConflict()) throw new Refusal(Registration.Conflict);
+            return InspectUserInstallation();
+        }
+
+        private Installation InspectUserInstallation()
+        {
             SafePath.Require(Paths.Local, true);
             bool hasLink = SafePath.Exists(Paths.Shortcut, false);
             if (!SafePath.Exists(Paths.App, true))
             {
-                if (Registration.Roots.Any(x => registry.Read(x) != null) || registry.MachineConflict())
+                if (Registration.Roots.Any(x => registry.Read(x) != null))
                     throw new Refusal(Registration.Conflict);
                 if (hasLink) throw new Refusal("В меню «Пуск» уже есть ярлык FormulaWeave. Сохраните его под другим именем.");
                 return null;
@@ -100,6 +106,24 @@ namespace FormulaWeave.Setup
             if (SafePath.Exists(path, true)) catalog.DeleteChecked(path);
         }
 
+        private static void EnsureDirectory(string path, Stack<string> created)
+        {
+            if (path == Path.GetPathRoot(path) || SafePath.Exists(path, true)) return;
+            EnsureDirectory(Path.GetDirectoryName(path), created);
+            SafePath.CreateDirectory(path);
+            created.Push(path);
+        }
+
+        private void VerifyRollback(Installation old)
+        {
+            // A failing adapter may have written part of a key before throwing.
+            // Do not infer ownership of that key from its name or values.
+            var actual = InspectUserInstallation();
+            if (old == null ? actual != null : actual == null || actual.Catalog.Digest != old.Catalog.Digest ||
+                actual.LinkHash != old.LinkHash || actual.Load != old.Load)
+                throw new Refusal(Registration.Conflict);
+        }
+
         // All changes to the live application, shortcut and registry have a
         // typed inverse. No component is erased until the new state validates.
         // On failed recovery preserve backups for inspection.
@@ -109,11 +133,7 @@ namespace FormulaWeave.Setup
             var old = Inspect();
             bool remove = package == null;
             if (remove && old == null) return "";
-            if (!remove)
-            {
-                if (registry.MachineConflict()) throw new Refusal(Registration.Conflict);
-                package.Verify();
-            }
+            if (!remove) package.Verify();
 
             string suffix = Guid.NewGuid().ToString("N");
             string stage = Path.Combine(Paths.Root, "new-" + suffix);
@@ -122,16 +142,16 @@ namespace FormulaWeave.Setup
             string hash = old == null ? null : old.LinkHash;
             bool newLink = !remove && hash == null;
             bool oldLink = remove && hash != null;
-            bool rootCreated = !SafePath.Exists(Paths.Root, true);
             bool stageCreated = false;
+            bool linkAttempted = false;
+            var createdDirectories = new Stack<string>();
             var undo = new Stack<Action>();
             try
             {
                 if (!remove)
                 {
-                    if (rootCreated) Directory.CreateDirectory(Paths.Root);
-                    SafePath.Fresh(stage, true);
-                    Directory.CreateDirectory(stage);
+                    EnsureDirectory(Paths.Root, createdDirectories);
+                    SafePath.CreateDirectory(stage);
                     stageCreated = true;
                     package.Extract(stage);
                     platform.RequireRuntime(stage);
@@ -139,6 +159,7 @@ namespace FormulaWeave.Setup
                 }
 
                 platform.RequireWordClosed();
+                if (registry.MachineConflict()) throw new Refusal(Registration.Conflict);
                 if (old != null)
                 {
                     old.Catalog.Check(Paths.App);
@@ -160,8 +181,9 @@ namespace FormulaWeave.Setup
                 }
                 if (newLink)
                 {
-                    if (!SafePath.Exists(Paths.Programs, true)) Directory.CreateDirectory(Paths.Programs);
+                    EnsureDirectory(Paths.Programs, createdDirectories);
                     SafePath.Fresh(link, false);
+                    linkAttempted = true;
                     platform.WriteShortcut(link, Paths.App);
                     hash = SafePath.HashFile(link);
                     checkpoint("link-staged");
@@ -172,6 +194,7 @@ namespace FormulaWeave.Setup
 
                 // During updates leave the seven Word keys untouched, including
                 // the LoadBehavior chosen by Word or its user.
+                if (registry.MachineConflict()) throw new Refusal(Registration.Conflict);
                 if (old != null)
                 {
                     foreach (var key in old.Keys.Reverse())
@@ -213,14 +236,26 @@ namespace FormulaWeave.Setup
                     try
                     {
                         if (stageCreated && SafePath.Exists(stage, true)) package.Catalog.DeleteStaged(stage);
-                        if (newLink && hash != null && SafePath.Exists(link, false)) SafePath.Remove(link, hash);
-                        if (rootCreated && SafePath.Exists(Paths.Root, true) && !Directory.EnumerateFileSystemEntries(Paths.Root).Any())
-                            Directory.Delete(Paths.Root, false);
+                        if (linkAttempted && SafePath.Exists(link, false))
+                        {
+                            // A failed shell save gives us no trusted digest.
+                            // Leave any unknown file untouched and report it.
+                            try { SafePath.Remove(link, hash); }
+                            catch (Exception)
+                            {
+                                throw new Refusal("В меню «Пуск» остался непроверенный ярлык «" +
+                                    Path.GetFileName(link) + "». Проверьте его перед повтором.", 6);
+                            }
+                        }
+                        foreach (string directory in createdDirectories)
+                            if (SafePath.Exists(directory, true)) Directory.Delete(directory, false);
+                        VerifyRollback(old);
                     }
-                    catch (Exception)
+                    catch (Exception cleanup)
                     {
-                        throw new Refusal("Не удалось очистить временные файлы FormulaWeave. " +
-                            "Проверьте папку приложения перед повтором. " + Explain(cause), 6);
+                        if (cleanup is Refusal && ((Refusal)cleanup).Code == 6) throw;
+                        throw new Refusal("Не удалось подтвердить восстановление FormulaWeave. Проверьте папку приложения, " +
+                            "регистрацию и меню «Пуск» перед повтором. " + Explain(cause), 6);
                     }
                 }
                 if (!restored)

@@ -1,8 +1,12 @@
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 
 namespace FormulaWeave.Setup
 {
@@ -78,6 +82,10 @@ namespace FormulaWeave.Setup
 
     internal sealed class UserRegistry : IProductRegistry
     {
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int RegCreateKeyExW(SafeRegistryHandle parent, string subkey, uint reserved,
+            IntPtr className, uint options, int access, IntPtr security, out SafeRegistryHandle handle, out uint disposition);
+
         public bool MachineConflict()
         {
             using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
@@ -123,27 +131,47 @@ namespace FormulaWeave.Setup
         public void Create(ProductKey key)
         {
             if (Read(key.Path) != null) throw new Refusal(Registration.Conflict);
+            // CreateSubKey can open an existing key. Use the creation disposition
+            // to ensure a concurrent empty registration never becomes ours.
+            const uint CreatedNewKey = 1;
+            const int Access = (int)(RegistryRights.ReadKey | RegistryRights.WriteKey) | (int)RegistryView.Registry64;
+            var written = new ProductKey(key.Path);
             using (var user = CurrentUser())
             {
-                try
+                SafeRegistryHandle handle;
+                uint disposition;
+                int error = RegCreateKeyExW(user.Handle, key.Path, 0, IntPtr.Zero, 0, Access,
+                    IntPtr.Zero, out handle, out disposition);
+                using (handle)
                 {
-                    using (var target = user.CreateSubKey(key.Path))
+                    if (error == 5) throw new UnauthorizedAccessException();
+                    if (error != 0) throw new Win32Exception(error);
+                    if (disposition != CreatedNewKey) throw new Refusal(Registration.Conflict);
+                    try
                     {
-                        if (target.ValueCount != 0 || target.SubKeyCount != 0) throw new Refusal(Registration.Conflict);
-                        foreach (var entry in key)
-                            target.SetValue(entry.Key, entry.Value,
-                                entry.Value is int ? RegistryValueKind.DWord : RegistryValueKind.String);
+                        using (var target = RegistryKey.FromHandle(handle, RegistryView.Registry64))
+                        {
+                            if (target.ValueCount != 0 || target.SubKeyCount != 0) throw new Refusal(Registration.Conflict);
+                            foreach (var entry in key)
+                            {
+                                target.SetValue(entry.Key, entry.Value,
+                                    entry.Value is int ? RegistryValueKind.DWord : RegistryValueKind.String);
+                                written.Add(entry.Key, entry.Value);
+                            }
+                        }
                     }
-                }
-                catch (Refusal) { throw; }
-                catch
-                {
-                    // A partially written key belongs to this attempt only if it
-                    // contains a subset of exactly the intended values.
-                    var partial = Read(key.Path);
-                    if (partial != null && partial.All(x => key.ContainsKey(x.Key) && Object.Equals(key[x.Key], x.Value)))
-                        Delete(partial);
-                    throw;
+                    catch
+                    {
+                        // Delete checks the exact set of values we completed and
+                        // refuses changed keys or keys with surviving children.
+                        try { if (Read(key.Path) != null) Delete(written); }
+                        catch (Exception)
+                        {
+                            throw new Refusal("Не удалось восстановить регистрацию FormulaWeave. " +
+                                "Проверьте её перед запуском Word.", 6);
+                        }
+                        throw;
+                    }
                 }
             }
         }
