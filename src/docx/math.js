@@ -40,16 +40,30 @@ for (const key of shapes.keys()) props.add(key + 'Pr');
 const wordProps = new Set(('rPr rFonts b bCs i iCs color sz szCs lang noProof kern spacing u highlight shd ' +
   'rStyle vertAlign strike dstrike caps smallCaps position vanish webHidden specVanish').split(' '));
 
+export const isProperty = node => (isMath(node) && props.has(node.localName)) || isWord(node, 'rPr');
+
 function validChildren(el) {
   const name = el.localName;
-  const children = Array.from(el.children).filter(c => !props.has(c.localName));
+  const children = Array.from(el.children);
   const order = allowedArgs.get(name);
-  if (order) return order.test(children.map(c => c.localName).join(' '));
+  if (order) {
+    if (isMath(children[0], name + 'Pr')) children.shift();
+    return children.every(c => isMath(c)) && order.test(children.map(c => c.localName).join(' '));
+  }
   if (name === 't') return !children.length && Array.from(el.childNodes).every(node => node.nodeType === 3);
-  if (name === 'r') return children.length && children.every(c => isMath(c, 't'));
-  if (name === 'oMath' || argumentsByTag.has(name))
+  if (name === 'r') {
+    if (isMath(children[0], 'rPr')) children.shift();
+    if (isWord(children[0], 'rPr')) children.shift();
+    return children.length && children.every(c => isMath(c, 't'));
+  }
+  if (name === 'oMath' || argumentsByTag.has(name)) {
+    // У аргумента свойства допустимы только на границах. Свойство между
+    // двумя частями текста делает структуру неоднозначной для записи.
+    if (name !== 'oMath' && isMath(children[0], 'argPr')) children.shift();
+    if (name !== 'oMath' && isMath(children.at(-1), 'ctrlPr')) children.pop();
     return children.every(c => isMath(c) && (shapes.has(c.localName) || c.localName === 'r'));
-  return props.has(name);
+  }
+  return props.has(name) && children.every(isProperty);
 }
 
 const invalidMath = 'Неизвестная или повреждённая структура OfficeMath.';

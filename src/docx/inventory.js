@@ -1,6 +1,7 @@
 import { check, limits } from './archive.js';
 import { analyze } from './math.js';
-import { attr, isMath, isWord, walk, wordChild } from './xml.js';
+import { rowRestriction } from './visibility.js';
+import { ambiguous, attr, isAlternative, isMath, isWord, walk, wordChild, wordProperties } from './xml.js';
 
 const labels = {
   main: 'Основной текст', header: 'Верхний колонтитул', footer: 'Нижний колонтитул',
@@ -27,9 +28,12 @@ function localRestriction(el) {
   if (isWord(el)) {
     if (['ins', 'del', 'moveFrom', 'moveTo', 'customXml', 'smartTag'].includes(el.localName)) return changed;
     if (isWord(el, 'sdt')) {
-      const props = wordChild(el, 'sdtPr');
-      const lock = wordChild(props, 'lock');
-      if ((lock && attr(lock) !== 'unlocked') || wordChild(props, 'dataBinding'))
+      const props = wordProperties(el, 'sdtPr');
+      const locks = wordProperties(props[0], 'lock');
+      if (ambiguous(el, props) || ambiguous(props[0], locks)) return 'Неоднозначные свойства элемента управления Word.';
+      const bound = props.length && Array.from(walk(props[0])).some(node => node.localName === 'dataBinding' &&
+        (isWord(node) || node.namespaceURI === 'http://schemas.microsoft.com/office/word/2012/wordml'));
+      if ((locks.length && attr(locks[0]) !== 'unlocked') || bound)
         return 'Элемент управления заблокирован или связан с данными.';
     }
   }
@@ -130,10 +134,16 @@ function readStory(model, part, index, state) {
       record('formula', el, ctx);
       return;
     }
-    if (isWord(el, 'tbl')) ctx = { ...ctx, table: { id: ++table, row: 0, column: 0 } };
-    if (isWord(el, 'tr') && ctx.table) {
-      ctx.table.row++;
-      ctx.table.column = 0;
+    if (isWord(el, 'tbl')) {
+      ctx = { ...ctx, table: { id: ++table, row: 0, column: 0, rowReason: model.visibility(el, 'table', true) } };
+    }
+    if (isWord(el, 'tr')) {
+      const reason = ctx.reason || rowRestriction(el, ctx.table?.rowReason);
+      if (reason) ctx = { ...ctx, reason };
+      if (ctx.table) {
+        ctx.table.row++;
+        ctx.table.column = 0;
+      }
     }
     if (isWord(el, 'tc') && ctx.table) ctx.table.column++;
     if (isWord(el) && ['comment', 'endnote', 'footnote'].includes(el.localName)) {
@@ -184,8 +194,7 @@ function readStory(model, part, index, state) {
       else for (const box of boxes) visit(box, { ...ctx, box: true });
       return;
     }
-    if (el.namespaceURI === 'http://schemas.openxmlformats.org/markup-compatibility/2006' &&
-        el.localName === 'AlternateContent') {
+    if (isAlternative(el)) {
       const choice = el.children[0];
       if (choice) visit(choice, { ...ctx, reason: 'Есть альтернативные варианты разметки Word.' });
       return;

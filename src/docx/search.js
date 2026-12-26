@@ -1,5 +1,5 @@
 import { check, limits } from './archive.js';
-import { asOmml, fragmentRange, structuralRestriction } from './math.js';
+import { asOmml, fragmentRange, isProperty, structuralRestriction } from './math.js';
 
 const targets = new WeakMap();
 const symbolPattern = /^[\p{L}\p{Nd}\p{Sm}+\-*/=]$/u;
@@ -17,9 +17,9 @@ export function verifySymbol(text) {
     'Введите один математический знак, букву или цифру.');
 }
 
-function previousElement(node) {
+function previousContent(node) {
   let n = node.previousSibling;
-  while (n && n.nodeType !== 1) n = n.previousSibling;
+  while (n && (n.nodeType !== 1 || isProperty(n))) n = n.previousSibling;
   return n;
 }
 
@@ -29,7 +29,7 @@ function runPositions(runs) {
   const positions = new Map();
   let chars = [], previous;
   for (const run of runs) {
-    if (previousElement(run.node) !== previous) chars = [];
+    if (previousContent(run.node) !== previous) chars = [];
     const start = chars.length;
     for (const char of run.text) chars.push(char);
     positions.set(run, { chars, start, end: chars.length });

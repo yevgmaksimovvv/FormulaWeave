@@ -1,6 +1,7 @@
-import { attr, isWord, on, walk, wordChild } from './xml.js';
+import { ambiguous, attr, isWord, on, walk, wordProperties as children } from './xml.js';
 
 const hidden = 'Стиль Word может скрывать текст формулы.';
+const hiddenRow = 'Строка таблицы скрыта.';
 const uncertain = 'Не удалось однозначно определить видимость текста по стилям Word.';
 const names = { paragraph: ['pPr', 'pStyle'], character: ['rPr', 'rStyle'], table: ['tblPr', 'tblStyle'] };
 const linked = { paragraph: 'character', character: 'paragraph' };
@@ -8,8 +9,12 @@ const linked = { paragraph: 'character', character: 'paragraph' };
 export const hidesText = node => isWord(node) &&
   ['vanish', 'webHidden', 'specVanish'].includes(node.localName) && on(node);
 
-function children(node, name) {
-  return Array.from(node?.children ?? []).filter(child => isWord(child, name));
+export function rowRestriction(row, inherited) {
+  const props = children(row, 'trPr');
+  const flags = children(props[0], 'hidden');
+  if (ambiguous(row, props) || ambiguous(props[0], flags)) return uncertain;
+  if (!flags.length) return inherited;
+  return on(flags[0]) ? hiddenRow : '';
 }
 
 // Для записи нужно установить видимость всего выбранного участка. Возможные
@@ -24,19 +29,22 @@ export function visibilityPolicy(styles) {
     const type = attr(style, 'type');
     const bases = children(style, 'basedOn');
     const links = children(style, 'link');
-    const malformed = records.has(id) || bases.length > 1 || links.length > 1 ||
+    const malformed = records.has(id) || ambiguous(style, bases) || ambiguous(style, links) ||
       (bases.length && !attr(bases[0])) || (links.length && !attr(links[0]));
+    const settings = Array.from(walk(style));
     records.set(id, {
       type, malformed, base: attr(bases[0]), link: attr(links[0]),
-      hidden: Array.from(walk(style)).some(hidesText),
+      hidden: settings.some(hidesText),
+      // Прямое w:style/w:hidden скрывает лишь название стиля в интерфейсе.
+      hiddenRows: type === 'table' && settings.some(el => isWord(el, 'trPr') && children(el, 'hidden').some(on)),
     });
     if (['1', 'true', 'on'].includes(attr(style, 'default')))
       defaults.set(type, defaults.has(type) ? null : id);
   }
 
-  function resolve(id, type) {
+  function resolve(id, type, rows) {
     if (!id || !type || !records.has(id)) return uncertain;
-    const key = type + ':' + id;
+    const key = (rows ? 'rows' : type) + ':' + id;
     if (cache.has(key)) return cache.get(key);
     const path = new Set();
     let budget = 64;
@@ -45,6 +53,7 @@ export function visibilityPolicy(styles) {
       if (!current || current.malformed || current.type !== expected || !expected ||
           path.has(name) || --budget < 0) return uncertain;
       if (current.hidden) return hidden;
+      if (rows && current.hiddenRows) return hiddenRow;
       path.add(name);
       let result = current.base ? inspect(current.base, expected) : '';
       // Word обычно хранит взаимные ссылки между абзацным и знаковым стилями.
@@ -58,16 +67,16 @@ export function visibilityPolicy(styles) {
     return reason;
   }
 
-  return (node, type) => {
+  return (node, type, rows = false) => {
     if (defaultHidden) return hidden;
     const [property, reference] = names[type];
     const props = children(node, property);
     const refs = children(props[0], reference);
-    if (props.length > 1 || refs.length > 1) return uncertain;
-    const run = type === 'character' ? props[0] : wordChild(props[0], 'rPr');
-    if (Array.from(run?.children ?? []).some(hidesText)) return hidden;
-    if (refs.length) return resolve(attr(refs[0]), type);
-    return defaults.has(type) ? resolve(defaults.get(type), type) : '';
+    if (ambiguous(node, props) || ambiguous(props[0], refs)) return uncertain;
+    const runs = type === 'character' ? props : children(props[0], 'rPr');
+    if (runs.some(run => Array.from(walk(run)).some(hidesText))) return hidden;
+    if (refs.length) return resolve(attr(refs[0]), type, rows);
+    return defaults.has(type) ? resolve(defaults.get(type), type, rows) : '';
   };
 }
 

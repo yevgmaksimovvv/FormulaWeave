@@ -48,6 +48,74 @@ const style = (id, body, type = 'character') => `<w:style w:type="${type}" w:sty
 const invisible = '<w:rPr><w:vanish/></w:rPr>';
 const styled = id => `<m:r><w:rPr>${ref('rStyle', id)}</w:rPr><m:t>T</m:t></m:r>`;
 const stylesPart = styles => [['styles', 'styles', styles, 'layout/custom.xml']];
+const alternate = (first, fallback = '') =>
+  `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">` +
+  `<mc:Choice Requires="w">${first}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
+
+for (const strict of [false, true]) {
+  test(`скрыта строка таблицы или только название стиля, Strict = ${strict}`, () => {
+    const row = pr => `<w:tr>${pr}<w:tc>${p(formula(run('T')))}</w:tc></w:tr>`;
+    const table = (id, rows) => `<w:tbl><w:tblPr>${ref('tblStyle', id)}</w:tblPr>${rows}</w:tbl>`;
+    const hidden = '<w:trPr><w:hidden/></w:trPr>';
+    const visible = '<w:trPr><w:hidden w:val="0"/></w:trPr>';
+    const styles = style('Plain', '<w:hidden/>', 'table') + style('HideRows', hidden, 'table') +
+      style('Based', ref('basedOn', 'HideRows'), 'table');
+    const body = table('Plain', row(hidden) + row('') + row(visible)) +
+      table('HideRows', row('') + row(visible)) + table('Based', row(''));
+    const doc = openDocx(sample(body, { strict, related: stylesPart(styles) }));
+    const hits = doc.search({ symbol: 'T' });
+    assert.deepEqual(hits.map(h => h.canReplace), [false, true, true, false, true, false]);
+    assert.throws(() => doc.plan(hits.map(target => ({ target, text: 'Z' }))));
+    assert.equal(doc.dirty, false);
+    doc.apply(doc.plan(hits.filter(h => h.canReplace).map(target => ({ target, text: 'Z' }))));
+    const saved = openDocx(doc.exportCopy());
+    assert.deepEqual(saved.search({ symbol: 'Z' }).map(h => [h.table, h.row]), [[1, 2], [1, 3], [2, 2]]);
+  });
+
+  test(`выбор стиля в альтернативной разметке и повторные свойства элемента управления, Strict = ${strict}`, () => {
+    const equation = formula(run('T'));
+    const props = value => `<w:sdtPr>${value}</w:sdtPr>`;
+    const control = value => p(`<w:sdt>${value}<w:sdtContent>${equation}</w:sdtContent></w:sdt>`);
+    const off = ref('lock', 'unlocked'), lock = ref('lock', 'contentLocked');
+    const binding = '<d:dataBinding xmlns:d="http://schemas.microsoft.com/office/word/2012/wordml"/>';
+    const styleRef = ref('pStyle', 'Hidden');
+    const body = [
+      p(`<w:pPr>${alternate(styleRef)}</w:pPr>${equation}`),
+      p(alternate('', `<w:pPr>${styleRef}</w:pPr>`) + equation),
+      control(props(off + lock)), control(props(off) + props(lock)), control(props(binding)),
+      control(props(alternate(off, lock))), control(props(off)), p(equation),
+    ].join('');
+    const doc = openDocx(sample(body, { strict, related: stylesPart(style('Hidden', invisible, 'paragraph')) }));
+    const hits = doc.search({ symbol: 'T' });
+    assert.deepEqual(hits.map(h => h.canReplace), [false, false, false, false, false, false, true, true]);
+    for (const target of hits.slice(0, -2)) {
+      assert.equal(target.canReplaceFormula, false);
+      assert.throws(() => doc.plan([{ target, text: 'Z' }]));
+    }
+    doc.apply(doc.plan(hits.slice(-2).map(target => ({ target, text: 'Z' }))));
+    assert.equal(openDocx(doc.exportCopy()).search({ symbol: 'T' }).length, 6);
+  });
+
+  test(`свойство посередине аргумента не разбивает слово на отдельные знаки, Strict = ${strict}`, () => {
+    const ratio = denominator => p(formula(fraction(run('1'), denominator)));
+    const broken = ratio(run('T') + '<m:argPr/>' + run('otal'));
+    const valid = ratio('<m:argPr/>' + run('T'));
+    const source = sample(broken + valid, { strict });
+    const doc = openDocx(source);
+    for (const query of [{ symbol: 'T' }, { fragment: 'T' }]) {
+      const hits = doc.search(query);
+      assert.deepEqual(hits.map(h => h.ordinal), [2]);
+      const [target] = doc.search({ ...query, includeSkipped: true });
+      assert.equal(target.ordinal, 1);
+      assert.ok(target.readOnly);
+      assert.equal(target.canReplaceFragment, false);
+      assert.throws(() => doc.plan([{ target, text: 'Z' }]));
+    }
+    const [target] = doc.search({ symbol: 'T' });
+    doc.apply(doc.plan([{ target, text: 'Z' }]));
+    assert.equal(xmlText(doc.exportCopy()), xmlText(source).replace('<m:argPr/>' + run('T'), '<m:argPr/>' + run('Z')));
+  });
+}
 
 for (const strict of [false, true]) {
   test(`скрытые и неоднозначные стили запрещают только затронутые правки, Strict = ${strict}`, () => {

@@ -11,6 +11,26 @@ export const isMath = (el, name) => (el?.namespaceURI === M || el?.namespaceURI 
   && (!name || el.localName === name);
 export const attr = (el, name = 'val') => el?.getAttributeNS(el.namespaceURI, name) ?? null;
 export const wordChild = (el, name) => el && Array.from(el.children).find(child => isWord(child, name));
+export const isAlternative = el => el.namespaceURI === 'http://schemas.openxmlformats.org/markup-compatibility/2006' &&
+  el.localName === 'AlternateContent';
+
+// Проверяем все варианты одного уровня свойств. Вложенное содержимое соседних
+// строк, ячеек и элементов управления не влияет на свойства их родителя.
+export function wordProperties(parent, name) {
+  const found = [];
+  function collect(node) {
+    for (const child of node?.children ?? []) {
+      if (isWord(child, name)) found.push(child);
+      else if (isAlternative(child)) for (const branch of child.children) collect(branch);
+    }
+  }
+  collect(parent);
+  return found;
+}
+
+export function ambiguous(parent, nodes) {
+  return nodes.length > 1 || (nodes.length === 1 && nodes[0].parentNode !== parent);
+}
 export const on = el => !!el && !['false', 'off', '0'].includes(attr(el));
 export const serialize = el => new XMLSerializer().serializeToString(el);
 export const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
