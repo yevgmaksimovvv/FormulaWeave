@@ -56,11 +56,11 @@ export async function wordAndLibrary(ui) {
   await page.evaluate(() => {window.initialKey = window.testEditor.getDraftKey();});
   assert.equal(before.context, null);
   assert.equal(await action.innerText(), 'Вставить в Word');
-  await action.click();
-  assert.equal(await action.innerText(), 'Подтвердить вставку');
+  assert.deepEqual(before.warnings, []);
   assert.equal((await calls()).length, 1);
   await action.click();
   await ui.message(/Уравнение вставлено/);
+  assert.equal((await calls()).length, 2);
   const bound = await draft();
   assert.equal(bound.revision, before.revision);
   assert.ok(await page.evaluate(() => window.initialKey === window.testEditor.getDraftKey()));
@@ -157,5 +157,20 @@ export async function wordAndLibrary(ui) {
   for (const [, run] of changed.omml.matchAll(/<m:r>(.*?)<\/m:r>/gs)) {
     assert.match(run, /m:val="bi".*w:val="245BBC"/);
   }
+  // A root draws its own radical sign. Its color is not proved by the run
+  // check, so inserting into a fresh caret must still require confirmation.
+  await click('#word-selection');
+  await ui.message(/Точка вставки/);
+  await page.evaluate(() => window.testEditor.setDraft('\\sqrt{x}', 'latex'));
+  await click('[data-color="#245BBC"]');
+  assert.match((await draft()).warnings.join(' '), /структур/);
+  const pending = (await calls()).length;
+  await action.click();
+  assert.equal(await action.innerText(), 'Подтвердить вставку');
+  assert.equal((await calls()).length, pending);
+  await action.click();
+  await ui.message(/Уравнение вставлено/);
+  assert.equal((await calls()).length, pending+1);
+  assert.match((await calls()).at(-1).omml, /<m:rad>.*w:val="245BBC".*<m:t>x<\/m:t>.*<\/m:rad>/);
   console.log('Привязка оформленного черновика Word, независимая копия, Ctrl+C и многострочные условия OK');
 }

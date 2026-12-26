@@ -4,6 +4,7 @@ import {appearanceChecks} from './appearance.mjs';
 import {installHost, wordAndLibrary} from './word.mjs';
 import {checkContrast} from './contrast.mjs';
 import {focusChecks} from './focus.mjs';
+import {libraryDocx} from './docx.mjs';
 import {encodeLibrary} from '../../src/library/catalog.js';
 import {parseFormula} from '../../src/core/index.js';
 
@@ -362,3 +363,4 @@ for (const [theme, width] of [['dark',320], ['light',720], ['dark',1200]]) {
 }
 
 await freshProfile(profile => run(profile, focusChecks));
+await freshProfile(profile => run(profile, libraryDocx));

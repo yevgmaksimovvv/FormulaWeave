@@ -162,12 +162,24 @@ export async function appearanceChecks(ui) {
   await checkAppearance(ui, 'bold-italic', 'α+Γ+z12');
   await find('#target').selectOption('omml');
   await press('Alt+1','Home','Shift+ArrowRight','Control+c');
-  await find('#dialog[open]').waitFor();
-  const part = await find('#dialog textarea').inputValue();
+  // The verifier can prove the run's OMML properties. Check the actual
+  // payload, then ensure the less reliable Word clipboard path still warns.
+  const writes = await page.evaluate(() => navigator.clipboard.writes);
+  assert.equal(writes.length, 1);
+  assert.ok(await find('#dialog').isHidden());
+  const [part] = writes;
   assert.match(part, /<m:sty m:val="bi"\/>/);
   assert.match(part, /<w:color w:val="245BBC"\/>/);
   assert.equal((part.match(/<m:t>/g) ?? []).length, 1);
-  assert.deepEqual(await page.evaluate(() => navigator.clipboard.writes), []);
+  assert.equal(parseFormula(part, 'omml').tree.body.value, 'α');
+  await find('#target').selectOption('word');
+  await press('Alt+1','Home','Shift+ArrowRight','Control+c');
+  await find('#dialog[open]').waitFor();
+  assert.match(await find('#dialogBody').innerText(), /Word может заменить жирное начертание/);
+  const inline = await find('#dialog textarea').inputValue();
+  assert.match(inline, /mathcolor="#245BBC".*mathvariant="bold-italic"/);
+  assert.equal(parseFormula(inline, 'mathml').tree.body.body.value, 'α');
+  assert.deepEqual(await page.evaluate(() => navigator.clipboard.writes), writes);
   await press('Escape');
 
   // Raw input, including a deliberate style change, is authoritative.
