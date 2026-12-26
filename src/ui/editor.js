@@ -52,6 +52,18 @@ export function createEditor() {
     if(document.activeElement!==field) HTMLElement.prototype.focus.call(field);
     if(!field.hasFocus()) field.focus();
   }
+  // Closing a native dialog can focus the contenteditable keyboard sink while
+  // leaving the browser's insertion point inside the dismissed dialog. Arrow
+  // keys still reach MathLive in that state, but printable keys have no target.
+  // Restore only the native selection, never the math selection or the draft.
+  sink?.addEventListener('focus',()=>queueMicrotask(()=>{
+    if(document.activeElement!==field || field.shadowRoot.activeElement!==sink || !sink.isContentEditable) return;
+    const selection=window.getSelection();
+    const anchor=field.shadowRoot.getSelection?.()?.anchorNode ??
+      selection?.getComposedRanges?.({shadowRoots:[field.shadowRoot]})[0]?.startContainer ??
+      selection?.anchorNode;
+    if(!sink.contains(anchor)) selection?.selectAllChildren(sink);
+  }));
   // History can return to an earlier draft even though its revision changes.
   // Expose an opaque identity, never the editable object or its context.
   function getDraftKey() {
@@ -142,7 +154,7 @@ export function createEditor() {
     if(box.hidden || ![field,source].includes(document.activeElement)) return;
     if(box.getBoundingClientRect().bottom+10>window.innerHeight) box.scrollIntoView({block:'nearest'});
   }
-  function render() {
+  function render(revealWarning=true) {
     const {draft,view,saved}=session.current;
     const {kind,error,slots,ready,tree}=draft;
     let projection, output;
@@ -150,7 +162,7 @@ export function createEditor() {
     catch (failure) {
       session.selectFormat('auto');
       shell.notify(failure.message,'error');
-      return render();
+      return render(revealWarning);
     }
     let copyError='';
     if(ready) {
@@ -218,14 +230,14 @@ export function createEditor() {
     description=kind==='invalid'?error:describe(tree);
     setDescription(description);
     resize();
-    if(warning) requestAnimationFrame(showWarning);
+    if(warning && revealWarning) requestAnimationFrame(showWarning);
   }
 
-  function update(replace=true) {
+  function update(replace=true,revealWarning=true) {
     if($('notification').classList.contains('success')) $('notification').hidden=true;
     setFieldAppearance(session.current.draft.appearance);
     if(replace) showPreview();
-    render();
+    render(revealWarning);
     notifyListeners();
   }
   function setDraft(source,format='auto',options={}) {
@@ -319,7 +331,8 @@ export function createEditor() {
     getDraft,getDraftKey,setDraft,setTree,setViewFormat,undo,redo,focus,
     bindDraftContext,
     getAppearance:session.getAppearance,
-    setAppearance(options) {session.setAppearance(options);update();},
+    // Extra warning lines must not scroll the next style button out of reach.
+    setAppearance(options) {session.setAppearance(options);update(true,false);},
     exportFormula:format=>exportDraft(session.current.draft,format),
     onChange(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
     getTarget:transfer.getTarget,setTarget:transfer.setTarget,

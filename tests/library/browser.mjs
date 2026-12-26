@@ -3,6 +3,7 @@ import {freshProfile, run} from './driver.mjs';
 import {appearanceChecks} from './appearance.mjs';
 import {installHost, wordAndLibrary} from './word.mjs';
 import {checkContrast} from './contrast.mjs';
+import {focusChecks} from './focus.mjs';
 import {encodeLibrary} from '../../src/library/catalog.js';
 import {parseFormula} from '../../src/core/index.js';
 
@@ -359,3 +360,5 @@ await freshProfile(profile => run(profile, wordAndLibrary, {virtual:true, init:i
 for (const [theme, width] of [['dark',320], ['light',720], ['dark',1200]]) {
   await freshProfile(profile => run(profile, ui => checkContrast(ui, theme, width)));
 }
+
+await freshProfile(profile => run(profile, focusChecks));
