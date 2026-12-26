@@ -96,7 +96,7 @@ namespace FormulaWeave.Word
 
         internal void Omit(string reason)
         {
-            Omml = null; Reason = reason; CanNumber = false; Slots.Clear();
+            Omml = null; Number = null; Reason = reason; CanNumber = false; Slots.Clear();
         }
 
         internal void ReadMath(XElement raw)
@@ -201,6 +201,7 @@ namespace FormulaWeave.Word
     {
         internal readonly string Key = BatchRules.Ticket(), Text;
         internal readonly BatchSlot[] Picks;
+        internal string NativeSignature;
         internal readonly Dictionary<int, string> After = new Dictionary<int, string>();
 
         internal BatchPlan(BatchSource source, string[] keys, string text)

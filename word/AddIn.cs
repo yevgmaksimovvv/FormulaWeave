@@ -192,8 +192,9 @@ namespace FormulaWeave.Word
                     editor.Activate();
                     return;
                 }
-                var owner = new Owner((int)((dynamic)application).ActiveWindow.Hwnd);
-                editor = new EditorForm(new Bridge(new WordSession(application)));
+                dynamic window = ((dynamic)application).ActiveWindow;
+                var owner = new Owner((int)window.Hwnd);
+                editor = new EditorForm(application, (object)window);
                 editor.FormClosed += delegate { editor = null; };
                 editor.Show(owner);
                 HostTrace.Record("show-returned");

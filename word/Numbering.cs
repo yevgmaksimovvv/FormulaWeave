@@ -9,7 +9,7 @@ namespace FormulaWeave.Word
 {
     internal sealed class NumberMark
     {
-        internal string Name, Target, Current, Expected;
+        internal string Name, Target, Current, Expected, Appearance;
         internal int Start, End, Ordinal;
         internal bool IsReference { get { return Target != null; } }
     }
@@ -115,8 +115,21 @@ namespace FormulaWeave.Word
             string prefix = (string)doc.Range(start - 2, start).Text;
             BatchRules.Require(prefix == " (" || (target == null && prefix == "\r("), Invalid);
             return new NumberMark {
-                Name = name, Target = target, Start = start, End = end, Current = (string)result.Text
+                Name = name, Target = target, Start = start, End = end, Current = (string)result.Text,
+                Appearance = BatchState.Appearance((object)result)
             };
+        }
+
+        internal void CheckCurrent(object document)
+        {
+            foreach (var prior in marks)
+            {
+                object field;
+                var current = ReadMark(document, prior.Name, out field);
+                BatchRules.Require(prior.Start == current.Start && prior.End == current.End &&
+                    prior.Target == current.Target && prior.Current == current.Current &&
+                    prior.Appearance == current.Appearance, Invalid);
+            }
         }
 
         internal static NumberBook Read(object document, BatchSource source)
@@ -210,7 +223,7 @@ namespace FormulaWeave.Word
             }
         }
 
-        internal static void Add(object document, int position, bool display, string name, string target)
+        internal static void Add(object document, int position, bool display, string name, string target, Action checkpoint)
         {
             dynamic doc = document;
             BatchRules.Require(OwnName(name) && !(bool)doc.Bookmarks.Exists(name) &&
@@ -219,33 +232,59 @@ namespace FormulaWeave.Word
             {
                 // Inserting even a tab in the display paragraph converts
                 // OfficeMath to inline. Create a paragraph after its own mark.
-                dynamic paragraph = doc.Range(position, position).Paragraphs[1];
-                paragraph.Range.InsertParagraphAfter();
+                dynamic paragraph = doc.Range(position, position).Paragraphs[1].Range;
+                BatchRules.Require((int)paragraph.End == position + 1, Invalid);
+                checkpoint();
+                paragraph.InsertParagraphAfter();
                 int at = position + 1;
                 BatchRules.Require((string)doc.Range(position, at + 1).Text == "\r\r", Invalid);
-                doc.Range(at, at).InsertBefore("()");
+                dynamic blank = doc.Range(at, at);
+                checkpoint();
+                blank.InsertBefore("()");
                 dynamic label = doc.Range(at, at + 2);
+                checkpoint();
                 label.Style = -1; // wdStyleNormal, independent of the next heading
+                checkpoint();
                 label.ParagraphFormat.Reset();
+                checkpoint();
                 label.Font.Reset();
+                checkpoint();
                 label.ParagraphFormat.Alignment = 2;
+                checkpoint();
                 label.ParagraphFormat.KeepWithNext = 0;
+                checkpoint();
                 label.ParagraphFormat.KeepTogether = -1;
+                checkpoint();
                 label.ParagraphFormat.PageBreakBefore = 0;
+                checkpoint();
                 doc.Range(position, position).ParagraphFormat.KeepWithNext = -1;
                 BatchRules.Require((int)label.ListFormat.ListType == 0 && (int)label.Font.Hidden == 0 &&
                     (int)label.Paragraphs[1].OutlineLevel == 10, Invalid);
             }
-            else doc.Range(position, position).InsertXML(SuffixPackage);
+            else
+            {
+                dynamic point = doc.Range(position, position);
+                BatchRules.Require((int)point.Start == position && (int)point.End == position &&
+                    BatchState.Safe((object)point), BatchRules.Restricted);
+                checkpoint();
+                point.InsertXML(SuffixPackage);
+            }
             int cp = position + 2;
             BatchRules.Require((string)doc.Range(cp - 1, cp + 1).Text == "()" &&
                 (int)doc.Range(cp, cp).OMaths.Count == 0, Invalid);
             string instruction = target == null ? Sequence : "REF " + target + " \\h";
-            dynamic field = doc.Fields.Add(doc.Range(cp, cp), -1, instruction, false);
+            dynamic insertion = doc.Range(cp, cp);
+            checkpoint();
+            dynamic field = doc.Fields.Add(insertion, -1, instruction, false);
+            BatchRules.Require(VerifyCode(name, (string)field.Code.Text, (int)field.Type) == target &&
+                (int)field.Code.Start - 1 == cp && !(bool)field.Locked, Invalid);
+            checkpoint();
             field.Update();
             int left = (int)field.Code.Start - 1, right = (int)field.Result.End + 1;
             BatchRules.Require(left == cp && right > left, Invalid);
-            doc.Bookmarks.Add(name, doc.Range(left, right));
+            dynamic scope = doc.Range(left, right);
+            checkpoint();
+            doc.Bookmarks.Add(name, scope);
         }
     }
 }

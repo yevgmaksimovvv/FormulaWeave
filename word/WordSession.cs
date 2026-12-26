@@ -58,6 +58,12 @@ namespace FormulaWeave.Word
         }
     }
 
+    internal interface IDocsSession
+    {
+        Target CaptureDocs(bool paste, Target expected);
+        bool InsertDocs(Target target, string package, Func<bool> current);
+    }
+
     internal interface IWordSession
     {
         Target Capture();
@@ -88,17 +94,24 @@ namespace FormulaWeave.Word
         private static bool SafeRange(dynamic range)
         {
             // wdInFieldCode, wdInFieldResult, wdInContentControl
-            return !(bool)range.Information[44] && !(bool)range.Information[45] && !(bool)range.Information[46] &&
+            return (int)range.Font.Hidden == 0 &&
+                !(bool)range.Information[44] && !(bool)range.Information[45] && !(bool)range.Information[46] &&
                 (int)range.Fields.Count == 0 && (int)range.ContentControls.Count == 0 &&
                 (int)range.Revisions.Count == 0 && (int)range.InlineShapes.Count == 0 &&
                 (int)range.Hyperlinks.Count == 0 && (int)range.Comments.Count == 0 &&
                 (int)range.Bookmarks.Count == 0;
         }
 
-        public Target Capture() { return Capture(false, false, null); }
+        public Target Capture()
+        {
+            if ((bool)app.UndoRecord.IsRecordingCustomRecord)
+                return Target.Unsupported("Word уже записывает другое действие. Повторите после его завершения.");
+            return Capture(false, false, null);
+        }
 
         public Target CaptureDocs(bool paste, Target expected)
         {
+            if ((bool)app.UndoRecord.IsRecordingCustomRecord) return Target.Unsupported();
             return Capture(true, paste, expected);
         }
 
@@ -357,7 +370,15 @@ namespace FormulaWeave.Word
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { RecursionLimit = 4, MaxJsonLength = 2 * 1024 * 1024 };
         private Target current;
 
-        internal Bridge(IWordSession session) { this.session = session; }
+        private readonly Action beforeInsert;
+
+        internal Bridge(IWordSession session, Action beforeInsert = null)
+        {
+            this.session = session;
+            this.beforeInsert = beforeInsert;
+        }
+
+        internal void Reset() { current = null; }
 
         private static string Field(Dictionary<string, object> request, string name)
         {
@@ -408,6 +429,7 @@ namespace FormulaWeave.Word
                     throw new UserError("Подтвердите замену выделенного текста формулой.");
                 string package = EquationXml.Package(Field(request, "omml"));
                 current = null; // consume before COM can re-enter the message pump
+                if (beforeInsert != null) beforeInsert();
                 return Success(id, session.Insert(target, package));
             }
             catch (UserError e) { return json.Serialize(new { id = id, ok = false, error = e.Message }); }

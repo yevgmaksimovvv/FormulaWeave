@@ -53,7 +53,13 @@ namespace FormulaWeave.Word
             internal readonly WordTools Tools;
             internal const string Page = "https://formulaweave.invalid/index.html";
             private int index;
-            internal Client(object app) { Tools = new WordTools(app, Sender); }
+            internal bool Active = true;
+            internal int Invalidated;
+            internal Client(object app)
+            {
+                Tools = new WordTools(app, Sender, (object)((dynamic)app).ActiveDocument,
+                    (object)((dynamic)app).ActiveWindow, () => Active, () => Invalidated++);
+            }
 
             internal Dictionary<string, object> Post(string action, object data = null, bool ok = true)
             {

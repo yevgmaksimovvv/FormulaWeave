@@ -130,7 +130,7 @@ namespace FormulaWeave.Word
 
         private void Message(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
-            if (closed || e.Source != Entry || core.Source != Entry) return;
+            if (closed || !Object.ReferenceEquals(sender, core) || e.Source != Entry || core.Source != Entry) return;
             string message = e.WebMessageAsJson;
             if (message.Length > 1024 * 1024) return;
             // После выхода из обработчика WebView2 возвращаемся на STA Word.

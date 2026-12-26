@@ -12,7 +12,8 @@ $output = Join-Path $root ('.local\word-tools\' + [Guid]::NewGuid().ToString('N'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $program = Join-Path $output 'WordTools.Tests.exe'
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'word') -File |
-    Where-Object { $_.Name -match '(Batch|Number).*\.cs$' } | ForEach-Object { $_.FullName })
+    Where-Object { $_.Name -match '^(Batch|Number|Equation).*\.cs$' -or
+        $_.Name -in 'EditorBridge.cs','WordSession.cs' } | ForEach-Object { $_.FullName })
 $sources += @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object { $_.FullName })
 & $compiler /nologo /target:exe /platform:x64 /optimize+ /warnaserror+ /codepage:65001 /langversion:5 /define:TOOL_TESTS /r:Microsoft.CSharp.dll /r:System.Core.dll /r:System.Xml.Linq.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll "/out:$program" @sources
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка сборки проверок Word.' }

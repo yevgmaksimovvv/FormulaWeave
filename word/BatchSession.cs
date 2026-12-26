@@ -11,18 +11,58 @@ namespace FormulaWeave.Word
         internal readonly BatchSource Source;
         internal readonly int Length, Start, End, SelectionType;
         internal readonly bool Saved;
-        internal readonly string TextHash;
+        internal readonly string TextHash, Name, SelectionAppearance;
         internal readonly BatchEntry Selected;
         internal readonly NumberBook Numbers;
         internal readonly string NumberError, AddError, LinkError;
+
+        internal static string Label(string name)
+        {
+            // Use Document.Name only. Refuse paths, URLs, control characters
+            // and direction overrides rather than trying to strip a prefix.
+            if (String.IsNullOrWhiteSpace(name) || name.Length > 255 || name == "." || name == ".." ||
+                name.IndexOfAny(new[] {'/', '\\', ':', '*', '?', '"', '<', '>', '|'}) >= 0 ||
+                Regex.IsMatch(name, @"[\p{Cc}\p{Cf}]")) return "Документ Word";
+            return name;
+        }
+
+        internal static string Appearance(object value)
+        {
+            dynamic span = value, font = span.Font;
+            return BatchRules.Hash(String.Join("\u001F", new object[] { font.Name, font.Size, font.Color,
+                font.Bold, font.Italic, font.Underline, font.Hidden, span.HighlightColorIndex }));
+        }
+
+        internal static void Writable(object document, object window)
+        {
+            dynamic doc = document;
+            BatchRules.Require(!(bool)doc.ReadOnly && (int)doc.ProtectionType == -1 && !(bool)doc.TrackRevisions &&
+                (int)doc.Signatures.Count == 0 && (int)doc.Revisions.Count == 0, BatchRules.Protected);
+            BatchRules.Require(!(bool)((dynamic)window).View.ShowFieldCodes,
+                "Отключите показ кодов полей Word и обновите список.");
+        }
+
+        // COM-only checks. Do not fetch XML from between StartCustomRecord
+        // and EndCustomRecord, even when revalidating a target.
+        internal void CheckSelection(object document, object window)
+        {
+            dynamic doc = document;
+            Writable(document, window);
+            BatchRules.Require(Label((string)doc.Name) == Name && (bool)doc.Saved == Saved &&
+                (int)doc.Content.End == Length && (int)doc.OMaths.Count == Source.Items.Count &&
+                BatchRules.Hash((string)doc.Content.Text) == TextHash, BatchRules.Stale);
+            dynamic cursor = ((dynamic)window).Selection;
+            BatchRules.Require((int)cursor.Type == SelectionType && (int)cursor.StoryType == 1 &&
+                Appearance((object)cursor.Range) == SelectionAppearance &&
+                (int)cursor.Range.Start == Start && (int)cursor.Range.End == End, BatchRules.Stale);
+        }
 
         internal BatchState(object document, object window, BatchPlan expected = null, bool selection = true)
         {
             dynamic doc = document;
             dynamic view = window;
-            BatchRules.Require(!(bool)doc.ReadOnly && (int)doc.ProtectionType == -1 && !(bool)doc.TrackRevisions &&
-                (int)doc.Signatures.Count == 0 && (int)doc.Revisions.Count == 0, BatchRules.Protected);
-            BatchRules.Require(!(bool)view.View.ShowFieldCodes, "Отключите показ кодов полей Word и обновите список.");
+            Writable(document, window);
+            Name = Label((string)doc.Name);
             if (selection)
             {
                 dynamic cursor = view.Selection;
@@ -31,6 +71,7 @@ namespace FormulaWeave.Word
                     "Поставьте курсор в основной части документа Word.");
                 Start = (int)cursor.Range.Start;
                 End = (int)cursor.Range.End;
+                SelectionAppearance = Appearance((object)cursor.Range);
             }
             dynamic content = doc.Content;
             Length = (int)content.End;
@@ -63,11 +104,13 @@ namespace FormulaWeave.Word
             if (!selection) return;
             AddError = NumberError.Length != 0 ? NumberError : NumberPosition(document, Selected);
             LinkError = NumberError.Length != 0 ? NumberError : LinkPosition(document);
+            CheckSelection(document, window);
         }
 
         internal bool Same(BatchState other)
         {
             return Length == other.Length && TextHash == other.TextHash && Saved == other.Saved &&
+                Name == other.Name && SelectionAppearance == other.SelectionAppearance &&
                 Start == other.Start && End == other.End && SelectionType == other.SelectionType &&
                 Source.Stamp == other.Source.Stamp && Source.Styles == other.Source.Styles &&
                 Source.Items.Count == other.Source.Items.Count &&
@@ -86,18 +129,19 @@ namespace FormulaWeave.Word
                 (int)range.Bookmarks.Count == 0;
         }
 
-        private string LinkPosition(object document)
+        internal string LinkPosition(object document)
         {
             if (Start != End || Start < 0 || End >= Length || Source.Items.Any(i => i.Start <= Start && Start <= i.End))
                 return NumberBook.Caret;
             dynamic doc = document;
             dynamic point = doc.Range(Start, Start);
+            if (Source.HasHiddenRows && (bool)point.Information[12]) return BatchRules.Restricted;
             if (!Safe((object)point) || (int)point.OMaths.Count != 0 || (int)point.Paragraphs[1].OutlineLevel != 10 ||
                 Numbers.Touches(Start)) return NumberBook.Caret;
             return "";
         }
 
-        private static string NumberPosition(object document, BatchEntry item)
+        internal static string NumberPosition(object document, BatchEntry item)
         {
             if (item == null) return NumberBook.Select;
             if (item.Omml == null || item.Reason.Length != 0) return BatchRules.Restricted;
@@ -128,7 +172,7 @@ namespace FormulaWeave.Word
         {
             var numbered = Numbers == null ? new NumberMark[0] : Numbers.Equations;
             return new {
-                id = id, ok = true, token = token, items = Source.Items.Select(i => i.Public()).ToArray(),
+                id = id, ok = true, token = token, name = Name, items = Source.Items.Select(i => i.Public()).ToArray(),
                 fields = Source.FieldCount, pictures = Source.Pictures, embedded = Source.Embedded,
                 numbering = new {
                     selected = Selected == null ? null : Selected.Id,
@@ -148,6 +192,7 @@ namespace FormulaWeave.Word
     {
         private readonly object range;
         private readonly string original;
+        internal readonly string Appearance;
         internal readonly int Start, End;
 
         private static int FunctionType(string shape)
@@ -224,6 +269,7 @@ namespace FormulaWeave.Word
             Start = (int)span.Start;
             End = (int)span.End;
             original = (string)span.Text;
+            Appearance = BatchState.Appearance((object)span);
             BatchRules.Require(Start >= entry.Start && Start < End && End <= entry.End &&
                 Matches(original, pick.Value) && (int)span.Characters.Count == 1 &&
                 (string)span.Characters[1].Text == original && BatchState.Safe((object)span), BatchRules.Ambiguous);
@@ -250,12 +296,21 @@ namespace FormulaWeave.Word
             return ordered;
         }
 
-        internal void Replace(string text)
+        internal void Verify()
         {
             dynamic current = range;
             BatchRules.Require((int)current.Start == Start && (int)current.End == End &&
-                (string)current.Text == original && BatchState.Safe(range), BatchRules.Stale);
-            current.Characters[1].Text = text;
+                (string)current.Text == original && BatchState.Safe(range) &&
+                BatchState.Appearance(range) == Appearance && (int)current.Characters.Count == 1 &&
+                (string)current.Characters[1].Text == original, BatchRules.Stale);
+        }
+
+        internal void Replace(string text, Action beginWrite)
+        {
+            Verify();
+            dynamic character = ((dynamic)range).Characters[1];
+            beginWrite();
+            character.Text = text;
         }
     }
 }

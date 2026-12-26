@@ -26,6 +26,9 @@ jobs:
         run: |
           $package = .\word\Build.ps1 -WebRoot .\dist -Name browser-check
           .\tests\word\Run.ps1 -Offline -ReleasePackage $package
+      - name: Check numbering, references, grouped edits and isolated editor messages
+        shell: pwsh
+        run: .\tests\word-tools\Run.ps1
       - run: npx --no-install playwright install chromium --only-shell
       - name: Check packaged editor with simulated Word messages
         shell: pwsh

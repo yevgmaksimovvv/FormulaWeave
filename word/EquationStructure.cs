@@ -44,6 +44,9 @@ namespace FormulaWeave.Word
                 int left = (int)span.Start, right = (int)span.End;
                 Check(start <= left && left <= right && right <= end);
                 key.Append(';').Append(type).Append(':').Append(left - start).Append(':').Append(right - start);
+                // Дробь с чертой и без неё может иметь одинаковые аргументы,
+                // позиции и текст Word. Проверяем вид дроби на каждом уровне.
+                if (type == 7) key.Append('#').Append((int)function.Frac.Type);
                 // Текстовые функции могут снова ссылаться на самих себя через Args.
                 if (type == 20 || type == 21 || type == 22) continue;
                 dynamic args = function.Args;

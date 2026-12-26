@@ -135,6 +135,11 @@ if (!$NativeOnly) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Setup.ps1') -Destination $output
     # Проверяем фактические байты после компиляции и копирования.
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $output 'FormulaWeave.Word.dll')))
+    foreach ($component in 'EditorBridge','WordTools','EquationStructure') {
+        if (!$assembly.GetType("FormulaWeave.Word.$component", $false)) {
+            throw 'В комплекте отсутствует модуль работы с открытым документом Word.'
+        }
+    }
     $resource = $assembly.GetManifestResourceStream('FormulaWeave.Word.Exchange.js')
     if (!$resource) { throw 'Модуль обмена не попал в сборку Word.' }
     try {

@@ -20,7 +20,7 @@ namespace FormulaWeave.Word
                 Assert((int)app.Documents.Count == 0, "В Word обнаружены другие документы.");
                 Console.WriteLine("Word " + app.Version + " " + app.Build);
                 int failures = 0;
-                foreach (var run in new Action<object>[] { LiveBatch, LiveNumbers, LiveNested })
+                foreach (var run in new Action<object>[] { LiveFractions, LiveBatch, LiveNumbers, LiveNested })
                 {
                     try { run((object)app); }
                     catch (Exception failure)
@@ -84,6 +84,47 @@ namespace FormulaWeave.Word
             Assert(Picks(scan, "subscript", "T", false).Length == 1, "Изменился индекс.");
             Assert(((string)doc.Content.Text).Contains("предложение T"), "Изменён обычный текст.");
             Assert((bool)doc.Bookmarks.Exists("ExampleRate"), "Повреждена чужая закладка.");
+        }
+
+        private static void LiveFractions(object app)
+        {
+            Console.WriteLine("Виды дроби и сохранение записи отмены при чтении структуры");
+            string bar = Fraction(Run("a"), Run("b"));
+            string without = bar.Replace("<m:f>", "<m:f><m:fPr><m:type m:val=\"noBar\"/></m:fPr>");
+            string body = Paragraph(MathXml(bar)) + Paragraph(MathXml(without));
+            OpenExample(app, Example("fraction-types", body), delegate(object document, Client client) {
+                dynamic doc = document;
+                var snapshot = client.Scan();
+                Assert((string)snapshot["name"] == "fraction-types.docx", "Имя без пути.");
+                dynamic record = ((dynamic)app).UndoRecord;
+                const string title = "FormulaWeave — проверка вида дроби";
+                int[] types = new int[2];
+                string[] before = new string[2];
+                for (int i = 0; i < 2; i++)
+                {
+                    dynamic eq = doc.OMaths[i + 1];
+                    types[i] = (int)eq.Functions[1].Frac.Type;
+                    before[i] = EquationStructure.Read((object)eq, (int)eq.Range.Start, (int)eq.Range.End);
+                }
+                Assert(types[0] != types[1] && before[0] != before[1], "Word не различил bar и noBar.");
+                record.StartCustomRecord(title);
+                try
+                {
+                    for (int i = 0; i < 2; i++)
+                    {
+                        dynamic eq = doc.OMaths[i + 1];
+                        string after = EquationStructure.Read((object)eq, (int)eq.Range.Start, (int)eq.Range.End);
+                        Assert(before[i] == after && (bool)record.IsRecordingCustomRecord &&
+                            (int)record.CustomRecordLevel == 1 && (string)record.CustomRecordName == title,
+                            "Изменение структуры или завершение записи отмены при чтении.");
+                    }
+                }
+                finally
+                {
+                    if ((bool)record.IsRecordingCustomRecord && (string)record.CustomRecordName == title)
+                        record.EndCustomRecord();
+                }
+            });
         }
 
         private static void LiveBatch(object app)

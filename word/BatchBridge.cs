@@ -10,9 +10,11 @@ namespace FormulaWeave.Word
     // shares tickets. All methods run synchronously on Word's main STA.
     internal sealed class WordTools
     {
-        private const string Page = "https://formulaweave.invalid/index.html";
-        private const string Check = "Word не подтвердил результат. Проверьте документ и воспользуйтесь отменой Word, если нужно.";
+        internal const string Page = "https://formulaweave.invalid/index.html";
+        private const string Check = "Word не подтвердил результат. Часть изменений могла сохраниться. Проверьте документ и историю отмены перед повтором.";
         private readonly object application, owner, document, window;
+        private readonly Func<bool> active;
+        private readonly Action invalidateEditor;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer {
             MaxJsonLength = 12 * 1024 * 1024, RecursionLimit = 12
         };
@@ -20,35 +22,47 @@ namespace FormulaWeave.Word
         private BatchPlan prepared;
         private string token;
         private bool busy;
+        private long generation, invocation;
 #if TOOL_TESTS
         internal static bool Diagnostics { get; set; }
 #endif
 
-        internal WordTools(object application, object owningWebViewCore)
+        internal WordTools(object application, object owningWebViewCore, object document, object window,
+            Func<bool> active, Action invalidateEditor)
         {
-            BatchRules.Require(application != null && owningWebViewCore != null, BatchRules.WrongWindow);
+            BatchRules.Require(application != null && owningWebViewCore != null && document != null &&
+                window != null && active != null && invalidateEditor != null, BatchRules.WrongWindow);
             this.application = application;
             owner = owningWebViewCore;
-            dynamic app = application;
-            window = app.ActiveWindow;
-            document = app.ActiveDocument;
-            CheckWindow();
+            this.document = document;
+            this.window = window;
+            this.active = active;
+            this.invalidateEditor = invalidateEditor;
         }
 
-        internal void Reset()
+        private void Consume()
         {
             token = null;
             snapshot = null;
             prepared = null;
         }
 
+        // External invalidation can re-enter on the Word STA, including from
+        // inside StartCustomRecord. It also cancels the in-flight operation.
+        internal void Reset()
+        {
+            generation++;
+            Consume();
+        }
+
         private void CheckWindow()
         {
             dynamic app = application;
-            BatchRules.Require((int)app.Documents.Count > 0 &&
+            BatchRules.Require(invocation == generation && active() && (int)app.Documents.Count > 0 &&
                 Object.ReferenceEquals((object)app.ActiveWindow, window) &&
                 Object.ReferenceEquals((object)app.ActiveDocument, document) &&
-                Object.ReferenceEquals((object)((dynamic)window).Document, document), BatchRules.WrongWindow);
+                Object.ReferenceEquals((object)((dynamic)window).Document, document) &&
+                invocation == generation && active(), BatchRules.WrongWindow);
         }
 
         private BatchState Read(BatchPlan plan = null, bool selection = true)
@@ -68,71 +82,126 @@ namespace FormulaWeave.Word
             return current;
         }
 
-        private void CheckRecording()
+        private static bool Own(object record, string title)
         {
-            CheckWindow();
-            BatchRules.Require((bool)((dynamic)application).UndoRecord.IsRecordingCustomRecord, Check);
+            dynamic current = record;
+            return (bool)current.IsRecordingCustomRecord && (int)current.CustomRecordLevel == 1 &&
+                (string)current.CustomRecordName == title;
         }
 
-        private void Record(BatchState before, string title, Action run, Action<BatchState> verify)
+        private string MainState()
+        {
+            dynamic content = ((dynamic)document).Content;
+            return ((int)content.End) + "/" + BatchRules.Hash((string)content.Text);
+        }
+
+        private void Record(BatchState before, BatchProof proof, string title,
+            Action<Action> run, Action<BatchState> verify)
         {
             CheckWindow();
-            dynamic undo = ((dynamic)application).UndoRecord;
-            dynamic doc = document;
+            object record = ((dynamic)application).UndoRecord;
+            dynamic undo = record;
+            bool attempted = false, ended = false;
+            string written = null;
             BatchRules.Require(!(bool)undo.IsRecordingCustomRecord, "Завершите другое действие в Word и повторите.");
-            undo.StartCustomRecord(title);
+            Action current = delegate {
+                CheckWindow();
+                BatchState.Writable(document, window);
+                BatchRules.Require(Own(record, title) && invocation == generation && active(), BatchRules.Stale);
+            };
+            // Only the call immediately preceding a native setter may mark a
+            // write as attempted. A rejected preflight must never consume Undo.
+            Action beginWrite = delegate {
+                current();
+                if (attempted) return;
+                proof.Check();
+                current();
+                invalidateEditor();
+                attempted = true;
+            };
             try
             {
                 try
                 {
-                    CheckRecording();
-                    run();
-                    CheckRecording();
+                    undo.StartCustomRecord(title);
+                    current();
+                    run(beginWrite);
+                    current();
+                    BatchRules.Require(attempted, BatchRules.Stale);
                 }
                 finally
                 {
-                    if ((bool)undo.IsRecordingCustomRecord) undo.EndCustomRecord();
+                    if (Own(record, title))
+                    {
+                        try
+                        {
+                            if (attempted)
+                            {
+                                current();
+                                written = MainState();
+                                current();
+                            }
+                        }
+                        finally
+                        {
+                            // Close only our own record, including a rejected
+                            // empty one. Leave a replaced or nested record alone.
+                            if (Own(record, title))
+                            {
+                                undo.EndCustomRecord();
+                                ended = true;
+                            }
+                        }
+                    }
                 }
+                BatchRules.Require(ended && written != null, Check);
                 // On Word 16, reading WordOpenXML itself ends the active
                 // custom record. Never scan between native writes.
-                verify(Read(null, false));
+                var result = Read(null, false);
+                BatchRules.Require(written == result.Length + "/" + result.TextHash, Check);
+                verify(result);
             }
             catch (Exception failure)
             {
 #if TOOL_TESTS
-                if (Diagnostics) Console.Error.WriteLine("Проверка внутри UndoRecord: " + failure);
+                if (Diagnostics) Console.Error.WriteLine("Проверка записи: " + failure.GetType().Name);
 #endif
-                // The first write of every operation changes main-story text
-                // or length. A rejected write has no record to undo. Saved
-                // alone is never evidence that our edit actually ran.
+                if (!attempted) throw;
+                if (!ended || written == null) throw new ToolError(Check);
+                if (written == before.Length + "/" + before.TextHash)
+                    throw new ToolError(failure is ToolError ? failure.Message :
+                        "Word не подтвердил изменение. Проверьте выбранное место перед повтором.");
+                // Only undo a mutation observed inside our own record, on the
+                // same active document, with the same final text. If ownership
+                // is unclear, stop and ask the user to inspect Word's history.
                 try
                 {
                     CheckWindow();
-                    BatchRules.Require(!(bool)undo.IsRecordingCustomRecord, Check);
-                    if ((int)doc.Content.End != before.Length || BatchRules.Hash((string)doc.Content.Text) != before.TextHash)
-                    {
-                        BatchRules.Require((bool)doc.Undo(1), Check);
-                        var restored = Read(null, false);
-                        BatchRules.Require(restored.Length == before.Length && restored.TextHash == before.TextHash &&
-                            restored.Source.Stamp == before.Source.Stamp, Check);
-                        throw new ToolError("Word изменил результат иначе, чем в предпросмотре. Правка отменена.");
-                    }
+                    BatchState.Writable(document, window);
+                    BatchRules.Require(MainState() == written && !(bool)undo.IsRecordingCustomRecord, Check);
+                    CheckWindow();
+                    BatchRules.Require((bool)((dynamic)document).Undo(1), Check);
+                    var restored = Read(null, false);
+                    BatchRules.Require(restored.Length == before.Length && restored.TextHash == before.TextHash &&
+                        restored.Source.Stamp == before.Source.Stamp, Check);
                 }
-                catch (ToolError) { throw; }
                 catch (Exception) { throw new ToolError(Check); }
-                throw new ToolError(failure is ToolError ? failure.Message : "Word не выполнил правку. Проверьте выбранное место.");
+                throw new ToolError("Word изменил результат иначе, чем в предпросмотре. Правка отменена.");
             }
+        }
+
+        private BatchProof Prove(BatchState before, BatchPlan plan, BatchRange[] ranges)
+        {
+            return new BatchProof(document, window, before, "tools.apply", plan.Picks.Select(p => p.Ordinal), ranges);
         }
 
         private void Apply(BatchState before, BatchPlan plan)
         {
             var ranges = BatchRange.Resolve(document, before, plan);
-            Record(before, "FormulaWeave — замена обозначений", delegate {
-                foreach (var range in ranges)
-                {
-                    CheckRecording();
-                    range.Replace(plan.Text);
-                }
+            var proof = Prove(before, plan, ranges);
+            BatchRules.Require(proof.Signature == plan.NativeSignature, BatchRules.Stale);
+            Record(before, proof, "FormulaWeave — замена обозначений", delegate(Action beginWrite) {
+                foreach (var range in ranges) range.Replace(plan.Text, beginWrite);
             }, delegate(BatchState result) {
                 BatchRules.Require(result.Source.Stamp == before.Source.Expected, BatchRules.Inconsistent);
             });
@@ -144,10 +213,12 @@ namespace FormulaWeave.Word
             int position = -1;
             bool display = false;
             NumberMark reference = null;
+            var equations = before.Numbers.Equations.Select(n => n.Ordinal).ToList();
             if (action == "tools.number")
             {
                 BatchRules.Require(before.AddError == "", before.AddError);
                 BatchRange.Equation(document, before.Selected);
+                equations.Add(before.Selected.Ordinal);
                 position = before.Selected.End;
                 display = before.Selected.Display;
             }
@@ -162,9 +233,10 @@ namespace FormulaWeave.Word
             string expected = before.Numbers.Predict(document, position, display, reference);
             string added = position < 0 ? null : (reference == null ? "FWEqu" : "FWRef") + BatchRules.Ticket();
             string bookmark = reference == null ? null : reference.Name;
-            Record(before, "FormulaWeave — номера и ссылки", delegate {
-                if (added != null) NumberBook.Add(document, position, display, added, bookmark);
-                before.Numbers.Update(document, position, added != null && bookmark == null, CheckRecording);
+            var proof = new BatchProof(document, window, before, action, equations);
+            Record(before, proof, "FormulaWeave — номера и ссылки", delegate(Action beginWrite) {
+                if (added != null) NumberBook.Add(document, position, display, added, bookmark, beginWrite);
+                before.Numbers.Update(document, position, added != null && bookmark == null, beginWrite);
             }, delegate(BatchState result) {
                 BatchRules.Require(result.Numbers != null && result.Numbers.Stale == 0 &&
                     result.TextHash == expected && result.Source.Items.Count == before.Source.Items.Count &&
@@ -186,10 +258,11 @@ namespace FormulaWeave.Word
 
         private object Execute(Dictionary<string, object> request, string id, string action)
         {
-            if (action == "tools.scan")
+            if (action == "tools.reset" || action == "tools.scan")
             {
-                Reset();
+                Consume();
                 BatchRules.Require(request.Count == 2, BatchRules.Invalid);
+                if (action == "tools.reset") return new { id = id, ok = true };
                 snapshot = Read();
                 token = BatchRules.Ticket();
                 return snapshot.Response(id, token);
@@ -200,7 +273,7 @@ namespace FormulaWeave.Word
             BatchRules.Require(original != null, BatchRules.Stale);
             if (action == "tools.apply")
             {
-                Reset(); // consume before COM can run nested message loops
+                Consume(); // consume before COM can run nested message loops
                 BatchRules.Require(request.Count == 3 && plan != null && StringField(request, "plan") == plan.Key,
                     BatchRules.Stale);
                 Apply(Fresh(original, plan), plan);
@@ -217,14 +290,15 @@ namespace FormulaWeave.Word
                     array.All(k => k is string && ((string)k).Length <= 64), BatchRules.Invalid);
                 var next = new BatchPlan(original.Source, array.Cast<string>().ToArray(), StringField(request, "text"));
                 var checkedState = Fresh(original);
-                BatchRange.Resolve(document, checkedState, next);
+                var ranges = BatchRange.Resolve(document, checkedState, next);
+                next.NativeSignature = Prove(checkedState, next, ranges).Signature;
                 prepared = next;
                 return new {
                     id = id, ok = true, plan = next.Key, count = next.Picks.Length, changes = next.Preview(original.Source)
                 };
             }
 
-            Reset();
+            Consume();
             string target = null;
             if (action == "tools.goto" || action == "tools.reference") target = StringField(request, "target");
             BatchRules.Require(request.Count == (target == null ? 3 : 4), BatchRules.Invalid);
@@ -234,6 +308,9 @@ namespace FormulaWeave.Word
                 var entry = state.Source.Items.SingleOrDefault(i => i.Id == target);
                 dynamic math = BatchRange.Equation(document, entry);
                 CheckWindow();
+                state.CheckSelection(document, window);
+                CheckWindow();
+                invalidateEditor();
                 math.Range.Select();
                 CheckWindow();
                 dynamic selection = ((dynamic)window).Selection.Range;
@@ -254,6 +331,7 @@ namespace FormulaWeave.Word
                 return json.Serialize(new { id = "", ok = false, error = BatchRules.WrongWindow });
             string id = "";
             busy = true;
+            invocation = ++generation;
             try
             {
                 BatchRules.Require(message != null && message.Length <= 2 * 1024 * 1024, BatchRules.Invalid);
@@ -263,12 +341,15 @@ namespace FormulaWeave.Word
                 if (!action.StartsWith("tools.", StringComparison.Ordinal)) return null;
                 id = StringField(request, "id");
                 BatchRules.Require(message.Length <= 16384, BatchRules.Invalid);
-                return json.Serialize(Execute(request, id, action));
+                if (action != "tools.reset") CheckWindow();
+                var result = Execute(request, id, action);
+                if (action != "tools.reset") CheckWindow();
+                return json.Serialize(result);
             }
             catch (Exception error)
             {
 #if TOOL_TESTS
-                if (Diagnostics && !(error is ToolError)) Console.Error.WriteLine(error);
+                if (Diagnostics && !(error is ToolError)) Console.Error.WriteLine(error.GetType().Name + " " + error.StackTrace);
 #endif
                 Reset();
                 return json.Serialize(new {

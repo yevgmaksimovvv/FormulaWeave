@@ -73,6 +73,19 @@ namespace FormulaWeave.Word
 
             TestBook();
             TestBridge();
+            TestGuard();
+            TestEditorBridge();
+            foreach (var flag in new[] { "", " w:val=\"1\"", " w:val=\"true\"" })
+            {
+                var hiddenRow = BatchSource.Parse(Flat(Demo().Replace("<w:tr>",
+                    "<w:tr><w:trPr><w:hidden" + flag + "/></w:trPr>")));
+                Assert(hiddenRow.HasHiddenRows && hiddenRow.Items[3].Omml == null &&
+                    hiddenRow.Items[3].Slots.Count == 0 && hiddenRow.Items[3].Number == null &&
+                    hiddenRow.Items[2].Omml != null, "Скрытая строка таблицы.");
+            }
+            var visibleRow = BatchSource.Parse(Flat(Demo().Replace("<w:tr>",
+                "<w:tr><w:trPr><w:hidden w:val=\"0\"/></w:trPr>")));
+            Assert(!visibleRow.HasHiddenRows && visibleRow.Items[3].Omml != null, "Видимая строка таблицы.");
         }
 
         private static void TestBook()

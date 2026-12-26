@@ -20,6 +20,7 @@ namespace FormulaWeave.Word
         internal readonly List<string> Marks = new List<string>();
         internal string Stamp, Expected, Styles;
         internal int FieldCount, Candidates, Pictures, Embedded;
+        internal bool HasHiddenRows;
         internal string FieldRisk = "", NumberRisk = "";
 
         internal static BatchSource Parse(string flat, BatchPlan plan = null)
@@ -121,10 +122,17 @@ namespace FormulaWeave.Word
             return text.Substring(0, Char.IsHighSurrogate(text[79]) ? 79 : 80) + "…";
         }
 
+        private static bool HiddenRow(XElement row)
+        {
+            return row.Elements(W + "trPr").Elements(W + "hidden")
+                .Any(flag => !new[] { "0", "false", "off" }.Contains(Value(flag)));
+        }
+
         private static bool SafeAncestor(XElement element)
         {
             return element.Ancestors().All(n => n.Name == W + "body" || n.Name == W + "tbl" ||
-                n.Name == W + "tr" || n.Name == W + "tc" || n.Name == W + "p" || n.Name == M + "oMathPara");
+                n.Name == W + "tr" && !HiddenRow(n) || n.Name == W + "tc" || n.Name == W + "p" ||
+                n.Name == M + "oMathPara");
         }
 
         private void Instruction(string code)
@@ -202,6 +210,7 @@ namespace FormulaWeave.Word
                     string id = (string)style.Attribute(W + "styleId");
                     if (!String.IsNullOrEmpty(id)) byId[id] = style;
                 }
+            HasHiddenRows = body.Descendants(W + "tr").Where(InStory).Any(HiddenRow);
             var underField = InspectFields(body);
             var tables = body.Descendants(W + "tbl").Where(InStory).ToList();
             var paragraphs = body.Descendants(W + "p").Where(InStory).ToList();

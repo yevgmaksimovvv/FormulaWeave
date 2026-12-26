@@ -6,12 +6,6 @@ using System.Xml.Linq;
 
 namespace FormulaWeave.Word
 {
-    internal interface IDocsSession
-    {
-        Target CaptureDocs(bool paste, Target expected);
-        bool InsertDocs(Target target, string package, Func<bool> current);
-    }
-
     // На STA Word жива только последняя команда. Она привязана к окну,
     // снимку выделения и версии буфера. У клиента нет команды начать операцию.
     internal sealed class DocsExchange

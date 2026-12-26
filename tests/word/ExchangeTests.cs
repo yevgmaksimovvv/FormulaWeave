@@ -102,6 +102,7 @@ namespace FormulaWeave.Tests
         {
             CheckReads();
             CheckScriptChanges();
+            CheckFractionChanges();
             CheckStructureLimits();
             CheckMathAsterisks();
             CheckCommandFailures();
@@ -292,6 +293,27 @@ namespace FormulaWeave.Tests
                     doc.HistoryDepth == 2 && test.App.UndoRecord.Ends == 1 && test.Exchange.Advice != null,
                     "same plain text, changed script inside custom undo");
                 Check(doc.Undo(1) && doc.Package == EquationXml.Package(Wrap(body)), "foreign script edit remains undoable");
+            }
+        }
+
+        private static void CheckFractionChanges()
+        {
+            foreach (bool nested in new[] { false, true })
+            foreach (string type in new[] { "noBar", "skw", "lin" })
+            {
+                string ratio = "<m:f><m:fPr><m:type m:val=\"bar\"/></m:fPr><m:num>" + Run("q") +
+                    "</m:num><m:den>" + Run("7") + "</m:den></m:f>";
+                string body = nested ? "<m:f><m:num>" + ratio + "</m:num><m:den>" + Run("p") + "</m:den></m:f>" : ratio;
+                var test = new ExchangeCase(true, Wrap(body));
+                var doc = test.App.ActiveDocument;
+                string original = doc.Package;
+                string changed = EquationXml.Package(Wrap(body.Replace("\"bar\"", "\"" + type + "\"")));
+                Check(test.Exchange.Begin(true), "selected fraction");
+                test.App.UndoRecord.OnStart = delegate { doc.Record(); doc.Package = changed; };
+                test.Exchange.Receive(test.Response(Fraction("z")));
+                Check(doc.Package == changed && doc.Writes == 0 && doc.Undos == 0 && doc.HistoryDepth == 2 &&
+                    test.App.UndoRecord.Ends == 1 && test.Exchange.Advice != null, "fraction type changed before insertion");
+                Check(doc.Undo(1) && doc.Package == original, "preserve foreign fraction edit");
             }
         }
 

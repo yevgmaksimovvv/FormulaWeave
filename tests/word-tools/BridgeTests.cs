@@ -16,6 +16,14 @@ namespace FormulaWeave.Word
             public object this[int i] { get { if (i != 1) throw new IndexOutOfRangeException(); return item; } }
         }
 
+        internal sealed class Pair
+        {
+            private readonly object first, second;
+            internal Pair(object first, object second) { this.first = first; this.second = second; }
+            public int Count { get { return 2; } }
+            public object this[int index] { get { return index == 1 ? first : second; } }
+        }
+
         internal sealed class SimRange
         {
             private readonly SimDocument doc;
@@ -23,37 +31,59 @@ namespace FormulaWeave.Word
             public int Start { get; set; }
             public int End { get; set; }
             public int StoryType { get { return 1; } }
-            public object Font { get { return new { Hidden = 0 }; } }
+            public object Font
+            {
+                get { return new { Name = "Cambria Math", Bold = 0, Size = 11, Italic = 0, Underline = 0,
+                    Color = doc.Color, Hidden = doc.Hidden ? -1 : 0 }; }
+            }
+            public int HighlightColorIndex { get { return 0; } }
             public bool[] Information { get { return new bool[47]; } }
-            public One Fields { get { return new One(null); } }
-            public One ContentControls { get { return Fields; } }
-            public One Revisions { get { return Fields; } }
-            public One InlineShapes { get { return Fields; } }
-            public One Comments { get { return Fields; } }
-            public One Hyperlinks { get { return Fields; } }
-            public One Bookmarks { get { return Fields; } }
+            public One Fields { get { return new One(Start == 7 && End == 29 ? new SimField(doc) : null); } }
+            public One ContentControls { get { return new One(null); } }
+            public One Revisions { get { return ContentControls; } }
+            public One InlineShapes { get { return ContentControls; } }
+            public One Comments { get { return ContentControls; } }
+            public One Hyperlinks { get { return ContentControls; } }
+            public One Bookmarks { get { return ContentControls; } }
             public One Characters { get { return new One(this); } }
+            public One Paragraphs { get { return new One(new { OutlineLevel = 10, Range = doc.Content }); } }
+            public One OMaths { get { return new One(Start <= 5 && End >= 2 ? doc.OMaths[1] : null); } }
             public SimRange Duplicate { get { return this; } }
             public string WordOpenXML
             {
                 get
                 {
                     if (doc.Record.IsRecordingCustomRecord) doc.ReadDuringRecord = true;
+                    if (doc.OnRead != null) doc.OnRead();
                     return doc.Xml;
                 }
             }
 
             public string Text
             {
-                get { return whole ? "A x/" + doc.Value + " ;\r" : doc.Value; }
+                get
+                {
+                    if (whole) return doc.Visible;
+                    if (doc.Marked && Start == 8 && End == 26) return doc.Code;
+                    if (doc.Marked && Start == 27 && End == 28) return doc.Number;
+                    int from = doc.VisibleOffset(Start);
+                    return doc.Visible.Substring(from, doc.VisibleOffset(End) - from);
+                }
                 set
                 {
+                    doc.Writes++;
                     Assert(doc.Record.IsRecordingCustomRecord, "Запись вне UndoRecord.");
                     if (doc.Failure == 1) throw new InvalidOperationException("Сбой до записи.");
                     if (doc.Nested != null) doc.Nested();
                     doc.Value = doc.Failure == 2 ? "u" : value;
                     if (doc.Failure == 3) throw new InvalidOperationException("Сбой после записи.");
                 }
+            }
+
+            public void InsertXML(string package)
+            {
+                doc.Writes++;
+                throw new InvalidOperationException("Неожиданная запись в устаревшую цель.");
             }
 
             internal SimRange(SimDocument doc, int start, int end, bool whole = false)
@@ -65,22 +95,63 @@ namespace FormulaWeave.Word
             }
         }
 
+        internal sealed class SimField
+        {
+            private readonly SimDocument doc;
+            internal SimField(SimDocument doc) { this.doc = doc; }
+            public SimRange Code { get { return doc.Range(8, 26); } }
+            public SimRange Result { get { return doc.Range(27, 28); } }
+            public bool Locked { get { return doc.Locked; } }
+            public int Type { get { return 12; } }
+            public bool Update()
+            {
+                doc.Writes++;
+                doc.Number = "1";
+                return true;
+            }
+        }
+
+        internal sealed class SimBookmarks
+        {
+            private readonly SimDocument doc;
+            internal SimBookmarks(SimDocument doc) { this.doc = doc; }
+            public bool Exists(string name) { return doc.Marked && doc.Mark == name; }
+            public object this[string name]
+            {
+                get
+                {
+                    if (!Exists(name)) throw new InvalidOperationException();
+                    return new { Range = doc.Range(7, 29) };
+                }
+            }
+        }
+
         internal sealed class SimUndo
         {
             public bool IsRecordingCustomRecord { get; set; }
+            public int CustomRecordLevel { get; set; }
+            public string CustomRecordName { get; set; }
             public int Starts { get; private set; }
             public int Ends { get; private set; }
+            public Action OnStart { get; set; }
+            public Action OnEnd { get; set; }
             public void StartCustomRecord(string title)
             {
                 Assert(!IsRecordingCustomRecord && title.Length > 0, "Вложенная запись.");
                 IsRecordingCustomRecord = true;
+                CustomRecordLevel = 1;
+                CustomRecordName = title;
                 Starts++;
+                if (OnStart != null) OnStart();
             }
             public void EndCustomRecord()
             {
                 Assert(IsRecordingCustomRecord, "Запись не открыта.");
                 IsRecordingCustomRecord = false;
+                CustomRecordLevel = 0;
+                CustomRecordName = null;
                 Ends++;
+                if (OnEnd != null) OnEnd();
             }
         }
 
@@ -95,26 +166,55 @@ namespace FormulaWeave.Word
             public One Signatures { get { return new One(null); } }
             public int Failure { get; set; }
             public int Undos { get; private set; }
+            public int Writes { get; set; }
             public string Value { get; set; }
+            public string Name { get; set; }
+            public string Prefix { get; set; }
+            public string Number { get; set; }
+            public string Code { get; set; }
+            public bool Marked { get; set; }
+            public bool Locked { get; set; }
+            public string Mark { get; set; }
+            public int FractionType { get; set; }
+            public int ScriptType { get; set; }
+            public int Color { get; set; }
+            public bool Hidden { get; set; }
+            public Action OnRead { get; set; }
+            public Action OnStructure { get; set; }
             public Action Nested { get; set; }
             public string Style { get; set; }
             public SimUndo Record { get; set; }
-            public SimRange Content { get { return new SimRange(this, 0, 8, true); } }
+            public string Visible { get { return Prefix + " x/" + Value + (Marked ? " (" + Number + ")" : "") + " ;\r"; } }
+            public SimRange Content { get { return new SimRange(this, 0, Visible.Length + (Marked ? 21 : 0), true); } }
+            public SimBookmarks Bookmarks { get { return new SimBookmarks(this); } }
+            public One Fields { get { return new One(Marked ? new SimField(this) : null); } }
+            public SimRange Range(int start, int end) { return new SimRange(this, start, end); }
+            public int VisibleOffset(int cp) { return Marked && cp >= 29 ? cp - 21 : cp; }
             public string Xml
             {
                 get
                 {
-                    return Flat(Paragraph(Text("A ") + MathXml(Fraction(Run("x"),
-                        "<m:r>" + Style + "<m:t>" + Value + "</m:t></m:r>")) + Text(" ;")));
+                    string field = Marked ? Text(" (") + "<w:bookmarkStart w:id=\"1\" w:name=\"" + Mark +
+                        "\"/><w:fldSimple w:instr=\"" + Code + "\">" + Text(Number) +
+                        "</w:fldSimple><w:bookmarkEnd w:id=\"1\"/>" + Text(")") : "";
+                    return Flat(Paragraph(Text(Prefix + " ") + MathXml(Fraction(Run("x"),
+                        "<m:r>" + Style + "<m:t>" + Value + "</m:t></m:r>")) + field + Text(" ;")));
                 }
             }
             public One OMaths
             {
                 get
                 {
-                    var den = new { Range = new SimRange(this, 4, 5) };
-                    var function = new { Type = 7, Frac = new { Den = den } };
-                    return new One(new { Type = 1, Range = new SimRange(this, 2, 5), Functions = new One(function) });
+                    if (OnStructure != null) OnStructure();
+                    var num = new { Range = Range(2, 3), Functions = new One(new {
+                        Type = ScriptType, Range = Range(2, 3), Args = new One(null)
+                    }) };
+                    var den = new { Range = Range(4, 5), Functions = new One(new {
+                        Type = 20, Range = Range(4, 5), Args = new One(null)
+                    }) };
+                    var function = new { Type = 7, Range = Range(2, 5), Args = new Pair(num, den),
+                        Frac = new { Den = den, Num = num, Type = FractionType } };
+                    return new One(new { Type = 1, Range = Range(2, 5), Functions = new One(function) });
                 }
             }
             public bool Undo(int n)
@@ -135,7 +235,9 @@ namespace FormulaWeave.Word
             public SimUndo UndoRecord { get { return ActiveDocument.Record; } }
             internal SimApp()
             {
-                ActiveDocument = new SimDocument { ProtectionType = -1, Value = "T", Record = new SimUndo() };
+                ActiveDocument = new SimDocument { ProtectionType = -1, Value = "T", Record = new SimUndo(),
+                    Name = "Расчёт.docx", Prefix = "A", Number = "9", Code = " SEQ FormulaWeave ",
+                    ScriptType = 19, Mark = "FWEqu" + BatchRules.Ticket() };
                 Position = new SimRange(ActiveDocument, 0, 1);
                 ActiveWindow = new {
                     Document = ActiveDocument, View = new { ShowFieldCodes = false },

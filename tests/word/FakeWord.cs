@@ -59,7 +59,7 @@ namespace FormulaWeave.Tests
     public sealed class FakeFont
     {
         public string Name = "Cambria Math";
-        public int Size = 11, Color, Bold, Italic, Underline;
+        public int Size = 11, Color, Bold, Italic, Underline, Hidden;
     }
 
     public sealed class FakeDocument
@@ -152,6 +152,12 @@ namespace FormulaWeave.Tests
                 int type = kind == "f" ? 7 : kind == "sSup" ? 19 : kind == "sSub" ? 17 : 20;
                 var node = new FakeNode { Type = type, Range = doc.Range(start, end) };
                 result.Items.Add(node);
+                if (type == 7)
+                {
+                    var value = child.Elements(EquationXml.M + "fPr").Elements(EquationXml.M + "type").FirstOrDefault();
+                    string style = value == null ? "bar" : (string)value.Attribute(EquationXml.M + "val");
+                    node.Frac.Type = Array.IndexOf(new[] { "bar", "skw", "lin", "noBar" }, style);
+                }
                 if (type == 20) continue;
                 int from = start;
                 foreach (var argument in child.Elements().Where(e => !e.Name.LocalName.EndsWith("Pr")))
@@ -168,9 +174,12 @@ namespace FormulaWeave.Tests
         }
     }
 
+    public sealed class FakeFraction { public int Type; }
+
     public sealed class FakeNode
     {
         public int Type;
+        public readonly FakeFraction Frac = new FakeFraction();
         public FakeRange Range;
         public FakeFunctions Functions;
         public FakeFunctions Fields = new FakeFunctions();
