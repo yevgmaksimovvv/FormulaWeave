@@ -1,0 +1,226 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
+using System.Xml.Linq;
+using FormulaWeave.Word;
+
+namespace FormulaWeave.Tests
+{
+    internal static class Tests
+    {
+        private static int checks;
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+
+        private static void Check(bool success, string title)
+        {
+            if (!success) throw new InvalidOperationException(title);
+            checks++;
+        }
+
+        private static void Reject(Action run, string title)
+        {
+            try { run(); }
+            catch (UserError) { checks++; return; }
+            throw new InvalidOperationException("Accepted " + title);
+        }
+
+        private static string Wrap(string body)
+        {
+            return "<m:oMath xmlns:m=\"" + EquationXml.M + "\" xmlns:w=\"" + EquationXml.W + "\">" + body + "</m:oMath>";
+        }
+        private static string Run(string text) { return "<m:r><m:t>" + text + "</m:t></m:r>"; }
+        private static string Fraction(string letter)
+        {
+            return Wrap("<m:f><m:num><m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/>" +
+                "<m:e>" + Run(letter + "+1") + "</m:e></m:rad></m:num><m:den>" + Run("y−2") + "</m:den></m:f>");
+        }
+
+        private static void Xml()
+        {
+            XNamespace p = EquationXml.P, w = EquationXml.W, m = EquationXml.M;
+            string source = Fraction("x");
+            string package = EquationXml.Package(source);
+            var xml = XElement.Parse(package);
+            Check(xml.Name == p + "package" && xml.Elements(p + "part").Count() == 2, "Flat OPC parts");
+            var rel = xml.Elements(p + "part").First().Element(p + "xmlData").Elements().Single().Elements().Single();
+            Check((string)rel.Attribute("Target") == "word/document.xml" && rel.Attribute("TargetMode") == null, "internal relation");
+            var formula = xml.Elements(p + "part").Last().Element(p + "xmlData").Element(w + "document")
+                .Element(w + "body").Element(w + "p").Elements().Single();
+            Check(formula.Name == m + "oMath" && formula.Descendants(m + "rad").Count() == 1, "nested fraction");
+            Check(!EquationXml.Extract(package).Contains("word/document.xml"), "no package leakage");
+            Check(EquationXml.Package(source.Replace("<m:deg/>", "")).Contains("degHide"), "Docs hidden degree");
+            Check(EquationXml.Package(Wrap("<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:b/><w:i/><w:color w:val=\"12AA34\"/>" +
+                "</w:rPr><m:t xml:space=\"preserve\"> 𝑥 </m:t></m:r>")).Contains("12AA34"), "color, bold, spaces");
+            Check(EquationXml.Package(Wrap("<m:sPre><m:sub/><m:sup/><m:e>" + Run("z") + "</m:e></m:sPre>"))
+                .Contains("sPre"), "prescript");
+            Check(EquationXml.Package(Wrap("<m:m><m:mr><m:e>" + Run("a") + "</m:e><m:e/></m:mr></m:m>"))
+                .Contains("m:mr"), "matrix");
+            Reject(() => EquationXml.Package(Wrap("")), "empty equation");
+            Reject(() => EquationXml.Package("<!DOCTYPE x [<!ENTITY x 'test'>]>" + source), "DTD");
+            Reject(() => EquationXml.Package(source + source), "two roots");
+            Reject(() => EquationXml.Package(Wrap(source)), "nested equation");
+            Reject(() => EquationXml.Package("<?test data?>" + source), "processing instruction");
+            Reject(() => EquationXml.Package(package), "whole package");
+            Reject(() => EquationXml.Package(source.Replace("m:num", "m:den")), "missing numerator");
+            Reject(() => EquationXml.Package(source.Replace("m:degHide", "w:instrText")), "field");
+            Reject(() => EquationXml.Package(source.Replace("m:val=\"1\"", "m:val=\"bad\"")), "malformed flag");
+            Reject(() => EquationXml.Package(Wrap("<m:r><m:t w:val=\"abc\">x</m:t></m:r>")), "unexpected attribute");
+            Reject(() => EquationXml.Package(Wrap("<m:r><w:rPr><w:color w:val=\"bad\"/></w:rPr><m:t>x</m:t></m:r>")), "color");
+            Reject(() => EquationXml.Package(Wrap("<m:r><m:t>x</m:t><w:drawing/></m:r>")), "external drawing");
+            Reject(() => EquationXml.Package(Wrap(Run("x\ry"))), "paragraph break");
+            Reject(() => EquationXml.Package(Wrap(Run(new string('x', EquationXml.Limit)))), "size limit");
+            string deep = Run("x");
+            for (int i = 0; i < 50; i++) deep = "<m:borderBox><m:e>" + deep + "</m:e></m:borderBox>";
+            Reject(() => EquationXml.Package(Wrap(deep)), "depth limit");
+            formula.AddAfterSelf(new XElement(formula));
+            Reject(() => EquationXml.Extract(xml.ToString()), "multiple formulas");
+        }
+
+        private static Dictionary<string, object> Request(Bridge editor, object command, bool ok)
+        {
+            string response = editor.Dispatch(Json.Serialize(command));
+            Check(!response.Contains("private document information") && !response.Contains("Head | Tail"), "no diagnostics or document leakage");
+            var result = (Dictionary<string, object>)Json.DeserializeObject(response);
+            Check((bool)result["ok"] == ok, "unexpected response: " + response);
+            return result;
+        }
+
+        private static Dictionary<string, object> Selection(Bridge editor, string kind)
+        {
+            var result = Request(editor, new { id = "selection", action = "selection" }, true);
+            Check((string)result["kind"] == kind && (string)result["id"] == "selection", "selection " + kind);
+            return result;
+        }
+
+        private static Dictionary<string, object> Insert(Bridge editor, object token, bool ok, bool replace = false, string letter = "x")
+        {
+            return Request(editor, new { id = "insert", action = "insert", token = token,
+                omml = Fraction(letter), replaceText = replace }, ok);
+        }
+
+        private static void Stale(Action<FakeWord> change)
+        {
+            var app = new FakeWord();
+            var editor = new Bridge(new WordSession(app));
+            object token = Selection(editor, "caret")["token"];
+            change(app);
+            Insert(editor, token, false);
+            Check(app.ActiveDocument.Writes == 0 && app.UndoRecord.Starts == 0, "stale target modified document");
+        }
+
+        private static void Session()
+        {
+            Stale(app => app.ActiveDocument.Range(4, 4).Select());
+            Stale(app => app.ActiveDocument.Text = "Lead | Tail\r");
+            Stale(app => app.ActiveDocument = new FakeDocument());
+            Stale(app => app.ActiveWindow = new FakeWindow(app.ActiveDocument));
+            Stale(app => app.ActiveDocument.ReadOnly = true);
+            Stale(app => app.ActiveDocument.ProtectionType = 1);
+            Stale(app => app.ActiveWindow.Selection.StoryType = 2);
+            Stale(app => app.ActiveDocument.TrackRevisions = true);
+            Stale(app => app.ActiveDocument.Special.Count = 1);
+            Stale(app => app.UndoRecord.IsRecordingCustomRecord = true);
+            var word = new FakeWord();
+            var doc = word.ActiveDocument;
+            var editor = new Bridge(new WordSession(word));
+            object earlier = Selection(editor, "caret")["token"];
+            object token = Selection(editor, "caret")["token"];
+            Insert(editor, earlier, false);
+            Request(editor, new { id = "x", action = "insert", token = token, omml = "<malformed" }, false);
+            Check(doc.Writes == 0, "bad XML reached Word");
+            var inserted = Insert(editor, token, true);
+            Check((string)inserted["kind"] == "equation" && ((string)inserted["omml"]).Contains("x+1"), "equation feedback");
+            Insert(editor, token, false);
+            var edited = Insert(editor, inserted["token"], true, false, "z");
+            Check(doc.Writes == 2 && doc.Text == "Head [z+1y−2]| Tail\r", "edit in place");
+            Check(word.UndoRecord.Starts == 2 && word.UndoRecord.Ends == 2, "one undo per change");
+            doc.Range(6, 6).Select();
+            Selection(editor, "equation");
+            doc.Range(6, 7).Select();
+            Selection(editor, "unsupported");
+            Insert(editor, edited["token"], false);
+            doc.Range(0, 2).Select();
+            var selected = Selection(editor, "text");
+            Check((string)selected["text"] == "He" && !selected.ContainsKey("omml"), "selected text only");
+            Insert(editor, selected["token"], false);
+            Request(editor, new { id = "x", action = "insert", token = selected["token"], omml = Fraction("q"), replaceText = "true" }, false);
+            Insert(editor, selected["token"], true, true);
+            Check(doc.Text.StartsWith("[x+1y−2]ad "), "confirmed text replacement");
+            Request(editor, new { id = "x", action = "selection", file = "secret" }, false);
+            Request(editor, new { id = "x", action = "save" }, false);
+            Check(editor.Dispatch("{").Contains("\"ok\":false"), "broken JSON");
+            Check(editor.Dispatch("{\"id\":{\"a\":{\"b\":{\"c\":{\"d\":{}}}}}}").Contains("\"ok\":false"), "JSON depth");
+
+            foreach (string failure in new[] { "before", "not-math" })
+            {
+                word = new FakeWord();
+                word.ActiveDocument.Failure = failure;
+                editor = new Bridge(new WordSession(word));
+                Insert(editor, Selection(editor, "caret")["token"], false);
+                Check(word.ActiveDocument.Undos == (failure == "before" ? 0 : 1), "safe rollback");
+                Check(word.ActiveDocument.Text == "Head | Tail\r" && word.UndoRecord.Ends == 1, "rollback contents");
+            }
+        }
+
+        private static void Offline()
+        {
+            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test-web");
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "index.html"), "html");
+            File.WriteAllText(Path.Combine(path, "app.js"), "script");
+            File.WriteAllText(Path.Combine(path, "hidden.txt"), "not exposed");
+            var site = new OfflineSite(path);
+            string type;
+            using (var file = site.Open("GET", OfflineSite.Entry, out type))
+                Check(file != null && !file.CanWrite && type.StartsWith("text/html"), "entry");
+            using (var file = site.Open("GET", OfflineSite.Origin + "app.js", out type))
+                Check(file != null && type.StartsWith("text/javascript"), "script");
+            Check(site.Open("POST", OfflineSite.Entry, out type) == null, "verb");
+            foreach (var address in new[] { "https://example.invalid/", "file:///test", OfflineSite.Entry + "?x=1",
+                OfflineSite.Origin + "../index.html", OfflineSite.Origin + "hidden.txt", OfflineSite.Origin + "%2e%2e/app.js" })
+                Check(site.Open("GET", address, out type) == null, "blocked resource " + address);
+            Check(OfflineSite.Policy.Contains("connect-src 'none'") && OfflineSite.Policy.Contains("script-src 'self';"), "CSP");
+        }
+
+        private static void Ribbon()
+        {
+            var instance = new AddIn();
+            var xml = XElement.Parse(instance.GetCustomUI("Microsoft.Word.Document"));
+            XNamespace ns = "http://schemas.microsoft.com/office/2009/07/customui";
+            var button = xml.Descendants(ns + "button").Single();
+            Check((string)xml.Descendants(ns + "tab").Single().Attribute("label") == "FormulaWeave", "ribbon tab");
+            Check(typeof(IRibbonCommands).GetMethod((string)button.Attribute("onAction")) != null, "callback");
+            IntPtr obj = Marshal.GetIUnknownForObject(instance);
+            try
+            {
+                foreach (var type in new[] { typeof(IDTExtensibility2), typeof(IRibbonExtensibility), typeof(IRibbonCommands) })
+                {
+                    Guid iid = type.GUID;
+                    IntPtr iface;
+                    Check(Marshal.QueryInterface(obj, ref iid, out iface) == 0 && iface != IntPtr.Zero, type.Name);
+                    Marshal.Release(iface);
+                }
+            }
+            finally { Marshal.Release(obj); }
+        }
+
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            try
+            {
+                Xml();
+                Session();
+                Offline();
+                Ribbon();
+                Console.WriteLine("OK: {0} checks. No Word, registry writes or WebView startup.", checks);
+                if (args.Length == 1 && args[0] == "--live") LiveWord.Run();
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+    }
+}

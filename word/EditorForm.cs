@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace FormulaWeave.Word
+{
+    internal sealed class OfflineSite
+    {
+        internal const string Origin = "https://formulaweave.invalid/";
+        internal const string Entry = Origin + "index.html";
+        internal const string Policy =
+            "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+            "font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; " +
+            "form-action 'none'; frame-src 'none'; frame-ancestors 'none'; worker-src 'none'\r\n" +
+            "X-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer";
+
+        private static readonly Dictionary<string, string> Types = new Dictionary<string, string>
+        {
+            {".html", "text/html; charset=utf-8"}, {".css", "text/css; charset=utf-8"},
+            {".js", "text/javascript; charset=utf-8"}, {".woff2", "font/woff2"},
+            {".svg", "image/svg+xml"}, {".png", "image/png"}, {".ico", "image/x-icon"}
+        };
+        private readonly Dictionary<string, byte[]> files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        private long remaining = 32 * 1024 * 1024;
+
+        internal OfflineSite(string root)
+        {
+            Read(new DirectoryInfo(root), "", 0);
+            if (!files.ContainsKey(Entry)) throw new InvalidDataException();
+        }
+
+        // Snapshot the allowed files once. Never resolve a path supplied by a web request.
+        private void Read(DirectoryInfo directory, string prefix, int depth)
+        {
+            if (depth > 8 || (directory.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException();
+            foreach (var item in directory.EnumerateFileSystemInfos())
+            {
+                if ((item.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException();
+                string path = prefix + Uri.EscapeDataString(item.Name);
+                if (item is DirectoryInfo)
+                {
+                    Read((DirectoryInfo)item, path + "/", depth + 1);
+                    continue;
+                }
+                if (!Types.ContainsKey(item.Extension) || (item.Extension == ".html" && path != "index.html")) continue;
+                if (files.Count >= 512 || ((FileInfo)item).Length > remaining) throw new InvalidDataException();
+                byte[] contents = File.ReadAllBytes(item.FullName);
+                remaining -= contents.Length;
+                if (remaining < 0) throw new InvalidDataException();
+                files.Add(Origin + path, contents);
+            }
+        }
+
+        internal Stream Open(string method, string uri, out string type)
+        {
+            type = "text/plain";
+            byte[] data;
+            if (method != "GET" || uri == null || !files.TryGetValue(uri, out data)) return null;
+            type = Types[Path.GetExtension(uri)];
+            return new MemoryStream(data, false);
+        }
+    }
+
+    internal sealed class EditorForm : Form
+    {
+        private static bool configuredLoader;
+        private readonly WebView2 view;
+        private readonly Bridge bridge;
+        private readonly OfflineSite site;
+        private bool navigated;
+
+        internal EditorForm(Bridge bridge)
+        {
+            this.bridge = bridge;
+            string folder = Path.GetDirectoryName(typeof(AddIn).Assembly.Location);
+            site = new OfflineSite(Path.Combine(folder, "web"));
+            if (!configuredLoader)
+            {
+                CoreWebView2Environment.SetLoaderDllFolderPath(folder);
+                configuredLoader = true;
+            }
+            Text = "FormulaWeave";
+            StartPosition = FormStartPosition.CenterParent;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            MinimumSize = new Size(640, 480);
+            Size work = Screen.FromPoint(Cursor.Position).WorkingArea.Size;
+            Size = new Size(Math.Min(1180, work.Width - 48), Math.Min(840, work.Height - 48));
+            ShowIcon = false;
+            ShowInTaskbar = false;
+            view = new WebView2 { Dock = DockStyle.Fill };
+            view.CreationProperties = new CoreWebView2CreationProperties
+            {
+                UserDataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "FormulaWeave", "WebView2")
+            };
+            Controls.Add(view);
+            Shown += Initialize;
+        }
+
+        private async void Initialize(object sender, EventArgs args)
+        {
+            try
+            {
+                HostTrace.Record("webview-starting");
+                await view.EnsureCoreWebView2Async();
+                HostTrace.Record("webview-ready");
+                if (IsDisposed || Disposing) return;
+                view.AllowExternalDrop = false;
+                var core = view.CoreWebView2;
+                var settings = core.Settings;
+                settings.AreHostObjectsAllowed = false;
+                settings.IsWebMessageEnabled = true;
+                settings.AreDefaultContextMenusEnabled = false;
+                settings.AreBrowserAcceleratorKeysEnabled = false;
+                settings.AreDevToolsEnabled = false;
+                settings.IsStatusBarEnabled = false;
+                settings.AreDefaultScriptDialogsEnabled = false;
+                core.Profile.IsGeneralAutofillEnabled = false;
+                core.Profile.IsPasswordAutosaveEnabled = false;
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                    CoreWebView2WebResourceRequestSourceKinds.All);
+                core.WebResourceRequested += Resource;
+                core.NavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs e)
+                {
+                    if (navigated || e.Uri != OfflineSite.Entry) e.Cancel = true;
+                    else navigated = true;
+                };
+                core.FrameNavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs e) { e.Cancel = true; };
+                core.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e) { e.Handled = true; };
+                core.LaunchingExternalUriScheme += delegate(object s, CoreWebView2LaunchingExternalUriSchemeEventArgs e) { e.Cancel = true; };
+                core.DownloadStarting += delegate(object s, CoreWebView2DownloadStartingEventArgs e) { e.Cancel = true; e.Handled = true; };
+                core.PermissionRequested += delegate(object s, CoreWebView2PermissionRequestedEventArgs e)
+                {
+                    e.State = CoreWebView2PermissionState.Deny;
+                };
+                core.WebMessageReceived += Message;
+                core.Navigate(OfflineSite.Entry);
+                HostTrace.Record("navigation-started");
+            }
+            catch (Exception error)
+            {
+                HostTrace.Record("webview-failed", error);
+                if (IsDisposed || Disposing) return;
+                view.Dispose();
+                Controls.Add(new Label {
+                    AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+                    Text = "Не удалось запустить локальный редактор.\r\nПроверьте установку Microsoft Edge WebView2 Runtime и комплект файлов FormulaWeave."
+                });
+            }
+        }
+
+        private void Resource(object sender, CoreWebView2WebResourceRequestedEventArgs e)
+        {
+            var environment = ((CoreWebView2)sender).Environment;
+            string type;
+            Stream body = site.Open(e.Request.Method, e.Request.Uri, out type);
+            e.Response = environment.CreateWebResourceResponse(body, body == null ? 403 : 200,
+                body == null ? "Forbidden" : "OK", "Content-Type: " + type + "\r\n" + OfflineSite.Policy);
+        }
+
+        private void Message(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            HostTrace.Record("web-message");
+            var core = (CoreWebView2)sender;
+            if (e.Source != OfflineSite.Entry || core.Source != OfflineSite.Entry || IsDisposed || Disposing) return;
+            string result = bridge.Dispatch(e.WebMessageAsJson);
+            if (!IsDisposed && !Disposing && core.Source == OfflineSite.Entry) core.PostWebMessageAsJson(result);
+        }
+    }
+}
