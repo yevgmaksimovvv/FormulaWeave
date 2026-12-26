@@ -4,14 +4,10 @@ import {
   nary, parseColor, root, row, script, style, symbol, text,
 } from './tree.js';
 import {
-  asciiSigns, closing, delimiters, environments, functions, marks, pairs, signs,
+  asciiSigns, closing, delimiters, environments, functions, keyboardWords, marks, pairs, signs,
   spaces, styles, subChars, supChars, withLimits,
 } from './notation.js';
 
-const keyboard = new Set([
-  ...functions, ...signs.keys(), ...marks.keys(), ...styles.keys(), ...environments.keys(),
-  'sqrt', 'root', 'frac', 'abs', 'norm', 'binom', 'text', 'boxed', 'cancel', 'phantom', 'oo', 'eqarray',
-]);
 const relation = /^[+−\-±∓=<>≤≥≠≈≡∼≃∝∈∉⊂⊃⊆⊇→←↔⇒⇐⇔,;:⋅×÷*∧∨∪∩]$/u;
 const fractionMarks = new Map([['/', 'bar'], ['⁄', 'skw'], ['∕', 'lin'], ['¦', 'noBar']]);
 const isLetter = c => /^[a-zA-Z]$/.test(c);
@@ -60,7 +56,7 @@ function tokenize(input, latex) {
     if (!latex && isLetter(c)) {
       while (isLetter(input[i])) i++;
       const word = input.slice(start, i);
-      if (keyboard.has(word)) add(asciiSigns.get(word) ?? signs.get(word) ?? '\\' + word, start);
+      if (keyboardWords.has(word)) add(asciiSigns.get(word) ?? signs.get(word) ?? '\\' + word, start);
       else if (input[i] === '⁡') add(word, start);
       else for (let p = start; p < i; p++) add(input[p], p, p + 1);
       continue;

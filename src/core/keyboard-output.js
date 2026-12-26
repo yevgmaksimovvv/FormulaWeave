@@ -1,10 +1,12 @@
 import { formatLetters } from './alphabet.js';
 import { defaultPosition, empty } from './tree.js';
-import { asciiSigns, checkDelimiter, functions, marks, reverse, signs, styles, withLimits } from './notation.js';
+import { asciiSigns, checkDelimiter, functions, keyboardWords, marks, reverse, signs, styles, withLimits } from './notation.js';
 
 const names = reverse(new Map([...asciiSigns, ...signs]));
 const markNames = reverse(marks), variantNames = reverse(styles);
 const operators = /^[+−\-±∓=<>≤≥≠≈≡∼≃∝∈∉⊂⊃⊆⊇→←↔⇒⇐⇔,;:⋅×÷*∧∨∪∩]$/u;
+const isOperator = node => node.type === 'symbol' && node.kind === 'operator' && operators.test(node.value);
+const wordLimit = Math.max(...Array.from(keyboardWords, word => word.length));
 const fractionMark = { bar: '/', noBar: '¦', skw: '⁄', lin: '∕' };
 const needsGroup = node => node.type === 'symbol' && (
   node.kind === 'identifier' && Array.from(node.value).length > 1 || node.value.includes(',')
@@ -40,19 +42,22 @@ export function writeKeyboard(tree, ascii, warn) {
   }
   const bounds = node => (node.sub ? '_' + arg(node.sub) : '') + (node.sup ? '^' + arg(node.sup) : '');
   function sequence(items, insideFence = false) {
-    let output = '', prev, last = '';
+    let output = '', prev, last = '', suffix = '';
     for (const item of items) {
-      const current = insideFence && item.kind === 'operator' && ['|', '∣'].includes(item.value)
+      const current = insideFence && item.type === 'symbol' && item.kind === 'operator' && ['|', '∣'].includes(item.value)
         ? ascii ? '\\middle|' : '∣' : write(item);
-      const boundary = prev && !operators.test(prev.value) && !operators.test(item.value);
+      const boundary = prev && !isOperator(prev) && !isOperator(item);
+      const prefix = current.match(/^[a-zA-Z]+/)?.[0] ?? '';
       // Word продолжает индекс и тело оператора до следующего пробела или знака.
       // Пробел также не даёт имени функции слиться с соседним множителем.
       const separate = combines(last, current) || last.endsWith('"') && current.startsWith('"')
-        || ascii && /[a-z]$/i.test(last) && /^[a-z]/i.test(current)
+        || suffix && prefix && (ascii || keyboardWords.has(suffix + prefix))
         || boundary && (['script', 'fraction', 'nary', 'function'].includes(prev.type)
           || ['fraction', 'nary', 'function'].includes(item.type));
       if (output && separate) output += ' ';
       output += current;
+      suffix = prefix === current ? ((separate ? '' : suffix) + current).slice(-wordLimit)
+        : current.slice(-wordLimit).match(/[a-zA-Z]+$/)?.[0] ?? '';
       last = current;
       prev = item;
     }
@@ -60,12 +65,13 @@ export function writeKeyboard(tree, ascii, warn) {
   }
   function functionName(node) {
     if (node.type === 'script') {
-      const automatic = withLimits.has(node.base.value) ? 'limits' : 'side';
+      const automatic = node.base.type === 'symbol' && withLimits.has(node.base.value) ? 'limits' : 'side';
       if (automatic !== node.position) warn('Положение индексов функции может измениться при переносе.');
       return functionName(node.base) + bounds(node);
     }
     if (node.type === 'style' && node.variant === 'normal' && !node.color) return functionName(node.body);
-    if (node.kind === 'identifier' && !functions.has(node.value)) {
+    if (node.type === 'symbol' && node.kind === 'identifier') {
+      if (functions.has(node.value)) return node.value;
       warn('Пользовательская функция записана через \\operatorname. Проверьте её поддержку при вставке.');
       return '\\operatorname{' + node.value.replace(/[{}\\]/g, c => '\\' + c) + '}';
     }
@@ -78,7 +84,9 @@ export function writeKeyboard(tree, ascii, warn) {
   function write(node) {
     switch (node.type) {
       case 'row': return sequence(node.children);
-      case 'symbol': return sign(node.value);
+      case 'symbol':
+        if (node.kind === 'identifier' && keyboardWords.has(node.value)) return Array.from(node.value).join(' ');
+        return sign(node.value);
       case 'text': {
         if (ascii && /[^\x20-\x7e]/.test(node.value)) warn('В тексте клавиатурной записи сохранены исходные символы Unicode.');
         return '"' + node.value.replaceAll('"', '""') + '"';
@@ -88,9 +96,12 @@ export function writeKeyboard(tree, ascii, warn) {
         return arg(node.numerator) + (ascii ? '/' : fractionMark[node.bar]) + arg(node.denominator);
       }
       case 'root': {
-        const value = write(node.body);
+        const raw = write(node.body);
+        const value = !ascii && raw.includes('&') ? invisible(raw) : raw;
         if (!node.degree) return (ascii ? 'sqrt' : '√') + group(value);
-        return (ascii ? 'root' : '√') + group(write(node.degree) + (ascii ? ',' : '&') + value);
+        const index = write(node.degree);
+        const degree = (ascii ? /[,&]/ : /&/).test(index) ? invisible(index) : index;
+        return (ascii ? 'root' : '√') + group(degree + (ascii ? ',' : '&') + value);
       }
       case 'script': {
         if (node.position === 'pre') {

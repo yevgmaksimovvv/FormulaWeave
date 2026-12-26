@@ -52,7 +52,7 @@ export function writeLatex(tree, warn, mathlive) {
     if (node.type === 'symbol' || node.type === 'text') return `\\operatorname{${escapeText(node.value)}}`;
     if (node.type === 'style' && node.variant === 'normal' && !node.color) return functionName(node.body);
     if (node.type === 'script') {
-      const expected = withLimits.has(node.base.value) ? 'limits' : 'side';
+      const expected = node.base.type === 'symbol' && withLimits.has(node.base.value) ? 'limits' : 'side';
       const position = expected === node.position ? '' : node.position === 'limits' ? '\\limits' : '\\nolimits';
       return functionName(node.base) + position + bounds(node);
     }
@@ -110,7 +110,7 @@ export function writeLatex(tree, warn, mathlive) {
           return '\\binom' + braced(body.numerator) + braced(body.denominator);
         }
         const inner = (body.type === 'row' ? body.children : [body]).map(item =>
-          item.kind === 'operator' && ['|', '∣', '‖'].includes(item.value)
+          item.type === 'symbol' && item.kind === 'operator' && ['|', '∣', '‖'].includes(item.value)
             ? '\\middle' + (item.value === '‖' ? '\\Vert' : '|') : write(item));
         return join(['\\left' + delim(left), ...inner, '\\right' + delim(right)]);
       }

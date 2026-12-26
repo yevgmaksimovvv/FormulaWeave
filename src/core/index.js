@@ -50,23 +50,24 @@ function read(source, format, warn) {
 
 // Сопоставляем с полями заново прочитанного дерева. Порядок свойств JSON и
 // дополнительные данные редактора не влияют на проверку формулы.
-function sameTree(original, parsed) {
+function sameTree(original, parsed, ignoresColor) {
   if (original === parsed || original == null && parsed == null) return true;
   if (!original || !parsed || typeof original !== 'object' || typeof parsed !== 'object') return false;
+  // Линейная запись сообщает о потере цвета отдельно. Продолжаем сравнивать
+  // содержимое этого узла и все соседние аргументы, даже если цвет уже опущен.
+  if (ignoresColor && original.type === 'style' && original.color) {
+    if (!original.variant) return sameTree(original.body, parsed, ignoresColor);
+    original = { ...original, color: null };
+  }
   if (Array.isArray(parsed)) {
     return Array.isArray(original) && parsed.length === original.length
-      && parsed.every((node, i) => sameTree(original[i], node));
+      && parsed.every((node, i) => sameTree(original[i], node, ignoresColor));
   }
-  return Object.keys(parsed).every(key => sameTree(original[key], parsed[key]));
+  return Object.keys(parsed).every(key => sameTree(original[key], parsed[key], ignoresColor));
 }
 
-function write(tree, format, report) {
+function write(tree, format, warn) {
   let output;
-  let explained = false;
-  function warn(message) {
-    explained = true;
-    report(message);
-  }
   switch (format) {
     case 'latex': case 'mathlive': output = writeLatex(tree, warn, format === 'mathlive'); break;
     case 'unicodemath': output = writeKeyboard(tree, false, warn); break;
@@ -77,12 +78,14 @@ function write(tree, format, report) {
   }
   if (output.length > limits.source) {
     warn('Результат длиннее ограничения на повторный ввод. Разделите формулу перед повторным разбором.');
-  } else if (!explained) {
+  } else {
     // Учитываем неоднозначную запись, даже если на неё ещё нет специального
     // правила. Повторный разбор не вызывает сериализацию и не меняет исходник.
     try {
       const parsed = read(output, format, () => {});
-      if (!sameTree(tree, parsed.tree)) warn('При повторном разборе изменилась структура записи. Сверьте результат с исходником.');
+      if (!sameTree(tree, parsed.tree, format === 'ascii' || format === 'unicodemath')) {
+        warn('При повторном разборе изменилась структура записи. Сверьте результат с исходником.');
+      }
     } catch {
       warn('Не удалось повторно разобрать результат. Проверьте запись перед переносом.');
     }

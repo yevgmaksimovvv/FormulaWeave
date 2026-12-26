@@ -1,6 +1,6 @@
 import { formatLetters, readLetter } from './alphabet.js';
 import {
-  accent, empty, enclosure, fence, fn, fraction, isNary, matrix, nary, parseColor, root, row,
+  accent, checkDepth, empty, enclosure, fence, fn, fraction, isNary, matrix, nary, parseColor, root, row,
   script, style, symbol, text, variants,
 } from './tree.js';
 import { closing, glyphs, pairs, reverse } from './notation.js';
@@ -19,36 +19,62 @@ const attributes = {
   menclose: ['notation'], mspace: ['width'],
 };
 const a = (node, key) => node.getAttribute(key);
-const op = (node, value) => node?.kind === 'operator' && node.value === value;
+const operator = node => node?.type === 'symbol' && node.kind === 'operator';
 
-function mathSequence(nodes) {
-  // Скобки, знак функции и следующий за оператором аргумент заданы соседними элементами.
-  const first = nodes[0], last = nodes.at(-1);
-  if (nodes.length > 1 && first.kind === 'operator' && last.kind === 'operator'
-    && (first.value === '' || pairs.has(first.value)) && (last.value === '' || closing.has(last.value))) {
-    // Одинаковая пара по краям ещё не гарантирует, что скобки внешние, например (a)+(b).
-    let level = 1;
-    for (const item of nodes.slice(1, -1)) {
-      if (item.kind !== 'operator') continue;
-      if (item.value === last.value) level--;
-      else if (item.value === first.value) level++;
-      if (level === 0) break;
+// Идём от аргумента к имени. Например, у суммы перед sin⁡(v) телом служит
+// вызов целиком, хотя имя, знак применения и скобки лежат на одном уровне.
+function bindArguments(items) {
+  const reversed = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const node = items[i], next = reversed.at(-1);
+    if (operator(next) && next.value === '⁡') {
+      reversed.pop();
+      reversed.push(fn(node, reversed.pop() ?? row([])));
+    } else if (node.type === 'nary' && empty(node.body) && next && !operator(next)) {
+      reversed.push({ ...node, body: reversed.pop() });
+    } else reversed.push(node);
+  }
+  return row(reversed.reverse());
+}
+
+// У скобок в отдельных mo нет собственного mrow. Закрываем пары стеком до
+// связывания аргументов. Длинный плоский ряд не увеличивает глубину вызовов.
+function mathSequence(nodes, elements, warn) {
+  const stack = [{ items: [] }];
+  const unpaired = () => {
+    const frame = stack.pop();
+    stack.at(-1).items.push(frame.open, ...frame.items);
+    warn('Непарная скобка MathML сохранена как отдельный знак.');
+  };
+  for (const [i, node] of nodes.entries()) {
+    const mark = operator(node) ? node.value : null;
+    const explicit = a(elements[i], 'fence');
+    if (mark === null || explicit === 'false' || a(elements[i], 'separator') === 'true') {
+      stack.at(-1).items.push(node);
+      continue;
     }
-    if (level === 1) return fence(first.value, row(nodes.slice(1, -1)), last.value);
+    const mayClose = closing.has(mark) || mark === '' && explicit === 'true';
+    const mayOpen = pairs.has(mark) || mark === '' && explicit === 'true';
+    if (mayClose && !mayOpen) {
+      while (stack.length > 1 && ['|', '‖'].includes(stack.at(-1).open.value)) unpaired();
+    }
+    const frame = stack.at(-1), left = frame.open?.value;
+    const interval = ['(', '['].includes(left) && [')', ']'].includes(mark)
+      && frame.items.some(item => operator(item) && [',', ';'].includes(item.value));
+    const outer = frame.explicit && explicit === 'true' && i === nodes.length - 1;
+    if (frame.open && mayClose && (pairs.get(left) === mark || interval || outer)) {
+      stack.pop();
+      stack.at(-1).items.push(fence(left, bindArguments(frame.items), mark));
+    } else if (mayOpen) {
+      checkDepth(stack.length + 1);
+      stack.push({ open: node, items: [], explicit: explicit === 'true' });
+    } else {
+      if (mayClose) warn('Непарная скобка MathML сохранена как отдельный знак.');
+      frame.items.push(node);
+    }
   }
-  const parts = [];
-  for (let i = 0; i < nodes.length; i++) {
-    const item = nodes[i], next = nodes[i + 1];
-    if (op(next, '⁡')) {
-      const arg = nodes[i + 2] ?? row([]);
-      i += 2;
-      parts.push(fn(item, arg));
-    } else if (item.type === 'nary' && empty(item.body) && next && !(next.kind === 'operator' && !isNary(next.value))) {
-      parts.push({ ...item, body: next });
-      i++;
-    } else parts.push(item);
-  }
-  return row(parts);
+  while (stack.length > 1) unpaired();
+  return bindArguments(stack[0].items);
 }
 
 export function readMathML(element, warn) {
@@ -68,7 +94,8 @@ export function readMathML(element, warn) {
     return list;
   }
   function seq(node) {
-    return mathSequence(args(node).map(read));
+    const elements = args(node);
+    return mathSequence(elements.map(read), elements, warn);
   }
   function table(node) {
     const rows = args(node).map(line => {
@@ -230,7 +257,12 @@ export function writeMathML(tree, warn) {
   function write(node) {
     switch (node.type) {
       case 'row': return line(node.children.map(write).join(''));
-      case 'symbol': return tag(tokenTags[node.kind], escapeXML(node.value));
+      case 'symbol': {
+        // У структурной скобки есть собственный узел fence. Обычный знак,
+        // например из текстового фрагмента OMML, не должен менять дерево.
+        const literal = operator(node) && (pairs.has(node.value) || closing.has(node.value));
+        return tag(tokenTags[node.kind], escapeXML(node.value), literal ? ' fence="false"' : '');
+      }
       case 'text': return tag('mtext', escapeXML(node.value));
       case 'fraction': {
         if (node.bar === 'lin') warn('Линейная дробь передана в MathML как скошенная.');
@@ -258,7 +290,7 @@ export function writeMathML(tree, warn) {
       case 'style': {
         const variant = node.variant ? ` mathvariant="${node.variant}"` : '';
         const color = node.color ? ` mathcolor="${node.color}"` : '';
-        if (node.body.kind === 'identifier') {
+        if (node.body.type === 'symbol' && node.body.kind === 'identifier') {
           // Браузеры с MathML Core показывают особые начертания через символы Unicode.
           const glyph = formatLetters(node.body.value, node.variant) ?? node.body.value;
           return tag('mi', escapeXML(glyph), variant + color);

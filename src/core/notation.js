@@ -80,6 +80,11 @@ export const environments = new Map(Object.entries({
   aligned: ['', ''], array: ['', ''], smallmatrix: ['', ''], split: ['', ''],
 }));
 
+export const keyboardWords = new Set([
+  ...functions, ...signs.keys(), ...marks.keys(), ...styles.keys(), ...environments.keys(),
+  'sqrt', 'root', 'frac', 'abs', 'norm', 'binom', 'text', 'boxed', 'cancel', 'phantom', 'oo', 'eqarray',
+]);
+
 export const subChars = new Map(Array.from('₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ᵢⱼₖₗₘₙₚᵣₛₜₓₐₑₒᵤᵥ',
   (c, i) => [c, '0123456789+-=()ijklmnprstxaeouv'[i]]));
 export const supChars = new Map(Array.from('⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁱⁿ',

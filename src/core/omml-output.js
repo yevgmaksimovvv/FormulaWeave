@@ -77,7 +77,7 @@ export function writeOMML(tree, warn) {
         const fields = [[]];
         const items = node.body.type === 'row' ? node.body.children : [node.body];
         for (const item of items) {
-          if (item.kind === 'operator' && item.value === '∣') fields.push([]);
+          if (item.type === 'symbol' && item.kind === 'operator' && item.value === '∣') fields.push([]);
           else fields.at(-1).push(item);
         }
         // Для соседних m:e Word показывает стандартный вертикальный разделитель.
