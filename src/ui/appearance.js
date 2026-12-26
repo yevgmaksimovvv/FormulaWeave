@@ -100,6 +100,23 @@ export function installFieldAppearance(field) {
     :host([data-fw-face]) .ML__base [data-atom-id]:is(${glyphs}) {
       font-family:KaTeX_Main,"Cambria Math",serif!important;
     }
+    @media (forced-colors:active) {
+      :host .ML__container {
+        --_caret-color:CanvasText;
+        --_placeholder-color:CanvasText;
+        --_selection-color:HighlightText;
+        --_selection-background-color:Highlight;
+      }
+      :host .ML__base {--fw-color:CanvasText}
+      :host .ML__base, :host .ML__base span {color:CanvasText!important}
+      :host .ML__frac-line::after, :host .ML__sqrt-line::before, :host .ML__sqrt-line::after {
+        background:currentColor!important;
+      }
+      :host(:focus) .ML__selection {forced-color-adjust:none;background:Highlight!important}
+      :host(:focus) .ML__base .ML__selected, :host(:focus) .ML__base .ML__selected span {
+        color:HighlightText!important;
+      }
+    }
   `;
   field.shadowRoot.append(sheet);
   return appearance => {

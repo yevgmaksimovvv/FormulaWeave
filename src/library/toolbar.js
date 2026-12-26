@@ -76,7 +76,9 @@ export function installToolbar(editor, format, saveDraft) {
   save.setAttribute('aria-haspopup', 'dialog');
   save.title = 'Сохранить в библиотеке';
   save.onclick = saveDraft;
-  panel.append(toggle, box, save);
+  const note = element('p', 'fw-contrast-note');
+  note.setAttribute('role', 'status');
+  panel.append(toggle, box, save, note);
   // Mouse clicks retain the visual caret. Keyboard focus stays with the
   // selected command. No document-wide keyboard listeners are installed.
   panel.addEventListener('pointerdown', event => {
@@ -110,6 +112,9 @@ export function installToolbar(editor, format, saveDraft) {
     const {color, variant} = format.current(draft);
     setFace(variant, draft.ready);
     setColor(color, draft.ready);
+    const label = colors.find(([,value]) => value === color)?.[0] ?? color;
+    const message = label ? 'Цвет «' + label + '» сохранится. На экране действуют системные цвета.' : '';
+    if (note.textContent !== message) note.textContent = message;
     reset.disabled = !draft.ready || !(color || variant);
     save.disabled = !draft.ready;
   }

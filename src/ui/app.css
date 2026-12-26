@@ -430,9 +430,30 @@ dialog header {gap:8px;margin-bottom:16px}
   .source-line {margin-top:10px}
 }
 @media (forced-colors:active) {
+  :root {--focus:Highlight}
+  .mark path {stroke:CanvasText}
+  .local .icon,#sourceLabel .icon,#status .icon {color:CanvasText}
+  button:enabled .icon,.picker .menu,.structure,.tile .function-name {color:ButtonText}
+  button:disabled .icon {color:GrayText}
   .tile,.export {border:1px solid ButtonText}
-  .structure .slot {stroke:ButtonText;fill:Canvas}
-  .canvas:focus-within {outline:2px solid Highlight}
+  .structure path {stroke:ButtonText}
+  .structure text {fill:ButtonText}
+  .structure .slot,.tile:hover:enabled .structure .slot {stroke:Highlight;fill:Canvas}
+  #navigation button[aria-current="page"] {
+    text-decoration:underline 2px;
+    text-underline-offset:.25em;
+  }
+  .tabs button[aria-selected="true"]::after {
+    height:0;
+    bottom:5px;
+    border-bottom:3px solid Highlight;
+  }
+  .picker {outline:1px solid ButtonText;outline-offset:-1px}
+  .source-line:focus-within {outline:3px solid Highlight;outline-offset:2px}
+  #source {caret-color:FieldText}
+  .canvas:has(math-field:focus-within) {outline:2px solid Highlight}
+  #field.more-left::before,#field.more-right::after {color:CanvasText;background:Canvas}
+  dialog {outline:1px solid CanvasText}
 }
 .tools {display:contents}
 .actions:has(#target option[value=docs]:checked) #copy .icon {display:none}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {freshProfile, run} from './driver.mjs';
 import {appearanceChecks} from './appearance.mjs';
 import {installHost, wordAndLibrary} from './word.mjs';
+import {checkContrast} from './contrast.mjs';
 import {encodeLibrary} from '../../src/library/catalog.js';
 import {parseFormula} from '../../src/core/index.js';
 
@@ -355,3 +356,6 @@ await freshProfile(profile => run(profile, simulatedHost, {virtual:true}));
 
 await freshProfile(profile => run(profile, appearanceChecks));
 await freshProfile(profile => run(profile, wordAndLibrary, {virtual:true, init:installHost}));
+for (const [theme, width] of [['dark',320], ['light',720], ['dark',1200]]) {
+  await freshProfile(profile => run(profile, ui => checkContrast(ui, theme, width)));
+}

@@ -68,10 +68,7 @@
 
 .fw-icon {display:inline-flex;flex:none}
 .fw-appearance button:disabled .fw-swatch {opacity:.42}
-@media (forced-colors:active) {
-  .fw-swatch {forced-color-adjust:none}
-  .fw-appearance button[aria-pressed="true"] {outline:2px solid Highlight;outline-offset:-1px}
-}
+.fw-contrast-note {display:none}
 
 
 #library .titlebar {flex-wrap:wrap}
@@ -186,4 +183,39 @@
   .fw-deleted button {padding-inline:4px}
   .fw-dialog-actions {gap:6px}
   .fw-dialog-actions button,.fw-record-actions button {max-width:100%;white-space:normal}
+}
+
+@media (forced-colors:active) {
+  .fw-preview math,.fw-preview math * {color:CanvasText!important}
+  .fw-query:focus-within,.fw-name input:focus {outline:3px solid Highlight;outline-offset:2px}
+  .fw-appearance {flex-wrap:wrap}
+  .fw-contrast-note:not(:empty) {
+    display:block;
+    order:4;
+    flex:1 0 100%;
+    padding:0 8px;
+    color:CanvasText;
+    font-size:13px;
+  }
+  .fw-faces button[aria-pressed=true] {
+    forced-color-adjust:none;
+    color:HighlightText;
+    background:Highlight;
+    border-color:Highlight;
+  }
+  .fw-swatch {
+    forced-color-adjust:none;
+    outline:1px solid CanvasText;
+  }
+  .fw-swatch .icon.ready {color:white}
+  .fw-colors button[aria-pressed=true] .fw-swatch {
+    box-shadow:none;
+    outline:2px solid Highlight;
+    outline-offset:1px;
+  }
+  .fw-colors button:focus-visible,.fw-faces button:focus-visible {
+    outline:2px dashed Highlight;
+    outline-offset:1px;
+    border-radius:5px;
+  }
 }
