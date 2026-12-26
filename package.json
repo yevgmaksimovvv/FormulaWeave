@@ -16,6 +16,7 @@
     "test:library": "node --test \"tests/library/*.test.js\"",
     "test:library:ui": "node tests/library/browser.mjs",
     "measure:library": "node tests/library/measure.mjs",
+    "test:word-tools-ui": "node tests/word-tools/browser.mjs",
     "test:core": "node --test \"tests/core/*.test.js\""
   },
   "dependencies": {

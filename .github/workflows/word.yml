@@ -33,3 +33,6 @@ jobs:
       - name: Check packaged editor with simulated Word messages
         shell: pwsh
         run: node tests/word/browser.mjs .\word\dist\browser-check\web
+      - name: Check packaged Word tools, keyboard navigation and grouped edits
+        shell: pwsh
+        run: node tests/word-tools/browser.mjs .\word\dist\browser-check\web
