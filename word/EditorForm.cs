@@ -70,7 +70,9 @@ namespace FormulaWeave.Word
     {
         private static bool configuredLoader;
         private readonly WebView2 view;
-        private readonly Bridge bridge;
+        private readonly object application, wordWindow, document;
+        private EditorBridge bridge;
+        private bool active;
         private readonly OfflineSite site;
         private bool navigated;
 
@@ -91,9 +93,13 @@ namespace FormulaWeave.Word
                 "FormulaWeave", "WebView2"); }
         }
 
-        internal EditorForm(Bridge bridge)
+        internal EditorForm(object application, object window)
         {
-            this.bridge = bridge;
+            // Bind before the asynchronous WebView startup. Another Word
+            // window may become active while its controller is starting.
+            this.application = application;
+            wordWindow = window;
+            document = ((dynamic)window).Document;
             site = new OfflineSite(Path.Combine(PrepareLoader(), "web"));
             Text = "FormulaWeave";
             StartPosition = FormStartPosition.CenterParent;
@@ -110,6 +116,39 @@ namespace FormulaWeave.Word
             };
             Controls.Add(view);
             Shown += Initialize;
+            Activated += delegate { active = true; };
+            Deactivate += delegate { active = false; ResetTools(); };
+            VisibleChanged += delegate { if (!Visible) ResetTools(); };
+            Resize += delegate { if (WindowState == FormWindowState.Minimized) ResetTools(); };
+        }
+
+        private bool CurrentPage(CoreWebView2 core)
+        {
+            return !IsDisposed && !Disposing && Visible && WindowState != FormWindowState.Minimized &&
+                !view.IsDisposed && Object.ReferenceEquals(view.CoreWebView2, core) && core.Source == OfflineSite.Entry;
+        }
+
+        private void ResetTools()
+        {
+            if (bridge == null) return;
+            bridge.ResetTools();
+            try
+            {
+                if (!Disposing && !IsDisposed && !view.IsDisposed && view.CoreWebView2 != null &&
+                    view.CoreWebView2.Source == OfflineSite.Entry)
+                    view.CoreWebView2.PostWebMessageAsJson("{\"action\":\"tools.invalidated\"}");
+            }
+            catch (Exception error) { HostTrace.Record("tools-reset", error); }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && bridge != null)
+            {
+                bridge.Dispose();
+                bridge = null;
+            }
+            base.Dispose(disposing);
         }
 
         private async void Initialize(object sender, EventArgs args)
@@ -148,6 +187,9 @@ namespace FormulaWeave.Word
                 {
                     e.State = CoreWebView2PermissionState.Deny;
                 };
+                bridge = new EditorBridge(application, core, document, wordWindow,
+                    delegate { return active && CurrentPage(core); });
+                core.ProcessFailed += delegate { if (bridge != null) bridge.Dispose(); };
                 core.WebMessageReceived += Message;
                 core.Navigate(OfflineSite.Entry);
                 HostTrace.Record("navigation-started");
@@ -179,10 +221,11 @@ namespace FormulaWeave.Word
             HostTrace.Record("web-message");
             try
             {
-                var core = (CoreWebView2)sender;
-                if (e.Source != OfflineSite.Entry || core.Source != OfflineSite.Entry) return;
-                string result = bridge.Dispatch(e.WebMessageAsJson);
-                if (!IsDisposed && !Disposing && core.Source == OfflineSite.Entry) core.PostWebMessageAsJson(result);
+                var core = view.CoreWebView2;
+                if (bridge == null || core == null || !Object.ReferenceEquals(sender, core) ||
+                    e.Source != OfflineSite.Entry || !CurrentPage(core)) return;
+                string result = bridge.Dispatch(sender, e.Source, core.Source, e.WebMessageAsJson);
+                if (result != null && CurrentPage(core)) core.PostWebMessageAsJson(result);
             }
             // A close or a renderer failure can race with the Word call. Do not
             // retry the write or propagate a dead WebView exception into Office.

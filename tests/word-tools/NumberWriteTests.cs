@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace FormulaWeave.Word
+{
+    internal static partial class Tests
+    {
+        // A field occupies native positions for begin, code, separator,
+        // visible result and end. Reflow all positions on every mutation.
+        internal sealed class PageField
+        {
+            private readonly Labels owner;
+            internal string Mark, CodeText, Value;
+            internal int At, Updates;
+            internal int End { get { return At + CodeText.Length + Value.Length + 3; } }
+            public bool Locked { get; set; }
+            public int Type { get; private set; }
+            public WriteSpan Code { get { return owner.Range(At + 1, At + 1 + CodeText.Length); } }
+            public WriteSpan Result { get { return owner.Range(End - Value.Length - 1, End - 1); } }
+            internal PageField(Labels page, int type, string code, string value)
+            {
+                owner = page; Type = type; CodeText = code; Value = value;
+            }
+
+            public void Update()
+            {
+                Updates++;
+                if (Type == 3 && (owner.Sequence.Mark == null ||
+                    !CodeText.Contains(owner.Sequence.Mark))) owner.OrphanUpdates++;
+                Value = Type == 12 ? "1" : owner.Sequence.Value;
+                owner.Event(this == owner.Created ? "compute" : Type == 12 ? "sequence" : "reference");
+            }
+        }
+
+        internal sealed class PageFields
+        {
+            private readonly Labels owner;
+            internal PageFields(Labels page) { owner = page; }
+            public int Count { get { return owner.Order.Count; } }
+            public PageField this[int index] { get { return owner.Order[index - 1]; } }
+            public PageField Add(WriteSpan point, int type, string instruction, bool preserve)
+            {
+                owner.Adds++;
+                if (point.Information[46]) owner.UnsafeAdds++;
+                Assert(point.Start == point.End && point.Start == owner.Position + 2 && type == -1 && !preserve &&
+                    owner.Read(owner.Range(point.Start - 1, point.End + 1)) == "()", "Точка вставки поля.");
+                var next = new PageField(owner, owner.IsNumber ? 12 : 3, " " + instruction + " ",
+                    owner.Automatic ? (owner.IsNumber ? "1" : owner.Sequence.Value) : "");
+                owner.Created = next;
+                if (owner.IsNumber) owner.Sequence = next;
+                else owner.Link = next;
+                owner.Event("add");
+                return next;
+            }
+        }
+
+        internal sealed class PageMarks
+        {
+            private readonly Labels owner;
+            internal PageMarks(Labels page) { owner = page; }
+            private IEnumerable<PageField> All { get { return owner.Order.Where(f => f.Mark != null); } }
+            public int Count { get { return All.Count(); } }
+            public bool Exists(string name) { return All.Any(f => f.Mark == name); }
+            private object Mark(PageField f) { return new { Name = f.Mark, Range = owner.Range(f.At, f.End) }; }
+            public object this[int n] { get { return Mark(All.ElementAt(n - 1)); } }
+            public object this[string name] { get { return Mark(All.Single(f => f.Mark == name)); } }
+            public void Add(string name, WriteSpan span)
+            {
+                owner.MarksAdded++;
+                Assert(!Exists(name) && span.Start == owner.Created.At && span.End == owner.Created.End,
+                    "Область назначения закладки.");
+                owner.Created.Mark = name;
+                owner.Event("bookmark");
+            }
+        }
+
+        internal sealed partial class Labels : WritePage
+        {
+            internal readonly List<PageField> Order = new List<PageField>();
+            internal readonly List<string> Calls = new List<string>();
+            internal readonly bool IsNumber, Forward;
+            internal readonly int Position;
+            internal bool Brackets, Automatic;
+            internal int Shape, Adds, MarksAdded, UnsafeAdds, OrphanUpdates;
+            internal string Top = "u", Context = "См.";
+            internal PageField Sequence, Link, Other, Created;
+            internal Action<string> Interrupt;
+            private int start;
+            private string raw, xml;
+            internal override string Raw { get { return raw; } }
+            public override object Fields { get { return new PageFields(this); } }
+            public override object Bookmarks { get { return new PageMarks(this); } }
+            public override object OMaths { get { return new One(RatioAt(start, 1, 1, Shape, false, Below)); } }
+
+            internal Labels(string operation, string digits = "9")
+            {
+                Below = operation == "below";
+                IsNumber = operation == "number" || Below;
+                Forward = operation == "forward";
+                if (!IsNumber)
+                {
+                    Sequence = new PageField(this, 12, " SEQ FormulaWeave ", digits) { Mark = "FWEqu" + BatchRules.Ticket() };
+                    if (operation == "update")
+                    {
+                        string instruction = " REF " + Sequence.Mark + " \\h ";
+                        Link = new PageField(this, 3, instruction, digits) { Mark = "FWRef" + BatchRules.Ticket() };
+                        Other = new PageField(this, 3, instruction, digits);
+                    }
+                }
+                Layout();
+                Position = IsNumber ? start + 3 : Forward ? Context.Length : Raw.Length - 1;
+                Select(IsNumber ? start : Position, Position);
+            }
+
+            private void AddLabel(StringBuilder story, StringBuilder body, PageField field, bool pending)
+            {
+                if (!pending && field == null) return;
+                string open = Below ? "(" : " (";
+                story.Append(open);
+                body.Append(Text(open));
+                if (field != null)
+                {
+                    Order.Add(field);
+                    field.At = story.Length;
+                    story.Append('\u0013').Append(field.CodeText).Append('\u0014').Append(field.Value).Append('\u0015');
+                    if (field.Mark != null) body.Append("<w:bookmarkStart w:id=\"" + Order.Count +
+                        "\" w:name=\"" + field.Mark + "\"/>");
+                    body.Append("<w:fldSimple w:instr=\"" + field.CodeText + "\">" + Text(field.Value) + "</w:fldSimple>");
+                    if (field.Mark != null) body.Append("<w:bookmarkEnd w:id=\"" + Order.Count + "\"/>");
+                }
+                story.Append(')');
+                body.Append(Text(")"));
+            }
+
+            private void Layout()
+            {
+                Order.Clear();
+                if (Below) { DisplayLayout(); return; }
+                var story = new StringBuilder(Context);
+                var body = new StringBuilder(Text(Context));
+                if (Forward) AddLabel(story, body, Link, Brackets);
+                story.Append(' ');
+                start = story.Length;
+                story.Append(Top).Append("/T");
+                body.Append(Text(" ")).Append(Ratio(Top));
+                AddLabel(story, body, Sequence, IsNumber && Brackets);
+                story.Append('.');
+                body.Append(Text("."));
+                if (!Forward && !IsNumber) AddLabel(story, body, Link, Brackets);
+                AddLabel(story, body, Other, false);
+                raw = story.Append('\r').ToString();
+                xml = Flat(Paragraph(body.ToString()));
+            }
+
+            internal override string Xml(WriteSpan span)
+            {
+                return span.Start == start && span.End == start + 3 ? Flat(Paragraph(Ratio(Top))) : xml;
+            }
+            internal override string Read(WriteSpan span)
+            {
+                return Regex.Replace(base.Read(span), "\u0013[^\u0014]*\u0014|\u0015", "");
+            }
+            internal override One Inside(WriteSpan span)
+            {
+                return new One(Order.SingleOrDefault(f => f.At == span.Start && f.End == span.End));
+            }
+            internal override void Insert(WriteSpan span, string package)
+            {
+                Assert(span.Start == Position && span.Start == span.End && package.Contains("> ()<"), "Вставка скобок.");
+                Brackets = true;
+                Event("suffix");
+            }
+            internal void Event(string action)
+            {
+                Assert(UndoRecord.IsRecordingCustomRecord, "Изменение поля вне группы.");
+                Calls.Add(action);
+                Layout();
+                if (Interrupt != null) Interrupt(action);
+                Layout();
+            }
+        }
+
+        private static void RunLabels(Labels page, string operation, bool ok)
+        {
+            var client = new Client(page);
+            string action = operation == "forward" ? "reference" : operation == "below" ? "number" : operation;
+            var scan = client.Scan();
+            var info = Dict(scan["numbering"]);
+            string key = action == "reference" ? "linkError" : action == "number" ? "addError" : "updateError";
+            Assert((string)info[key] == "", "Операция недоступна на исходной модели.");
+            var command = new Dictionary<string, object> { { "token", scan["token"] } };
+            if (action == "reference") command.Add("target", "m1");
+            var result = client.Post(action, command, ok);
+            if (!ok) Assert((string)result["error"] == WordRecord.Unknown, "Предупреждение о частичной записи.");
+            client.Post(action, command, false);
+            Assert(page.OrphanUpdates == 0 && page.UnsafeAdds == 0 && (page.Other == null || page.Other.Updates == 0),
+                "Вызов для чужого поля, недоступной области или потерянной цели.");
+            page.CheckRecord();
+        }
+
+        private static void TestNumberWrites()
+        {
+            foreach (string old in new[] { "9", "83", "000004" })
+            foreach (string change in new[] { "", "move", "remove", "rename", "lock", "control", "formula", "noBar" })
+            {
+                var page = new Labels("update", old);
+                page.Interrupt = step => {
+                    if (step != "sequence") return;
+                    if (change == "move") { page.Other.Mark = page.Link.Mark; page.Link.Mark = null; }
+                    if (change == "remove") page.Sequence.Mark = null;
+                    if (change == "rename") page.Sequence.Mark = "FWEqu" + BatchRules.Ticket();
+                    if (change == "lock") page.Link.Locked = true;
+                    if (change == "control") page.ControlAt = page.Link.At;
+                    if (change == "formula") page.Top = "v";
+                    if (change == "noBar") page.Shape = 3;
+                };
+                RunLabels(page, "update", change == "");
+                Assert(page.Sequence.Value == "1" && page.Sequence.Updates == 1 && page.Other.Value == old &&
+                    page.Link.Updates == (change == "" ? 1 : 0) && page.Link.Value == (change == "" ? "1" : old),
+                    "Недопустимый вызов REF.Update при изменении " + change);
+            }
+
+            foreach (string operation in new[] { "number", "reference", "forward", "below" })
+            {
+                foreach (string old in new[] { "1", "9", "123", "000003" })
+                foreach (bool automatic in new[] { true, false })
+                {
+                    var page = new Labels(operation, old) { Automatic = automatic };
+                    RunLabels(page, operation, true);
+                    Assert(page.Sequence.Value == "1" && page.Created.Value == "1" && page.MarksAdded == 1 &&
+                        page.Adds == 1 && page.Created.Updates == (!page.IsNumber && old != "1" ? 2 : 1),
+                        "Штатная вставка и пересчёт с учётом длины поля.");
+                }
+                foreach (string step in new[] { "suffix", "add", "compute" })
+                foreach (string change in new[] { "control", "formula", "target", "shape", "context", "protection" })
+                {
+                    var page = new Labels(operation);
+                    page.Interrupt = action => {
+                        if (action != step) return;
+                        if (change == "control") page.ControlAt = page.Position + 2;
+                        if (change == "formula") page.Top = "w";
+                        if (change == "target" && !page.IsNumber) page.Sequence.Mark = null;
+                        if (change == "shape" || (change == "target" && page.IsNumber)) page.Shape = 3;
+                        if (change == "context") page.Context = "Рис";
+                        if (change == "protection") page.ProtectionType = 3;
+                    };
+                    RunLabels(page, operation, false);
+                    Assert(page.Calls.Last() == step && page.MarksAdded == 0 &&
+                        page.Adds == (step == "suffix" ? 0 : 1) &&
+                        (page.Created == null || page.Created.Updates == (step == "compute" ? 1 : 0)),
+                        "После изменения " + change + " на шаге " + step + " вызвана следующая операция.");
+                }
+            }
+        }
+    }
+}

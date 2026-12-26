@@ -58,6 +58,12 @@ namespace FormulaWeave.Word
         }
     }
 
+    internal interface IDocsSession
+    {
+        Target CaptureDocs(bool paste, Target expected);
+        bool InsertDocs(Target target, string package, Func<bool> current);
+    }
+
     internal interface IWordSession
     {
         Target Capture();
@@ -68,8 +74,13 @@ namespace FormulaWeave.Word
     {
         private const string UndoName = "FormulaWeave";
         private readonly dynamic app;
+        private readonly Func<bool> editorActive;
 
-        internal WordSession(object application) { app = application; }
+        internal WordSession(object application, Func<bool> editorActive = null)
+        {
+            app = application;
+            this.editorActive = editorActive;
+        }
 
         private static string Digest(string text)
         {
@@ -79,31 +90,42 @@ namespace FormulaWeave.Word
 
         private static string Appearance(dynamic range)
         {
-            dynamic font = range.Font;
-            string value = String.Join("\u001F", new object[] { font.Name, font.Size, font.Color, font.Bold,
-                font.Italic, font.Underline, range.HighlightColorIndex });
-            return Digest(value);
+            return BatchState.Appearance((object)range);
         }
 
         private static bool SafeRange(dynamic range)
         {
             // wdInFieldCode, wdInFieldResult, wdInContentControl
-            return !(bool)range.Information[44] && !(bool)range.Information[45] && !(bool)range.Information[46] &&
+            return (int)range.Font.Hidden == 0 &&
+                !(bool)range.Information[44] && !(bool)range.Information[45] && !(bool)range.Information[46] &&
                 (int)range.Fields.Count == 0 && (int)range.ContentControls.Count == 0 &&
                 (int)range.Revisions.Count == 0 && (int)range.InlineShapes.Count == 0 &&
                 (int)range.Hyperlinks.Count == 0 && (int)range.Comments.Count == 0 &&
                 (int)range.Bookmarks.Count == 0;
         }
 
-        public Target Capture() { return Capture(false, false, null); }
+        public Target Capture()
+        {
+            if ((bool)app.UndoRecord.IsRecordingCustomRecord)
+                return Target.Unsupported("Word уже записывает другое действие. Повторите после его завершения.");
+            return Capture(false, false, null);
+        }
 
         public Target CaptureDocs(bool paste, Target expected)
         {
+            if ((bool)app.UndoRecord.IsRecordingCustomRecord) return Target.Unsupported();
             return Capture(true, paste, expected);
+        }
+
+        private string ReadXml(object range)
+        {
+            if (editorActive != null && !editorActive()) throw new UserError(Bridge.Changed);
+            return WordRecord.ReadXml((object)app, range);
         }
 
         private Target Capture(bool docs, bool paste, Target expected, Action<object, int, int> readStructure = null)
         {
+            if (editorActive != null && !editorActive()) throw new UserError(Bridge.Changed);
             if ((int)app.Documents.Count == 0) return Target.Unsupported("Откройте редактируемый документ в Word.");
             dynamic doc = app.ActiveDocument;
             dynamic window = app.ActiveWindow;
@@ -147,7 +169,7 @@ namespace FormulaWeave.Word
                 if (to - from > EquationXml.Limit) return Target.Unsupported("Слишком большое уравнение для редактора.");
                 kind = "equation";
                 if (readStructure != null) readStructure((object)equation, from, to);
-                value = EquationXml.Extract((string)range.WordOpenXML);
+                value = EquationXml.Extract(ReadXml((object)range));
             }
             else if (start == end) kind = "caret";
             else
@@ -160,11 +182,11 @@ namespace FormulaWeave.Word
             }
             if (!SafeRange((object)range))
                 return Target.Unsupported("В выбранной области есть поля, ссылки или служебные элементы Word. Выберите другой фрагмент.");
-            // Never retain or transmit the main story. Keep its digest separate
-            // from Saved so a dirty flag alone cannot trigger an unrelated Undo.
+            // Never retain or transmit the main story. Compare the digest
+            // independently of the Saved flag.
             var snapshot = new Target(doc, window, start, end, from, to, length, kind, value, Digest((string)doc.Content.Text),
                 Appearance((object)range), (bool)doc.Saved, type,
-                kind == "text" ? Digest(EquationXml.SelectionFormatting((string)range.WordOpenXML)) : null);
+                kind == "text" ? Digest(EquationXml.SelectionFormatting(ReadXml((object)range))) : null);
             // Сериализация WordOpenXML может допустить повторный вход в Word.
             // Старый Range остаётся живым и сам по себе не подтверждает выбор.
             if (!SelectionCurrent(snapshot)) throw new UserError(Bridge.Changed);
@@ -173,7 +195,7 @@ namespace FormulaWeave.Word
 
         private bool Active(Target target)
         {
-            return (int)app.Documents.Count != 0 &&
+            return (editorActive == null || editorActive()) && (int)app.Documents.Count != 0 &&
                 Object.ReferenceEquals((object)app.ActiveDocument, target.Document) &&
                 Object.ReferenceEquals((object)app.ActiveWindow, target.Window);
         }
@@ -198,16 +220,10 @@ namespace FormulaWeave.Word
                 SafeRange((object)live) && Active(target);
         }
 
-        private static bool OwnRecord(dynamic record)
-        {
-            return (bool)record.IsRecordingCustomRecord && (int)record.CustomRecordLevel == 1 &&
-                (string)record.CustomRecordName == UndoName;
-        }
-
         // Между StartCustomRecord и InsertXML Word может обработать другое
         // событие. Не читаем здесь WordOpenXML, поскольку его получение
         // в Word способно закрыть только что открытую запись.
-        private bool ReadyToInsert(Target target, object destination, object record, string expectedStructure)
+        private bool ReadyToInsert(Target target, object destination, string expectedStructure)
         {
             if (!Active(target)) return false;
             dynamic doc = target.Document, window = target.Window, writeRange = destination;
@@ -232,43 +248,32 @@ namespace FormulaWeave.Word
                 !SafeRange((object)current) || Appearance((object)current) != target.Appearance ||
                 Digest((string)doc.Content.Text) != target.Stamp) return false;
             if (!Active(target) || (int)writeRange.Start != target.Start || (int)writeRange.End != target.End) return false;
-            return SelectionCurrent(target) && OwnRecord(record);
+            return SelectionCurrent(target);
         }
 
         // Check the original coordinates without relying on selection, which
         // can fail immediately after a successful InsertXML. A style-only edit
         // leaves both main-story text and length unchanged.
-        private static bool OriginalIntact(Target target)
+        private bool OriginalIntact(Target target)
         {
-            dynamic doc = target.Document;
-            if ((int)doc.Content.End != target.Length || Digest((string)doc.Content.Text) != target.Stamp) return false;
-            dynamic range = doc.Range(target.Start, target.End);
-            int count = (int)range.OMaths.Count;
-            if (target.Kind != "equation") return count == 0;
-            if (count != 1) return false;
-            dynamic math = range.OMaths[1].Range;
-            return (int)math.Start == target.Start && (int)math.End == target.End &&
-                EquationXml.Extract((string)math.WordOpenXML) == target.Value;
-        }
-
-        private UserError AfterFailure(Target target, object record, Exception cause)
-        {
-            const string unknown = "Не удалось подтвердить вставку или восстановление исходного содержимого. Проверьте документ в Word.";
             try
             {
-                if (!Object.ReferenceEquals((object)app.ActiveDocument, target.Document) ||
-                    !Object.ReferenceEquals((object)app.ActiveWindow, target.Window) ||
-                    (bool)((dynamic)record).IsRecordingCustomRecord)
-                    return new UserError(unknown, cause);
-                // No change means no record of our own. Do not consume the
-                // user's preceding Undo, even if Word changed its Saved flag.
-                if (OriginalIntact(target))
-                    return new UserError("Word не подтвердил вставку. Исходное содержимое осталось на месте.", cause);
-                if (!(bool)((dynamic)target.Document).Undo(1) || !OriginalIntact(target))
-                    return new UserError(unknown, cause);
-                return new UserError("Word не подтвердил вставку. Изменение отменено, исходное содержимое восстановлено.", cause);
+                if (!Active(target) || (bool)app.UndoRecord.IsRecordingCustomRecord) return false;
+                dynamic doc = target.Document;
+                if ((int)doc.Content.End != target.Length || Digest((string)doc.Content.Text) != target.Stamp) return false;
+                dynamic range = doc.Range(target.Start, target.End);
+                if (!SafeRange((object)range) || Appearance((object)range) != target.Appearance) return false;
+                int count = (int)range.OMaths.Count;
+                if (target.Kind == "caret") return count == 0;
+                if (target.Kind == "text")
+                    return count == 0 && (string)range.Text == target.Value &&
+                        Digest(EquationXml.SelectionFormatting(ReadXml((object)range))) == target.Formatting && Active(target);
+                if (count != 1) return false;
+                dynamic math = range.OMaths[1].Range;
+                return (int)math.Start == target.Start && (int)math.End == target.End &&
+                    EquationXml.Extract(ReadXml((object)math)) == target.Value && Active(target);
             }
-            catch (Exception error) { return new UserError(unknown, error); }
+            catch (Exception) { return false; }
         }
 
         public Target Insert(Target target, string package)
@@ -289,9 +294,7 @@ namespace FormulaWeave.Word
             normalized = false;
             string requested = EquationXml.Extract(package);
             string expected = EquationXml.ContentKey(requested);
-            dynamic undo = app.UndoRecord;
-            if ((bool)undo.IsRecordingCustomRecord)
-                throw new UserError("Word уже записывает другое действие. Повторите вставку позже.");
+            var group = new WordRecord((object)app.UndoRecord, UndoName);
             // Снимки структуры нужны только перед заменой существующего
             // уравнения. Чтение выделения, копирование и вставка в пустую
             // точку не обходят коллекции функций.
@@ -304,47 +307,50 @@ namespace FormulaWeave.Word
                 throw new UserError(Bridge.Changed);
             dynamic doc = target.Document;
             dynamic range = doc.Range(target.Start, target.End);
-            bool attempted = false;
-            undo.StartCustomRecord(UndoName);
             try
             {
-                Target result;
-                try
-                {
-                    if (!ReadyToInsert(target, (object)range, (object)undo, structure) || current != null && !current())
+                int end = 0;
+                string stamp = null;
+                group.Execute(delegate {
+                    if (!ReadyToInsert(target, (object)range, structure) || current != null && !current())
                         throw new UserError(Bridge.Changed);
-                    attempted = true;
+                    group.BeforeWrite();
                     range.InsertXML(package);
-                    // InsertXML collapses its range. Recompute the inserted span,
-                    // without selecting a neighbouring formula in the paragraph.
-                    int end = target.End + (int)doc.Content.End - target.Length;
+                    group.RequireOwned();
+                    if (!Active(target)) throw new UserError(WordRecord.Unknown);
+                    // The insertion range collapses. Resolve the new span from
+                    // the main story and verify it before moving the selection.
+                    end = target.End + (int)doc.Content.End - target.Length;
                     if (end <= target.Start) throw new InvalidOperationException();
                     dynamic inserted = doc.Range(target.Start, end);
                     if ((int)inserted.OMaths.Count != 1) throw new InvalidOperationException();
-                    inserted.OMaths[1].Range.Select();
-                    result = Capture(current != null, true, target);
-                    if (result.Kind != "equation" || result.Start != target.Start || result.End != end ||
-                        !Object.ReferenceEquals(target.Document, result.Document) ||
-                        !Object.ReferenceEquals(target.Window, result.Window))
+                    dynamic equation = inserted.OMaths[1].Range;
+                    if ((int)equation.Start != target.Start || (int)equation.End != end || !Active(target))
                         throw new InvalidOperationException();
-                    string actual = EquationXml.ContentKey(result.Value);
-                    if (actual != expected)
-                    {
-                        if (!expected.Contains("∗") || EquationXml.ContentKey(requested, true) != actual)
-                            throw new InvalidOperationException();
-                        normalized = true;
-                    }
-                }
-                finally
+                    group.RequireOwned();
+                    equation.Select();
+                    stamp = Digest((string)doc.Content.Text);
+                });
+
+                if (!Active(target) || current != null && !current()) throw new UserError(WordRecord.Unknown);
+                Target result = Capture(current != null, true, target);
+                if (result.Kind != "equation" || result.Start != target.Start || result.End != end ||
+                    result.Stamp != stamp || !Object.ReferenceEquals(target.Document, result.Document) ||
+                    !Object.ReferenceEquals(target.Window, result.Window))
+                    throw new InvalidOperationException();
+                string actual = EquationXml.ContentKey(result.Value);
+                if (actual != expected)
                 {
-                    if (OwnRecord((object)undo)) undo.EndCustomRecord();
+                    if (!expected.Contains("∗") || EquationXml.ContentKey(requested, true) != actual)
+                        throw new InvalidOperationException();
+                    normalized = true;
                 }
                 return result;
             }
             catch (Exception cause)
             {
-                if (!attempted) throw;
-                throw AfterFailure(target, (object)undo, cause);
+                if (!group.Attempted) throw;
+                throw new UserError(group.Ended && OriginalIntact(target) ? WordRecord.Unchanged : WordRecord.Unknown, cause);
             }
         }
     }
@@ -357,7 +363,25 @@ namespace FormulaWeave.Word
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { RecursionLimit = 4, MaxJsonLength = 2 * 1024 * 1024 };
         private Target current;
 
-        internal Bridge(IWordSession session) { this.session = session; }
+        private readonly Action beforeInsert, rebind;
+        private readonly Func<bool> active;
+
+        internal Bridge(IWordSession session, Action beforeInsert = null, Action rebind = null, Func<bool> active = null)
+        {
+            this.session = session;
+            this.beforeInsert = beforeInsert;
+            this.rebind = rebind;
+            this.active = active;
+        }
+
+        private void RequireActive()
+        {
+            if (active == null || active()) return;
+            Reset();
+            throw new UserError("Активируйте редактор и нажмите «Получить из Word» для текущего документа.");
+        }
+
+        internal void Reset() { current = null; }
 
         private static string Field(Dictionary<string, object> request, string name)
         {
@@ -369,6 +393,7 @@ namespace FormulaWeave.Word
 
         private string Success(string id, Target target)
         {
+            RequireActive();
             var response = new Dictionary<string, object> {
                 {"id", id}, {"ok", true}, {"token", target.Token}, {"kind", target.Kind}
             };
@@ -393,10 +418,16 @@ namespace FormulaWeave.Word
                 if (action == "selection")
                 {
                     current = null;
-                    if (request.Count != 2) throw new UserError(Invalid);
+                    object explicitRequest;
+                    bool refresh = request.TryGetValue("refresh", out explicitRequest);
+                    if (request.Count != (refresh ? 3 : 2) || refresh && !Object.Equals(explicitRequest, true))
+                        throw new UserError(Invalid);
+                    if (refresh && rebind != null) rebind();
+                    RequireActive();
                     return Success(id, session.Capture());
                 }
                 if (action != "insert") throw new UserError("Команда не поддерживается надстройкой Word.");
+                RequireActive();
                 object flag;
                 bool hasFlag = request.TryGetValue("replaceText", out flag);
                 if (request.Count != (hasFlag ? 5 : 4) || (hasFlag && !(flag is bool))) throw new UserError(Invalid);
@@ -408,6 +439,8 @@ namespace FormulaWeave.Word
                     throw new UserError("Подтвердите замену выделенного текста формулой.");
                 string package = EquationXml.Package(Field(request, "omml"));
                 current = null; // consume before COM can re-enter the message pump
+                RequireActive();
+                if (beforeInsert != null) beforeInsert();
                 return Success(id, session.Insert(target, package));
             }
             catch (UserError e) { return json.Serialize(new { id = id, ok = false, error = e.Message }); }

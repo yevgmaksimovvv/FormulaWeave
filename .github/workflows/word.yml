@@ -19,14 +19,20 @@ jobs:
       - run: node -e "if (parseInt(process.versions.node, 10) < 22) throw new Error('Требуется Node.js 22 или новее')"
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test editor model and Word client
-        run: node --test "tests/ui/*.test.js" "tests/word/*.test.js"
+        run: node --test "tests/ui/*.test.js" "tests/word/*.test.js" "tests/word-tools/*.test.js"
       - run: npm run build
-      - name: Check Release DLL, embedded Docs converter and rollback without Office
+      - name: Check Release DLL, embedded Docs converter and undo history without Office
         shell: pwsh
         run: |
           $package = .\word\Build.ps1 -WebRoot .\dist -Name browser-check
           .\tests\word\Run.ps1 -Offline -ReleasePackage $package
+      - name: Check numbering, references, grouped edits and isolated editor messages
+        shell: pwsh
+        run: .\tests\word-tools\Run.ps1
       - run: npx --no-install playwright install chromium --only-shell
       - name: Check packaged editor with simulated Word messages
         shell: pwsh
         run: node tests/word/browser.mjs .\word\dist\browser-check\web
+      - name: Check packaged Word tools, keyboard navigation and grouped edits
+        shell: pwsh
+        run: node tests/word-tools/browser.mjs .\word\dist\browser-check\web

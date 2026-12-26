@@ -1,0 +1,97 @@
+using System;
+
+namespace FormulaWeave.Word
+{
+    // One dispatcher for the visible editor. The in-private converter has its
+    // own protocol and never receives this object. A reentrant message cannot
+    // open another path to Word while a native command is in progress.
+    internal sealed class EditorBridge : IDisposable
+    {
+        private readonly object owner, application;
+        private readonly Func<bool> active;
+        private readonly Bridge editor;
+        private object document, window;
+        private WordTools tools;
+        private bool busy, closed;
+        private long generation, invocation;
+
+        internal EditorBridge(object application, object core, object document, object window,
+            Func<bool> active, IWordSession session = null)
+        {
+            owner = core;
+            this.application = application;
+            this.active = active;
+            editor = new Bridge(session ?? new WordSession(application, Current),
+                delegate { tools.Reset(); }, Rebind, Current);
+            Bind(document, window);
+        }
+
+        private void Bind(object doc, object view)
+        {
+            document = doc;
+            window = view;
+            tools = new WordTools(application, owner, document, window, Ready, editor.Reset);
+        }
+
+        private bool Ready()
+        {
+            return !closed && busy && invocation == generation && active();
+        }
+
+        private bool Current()
+        {
+            dynamic app = application;
+            return Ready() && (int)app.Documents.Count > 0 &&
+                Object.ReferenceEquals(document, (object)app.ActiveDocument) &&
+                Object.ReferenceEquals(window, (object)app.ActiveWindow) &&
+                Object.ReferenceEquals(document, (object)((dynamic)window).Document) && Ready();
+        }
+
+        // Only an explicit refresh in the editor or tools panel can switch the binding.
+        // Automatic initial selection must still match the opening window.
+        private void Rebind()
+        {
+            dynamic app = application;
+            if (!Ready() || (int)app.Documents.Count == 0) throw new UserError(Bridge.Changed);
+            object view = app.ActiveWindow, doc = app.ActiveDocument;
+            if (!Object.ReferenceEquals(doc, (object)((dynamic)view).Document) || !Ready())
+                throw new UserError(Bridge.Changed);
+            if (Object.ReferenceEquals(window, view) && Object.ReferenceEquals(document, doc)) return;
+            tools.Reset();
+            editor.Reset();
+            Bind(doc, view);
+        }
+
+        internal void ResetTools()
+        {
+            generation++;
+            tools.Reset();
+            editor.Reset();
+        }
+
+        internal string Dispatch(object sender, string source, string activeSource, string message)
+        {
+            if (closed || busy || !Object.ReferenceEquals(sender, owner) ||
+                source != WordTools.Page || activeSource != WordTools.Page) return null;
+            busy = true;
+            invocation = ++generation;
+            try
+            {
+                if (!Ready()) ResetTools();
+                string response = tools.Dispatch(sender, source, activeSource, message, delegate {
+                    Rebind();
+                    return tools;
+                });
+                if (response == null && !closed) response = editor.Dispatch(message);
+                return closed ? null : response;
+            }
+            finally { busy = false; }
+        }
+
+        public void Dispose()
+        {
+            closed = true;
+            ResetTools();
+        }
+    }
+}

@@ -26,8 +26,10 @@ namespace FormulaWeave.Tests
     public sealed class FakeWindow
     {
         public FakeSelection Selection;
+        public readonly FakeDocument Document;
         public FakeWindow(FakeDocument document)
         {
+            Document = document;
             document.Window = this;
             Selection = new FakeSelection { Range = document.Range(5, 5) };
         }
@@ -44,55 +46,74 @@ namespace FormulaWeave.Tests
         public int Starts, Ends;
         public bool IsRecordingCustomRecord;
         public string CustomRecordName;
-        public Action OnStart;
-        public int CustomRecordLevel { get { return IsRecordingCustomRecord ? 1 : 0; } }
+        public Action OnStart, OnEnd;
+        public int CustomRecordLevel { get; set; }
         public void StartCustomRecord(string name)
         {
             Starts++;
             CustomRecordName = name;
+            CustomRecordLevel = 1;
             IsRecordingCustomRecord = true;
             if (OnStart != null) OnStart();
         }
-        public void EndCustomRecord() { Ends++; IsRecordingCustomRecord = false; CustomRecordName = null; }
+        public void EndCustomRecord()
+        {
+            Ends++;
+            IsRecordingCustomRecord = false;
+            CustomRecordName = null;
+            CustomRecordLevel = 0;
+            if (OnEnd != null) OnEnd();
+        }
     }
+
+    public sealed class FakeParagraphFormat { public int Alignment; }
 
     public sealed class FakeFont
     {
         public string Name = "Cambria Math";
-        public int Size = 11, Color, Bold, Italic, Underline;
+        public int Size = 11, Color, Bold, Italic, Underline, Hidden;
+        public int StrikeThrough, DoubleStrikeThrough, Subscript, Superscript, SmallCaps, AllCaps;
     }
 
     public sealed class FakeDocument
     {
         public FakeWindow Window;
         public string Text = "Head | Tail\r", Package, Failure;
-        private readonly Stack<Action> history = new Stack<Action>();
+        private readonly Stack<Action> history = new Stack<Action>(), future = new Stack<Action>();
         public int HistoryDepth { get { return history.Count; } }
         public bool RefuseUndo, IgnoreUndo, FailNextCapture;
-        public Action OnReadXml;
+        public Action OnReadXml, OnWrite;
         public Func<FakeFunctions> NativeFunctions;
         public int StructureReads;
         public string RunStyle = "reference";
         public FakeFont Font = new FakeFont();
-        public int EquationStart = -1, EquationEnd = -1, Writes, Undos;
+        public int EquationStart = -1, EquationEnd = -1, Writes, Undos, Alignment;
         public bool ReadOnly, TrackRevisions, Saved;
         public int ProtectionType = -1;
         public Collection Special = new Collection();
         public FakeRange Content { get { return Range(0, Text.Length); } }
         public FakeRange Range(int start, int end) { return new FakeRange(this, start, end); }
 
-        public void Record()
+        private Action Snapshot()
         {
             string text = Text, package = Package;
-            int begin = EquationStart, end = EquationEnd;
+            int begin = EquationStart, end = EquationEnd, align = Alignment, color = Font.Color;
             bool saved = Saved;
-            history.Push(delegate {
+            return delegate {
                 Text = text;
                 Package = package;
                 EquationStart = begin;
                 EquationEnd = end;
                 Saved = saved;
-            });
+                Alignment = align;
+                Font.Color = color;
+            };
+        }
+
+        public void Record()
+        {
+            history.Push(Snapshot());
+            future.Clear();
         }
 
         public bool Undo(int steps)
@@ -100,7 +121,19 @@ namespace FormulaWeave.Tests
             Undos++;
             if (steps != 1 || history.Count == 0) throw new InvalidOperationException();
             if (RefuseUndo) return false;
-            if (!IgnoreUndo) history.Pop()();
+            if (!IgnoreUndo)
+            {
+                future.Push(Snapshot());
+                history.Pop()();
+            }
+            return true;
+        }
+
+        public bool Redo(int steps)
+        {
+            if (steps != 1 || future.Count == 0) throw new InvalidOperationException();
+            history.Push(Snapshot());
+            future.Pop()();
             return true;
         }
     }
@@ -152,6 +185,12 @@ namespace FormulaWeave.Tests
                 int type = kind == "f" ? 7 : kind == "sSup" ? 19 : kind == "sSub" ? 17 : 20;
                 var node = new FakeNode { Type = type, Range = doc.Range(start, end) };
                 result.Items.Add(node);
+                if (type == 7)
+                {
+                    var value = child.Elements(EquationXml.M + "fPr").Elements(EquationXml.M + "type").FirstOrDefault();
+                    string style = value == null ? "bar" : (string)value.Attribute(EquationXml.M + "val");
+                    node.Frac.Type = Array.IndexOf(new[] { "bar", "skw", "lin", "noBar" }, style);
+                }
                 if (type == 20) continue;
                 int from = start;
                 foreach (var argument in child.Elements().Where(e => !e.Name.LocalName.EndsWith("Pr")))
@@ -168,9 +207,12 @@ namespace FormulaWeave.Tests
         }
     }
 
+    public sealed class FakeFraction { public int Type; }
+
     public sealed class FakeNode
     {
         public int Type;
+        public readonly FakeFraction Frac = new FakeFraction();
         public FakeRange Range;
         public FakeFunctions Functions;
         public FakeFunctions Fields = new FakeFunctions();
@@ -202,6 +244,7 @@ namespace FormulaWeave.Tests
         public FakeMaths OMaths { get { return new FakeMaths(doc, Start, End); } }
         public FakeFont Font { get { return doc.Font; } }
         public int HighlightColorIndex;
+        public FakeParagraphFormat ParagraphFormat { get { return new FakeParagraphFormat { Alignment = doc.Alignment }; } }
         public string WordOpenXML
         {
             get
@@ -269,6 +312,7 @@ namespace FormulaWeave.Tests
                 doc.EquationEnd = Start + body.Length;
             }
             End = Start;
+            if (doc.OnWrite != null) doc.OnWrite();
             if (doc.Failure == "after") throw new InvalidOperationException("private document information");
         }
     }

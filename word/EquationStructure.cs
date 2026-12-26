@@ -13,13 +13,26 @@ namespace FormulaWeave.Word
         private const int MaxMilliseconds = 2000;
         private readonly StringBuilder key = new StringBuilder();
         private readonly Stopwatch elapsed = Stopwatch.StartNew();
+        private readonly Func<int, int> originalPosition;
         private int remaining = MaxItems;
 
-        internal static string Read(object equation, int start, int end)
+        private EquationStructure(Func<int, int> originalPosition)
         {
-            var shape = new EquationStructure();
+            this.originalPosition = originalPosition;
+        }
+
+        internal static string Read(object equation, int start, int end, Func<int, int> originalPosition = null)
+        {
+            var shape = new EquationStructure(originalPosition);
             shape.Append(equation, start, end, 0);
             return shape.key.ToString();
+        }
+
+        // Validate live bounds in Word coordinates. Only the comparison
+        // accounts for an earlier single-character edit in the same OMath.
+        private int Distance(int end, int start)
+        {
+            return originalPosition == null ? end - start : originalPosition(end) - originalPosition(start);
         }
 
         private void Check(bool allowed)
@@ -43,7 +56,10 @@ namespace FormulaWeave.Word
                 dynamic span = function.Range;
                 int left = (int)span.Start, right = (int)span.End;
                 Check(start <= left && left <= right && right <= end);
-                key.Append(';').Append(type).Append(':').Append(left - start).Append(':').Append(right - start);
+                key.Append(';').Append(type).Append(':').Append(Distance(left, start)).Append(':').Append(Distance(right, start));
+                // Дробь с чертой и без неё может иметь одинаковые аргументы,
+                // позиции и текст Word. Проверяем вид дроби на каждом уровне.
+                if (type == 7) key.Append('#').Append((int)function.Frac.Type);
                 // Текстовые функции могут снова ссылаться на самих себя через Args.
                 if (type == 20 || type == 21 || type == 22) continue;
                 dynamic args = function.Args;
@@ -56,7 +72,7 @@ namespace FormulaWeave.Word
                     dynamic bounds = field.Range;
                     int from = (int)bounds.Start, to = (int)bounds.End;
                     Check(left <= from && from <= to && to <= right && to - from < right - left);
-                    key.Append('(').Append(from - left).Append(':').Append(to - left).Append(')');
+                    key.Append('(').Append(Distance(from, left)).Append(':').Append(Distance(to, left)).Append(')');
                     Append((object)field, from, to, depth + 1);
                 }
             }

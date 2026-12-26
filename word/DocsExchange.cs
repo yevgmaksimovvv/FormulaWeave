@@ -6,12 +6,6 @@ using System.Xml.Linq;
 
 namespace FormulaWeave.Word
 {
-    internal interface IDocsSession
-    {
-        Target CaptureDocs(bool paste, Target expected);
-        bool InsertDocs(Target target, string package, Func<bool> current);
-    }
-
     // На STA Word жива только последняя команда. Она привязана к окну,
     // снимку выделения и версии буфера. У клиента нет команды начать операцию.
     internal sealed class DocsExchange
@@ -305,7 +299,8 @@ namespace FormulaWeave.Word
                     else if (command.Paste)
                     {
                         Status = "Вставка не подтверждена.";
-                        Advice = "Проверьте документ в Word перед повторной попыткой.";
+                        Advice = error is UserError && error.Message == WordRecord.Unchanged ?
+                            WordRecord.Unchanged : WordRecord.Unknown;
                     }
                     else Reject(false, "Проверьте выделение и повторите копирование.", false);
                 }

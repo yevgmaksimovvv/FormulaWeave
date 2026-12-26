@@ -102,6 +102,7 @@ namespace FormulaWeave.Tests
         {
             CheckReads();
             CheckScriptChanges();
+            CheckFractionChanges();
             CheckStructureLimits();
             CheckMathAsterisks();
             CheckCommandFailures();
@@ -295,6 +296,27 @@ namespace FormulaWeave.Tests
             }
         }
 
+        private static void CheckFractionChanges()
+        {
+            foreach (bool nested in new[] { false, true })
+            foreach (string type in new[] { "noBar", "skw", "lin" })
+            {
+                string ratio = "<m:f><m:fPr><m:type m:val=\"bar\"/></m:fPr><m:num>" + Run("q") +
+                    "</m:num><m:den>" + Run("7") + "</m:den></m:f>";
+                string body = nested ? "<m:f><m:num>" + ratio + "</m:num><m:den>" + Run("p") + "</m:den></m:f>" : ratio;
+                var test = new ExchangeCase(true, Wrap(body));
+                var doc = test.App.ActiveDocument;
+                string original = doc.Package;
+                string changed = EquationXml.Package(Wrap(body.Replace("\"bar\"", "\"" + type + "\"")));
+                Check(test.Exchange.Begin(true), "selected fraction");
+                test.App.UndoRecord.OnStart = delegate { doc.Record(); doc.Package = changed; };
+                test.Exchange.Receive(test.Response(Fraction("z")));
+                Check(doc.Package == changed && doc.Writes == 0 && doc.Undos == 0 && doc.HistoryDepth == 2 &&
+                    test.App.UndoRecord.Ends == 1 && test.Exchange.Advice != null, "fraction type changed before insertion");
+                Check(doc.Undo(1) && doc.Package == original, "preserve foreign fraction edit");
+            }
+        }
+
         private static void CheckStructureLimits()
         {
             var doc = new FakeDocument { Text = new string('w', 48) };
@@ -390,7 +412,11 @@ namespace FormulaWeave.Tests
                 Check(test.Exchange.Begin(true), "paste before asterisk mismatch");
                 test.Exchange.Receive(test.Response(source));
                 var doc = test.App.ActiveDocument;
-                Check(doc.Text == "Head | Tail\r" && doc.Undos == 1, "literal, reverse or star replacement rejected");
+                Check(doc.Undos == 0 && doc.HistoryDepth == 1 && test.Exchange.Advice == WordRecord.Unknown &&
+                    EquationXml.ContentKey(EquationXml.Extract(doc.Package)) != EquationXml.ContentKey(source),
+                    "literal, reverse or star replacement mismatch remains visible");
+                Check(doc.Undo(1) && doc.Text == "Head | Tail\r" && doc.Package == null,
+                    "user can undo unconfirmed asterisk change");
             }
         }
 
@@ -597,10 +623,16 @@ namespace FormulaWeave.Tests
                 Check(flow.Exchange.Begin(true), "style change pending");
                 doc.Failure = failure;
                 flow.Exchange.Receive(flow.Response(colored));
-                Check(flow.Exchange.Advice != null && doc.Package == original && doc.HistoryDepth == 1,
-                    "Docs paste preserves original style and history");
-                Check(doc.Undos == (failure == "silent-noop" || failure == "before" ? 0 : 1),
-                    "Docs paste rolls back only its own change");
+                bool unchanged = failure == "silent-noop" || failure == "before";
+                string final = unchanged ? original : EquationXml.Package(colored);
+                if (failure == "wrong-color") final = final.Replace("245BBC", "FF0000");
+                Check(flow.Exchange.Advice == (unchanged ? WordRecord.Unchanged : WordRecord.Unknown) &&
+                    doc.Package == final && doc.HistoryDepth == (unchanged ? 1 : 2),
+                    "Docs paste reports exact effect and preserves history");
+                Check(doc.Undos == 0, "Docs paste never issues an automatic undo");
+                if (!unchanged)
+                    Check(doc.Undo(1) && doc.Package == original && doc.Redo(1) && doc.Package == final &&
+                        doc.Undo(1) && doc.Package == original, "manual Docs undo and redo reproduce the exact style");
                 Check(doc.Undo(1) && doc.Package == null, "older undo still works after Docs paste failure");
             }
 
