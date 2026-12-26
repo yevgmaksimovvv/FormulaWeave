@@ -1,6 +1,6 @@
 import { formatLetters } from './alphabet.js';
 import { defaultPosition, empty } from './tree.js';
-import { asciiSigns, checkDelimiter, functions, keyboardWords, marks, reverse, signs, styles, withLimits } from './notation.js';
+import { asciiSigns, checkDelimiter, functions, isBinaryMod, isPrime, keyboardWords, marks, reverse, signs, styles, withLimits } from './notation.js';
 
 const names = reverse(new Map([...asciiSigns, ...signs]));
 const markNames = reverse(marks), variantNames = reverse(styles);
@@ -43,14 +43,19 @@ export function writeKeyboard(tree, ascii, warn) {
   const bounds = node => (node.sub ? '_' + arg(node.sub) : '') + (node.sup ? '^' + arg(node.sup) : '');
   function sequence(items, insideFence = false) {
     let output = '', prev, last = '', suffix = '';
-    for (const item of items) {
-      const current = insideFence && item.type === 'symbol' && item.kind === 'operator' && ['|', '∣'].includes(item.value)
-        ? ascii ? '\\middle|' : '∣' : write(item);
+    for (const [index, item] of items.entries()) {
+      let current;
+      if (isBinaryMod(item) && prev && items[index + 1] && !isOperator(prev)) current = 'mod';
+      else if (index && item.type === 'symbol' && isPrime(item.value)) current = invisible(sign(item.value));
+      else if (insideFence && item.type === 'symbol' && item.kind === 'operator' && ['|', '∣'].includes(item.value)) {
+        current = ascii ? '\\middle|' : '∣';
+      } else current = write(item);
       const boundary = prev && !isOperator(prev) && !isOperator(item);
       const prefix = current.match(/^[a-zA-Z]+/)?.[0] ?? '';
       // Word продолжает индекс и тело оператора до следующего пробела или знака.
       // Пробел также не даёт имени функции слиться с соседним множителем.
-      const separate = combines(last, current) || last.endsWith('"') && current.startsWith('"')
+      const separate = isBinaryMod(item) || isBinaryMod(prev)
+        || combines(last, current) || last.endsWith('"') && current.startsWith('"')
         || suffix && prefix && (ascii || keyboardWords.has(suffix + prefix))
         || boundary && (['script', 'fraction', 'nary', 'function'].includes(prev.type)
           || ['fraction', 'nary', 'function'].includes(item.type));
@@ -71,6 +76,7 @@ export function writeKeyboard(tree, ascii, warn) {
     }
     if (node.type === 'style' && node.variant === 'normal' && !node.color) return functionName(node.body);
     if (node.type === 'symbol' && node.kind === 'identifier') {
+      if (ascii && node.value === 'mod') return '\\mod';
       if (functions.has(node.value)) return node.value;
       warn('Пользовательская функция записана через \\operatorname. Проверьте её поддержку при вставке.');
       return '\\operatorname{' + node.value.replace(/[{}\\]/g, c => '\\' + c) + '}';
@@ -85,6 +91,7 @@ export function writeKeyboard(tree, ascii, warn) {
     switch (node.type) {
       case 'row': return sequence(node.children);
       case 'symbol':
+        if (isBinaryMod(node)) return '\\bmod';
         if (node.kind === 'identifier' && keyboardWords.has(node.value)) return Array.from(node.value).join(' ');
         return sign(node.value);
       case 'text': {
@@ -111,6 +118,9 @@ export function writeKeyboard(tree, ascii, warn) {
         if (node.position === 'limits') warn('Подпись над или под выражением передана как индекс.');
         const base = write(node.base);
         const simple = !needsGroup(node.base) && ['symbol', 'fence', 'root', 'accent'].includes(node.base.type);
+        if (!node.sub && node.sup?.type === 'symbol' && node.sup.value === '″' && node.position === 'side') {
+          return (simple ? base : invisible(base)) + (ascii ? "''" : '″');
+        }
         return (simple ? base : invisible(base)) + bounds(node);
       }
       case 'nary': {

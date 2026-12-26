@@ -26,6 +26,16 @@ test('отдельная формула сохраняет дерево, пус�
   assert.throws(() => formulaDocx(core.parseFormula(tex`\frac{x}{}`, 'latex').tree), /знаменатель|аргумент/);
 });
 
+test('градус и двойной штрих проходят проверку DOCX, неоднозначный mod останавливает сохранение', () => {
+  for (const expression of [String.raw`T=19\degree\mathrm{C}`, String.raw`h\dprime(t)`]) {
+    const { tree } = core.parseFormula(expression, 'latex');
+    const saved = openDocx(formulaDocx(tree)).objects[0].omml;
+    assert.deepEqual(core.parseFormula(saved, 'omml').tree, tree);
+  }
+  const { tree } = core.parseFormula(String.raw`35\bmod 6=5`, 'latex');
+  assert.throws(() => formulaDocx(tree), /оператор mod/);
+});
+
 test('экспорт DOCX проверяет структуру и оформление в каждом листе, включая знак сложения', () => {
   const color = '#245BBC';
   const fraction = core.parseFormula(String.raw`\frac{a+b}{c}`, 'latex').tree;

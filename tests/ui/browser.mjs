@@ -10,6 +10,7 @@ import { textMode } from './text-mode.mjs';
 import { textRoundtrip } from './text-roundtrip.mjs';
 import { textPositions } from './text-positions.mjs';
 import { copyAdvice } from './copy-advice.mjs';
+import { notation } from './notation.mjs';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
 import { DOCS_MIME } from '../../src/clipboard/index.js';
 import { fraction as docsFraction, sum, integral, sine, logarithm } from '../clipboard/samples.js';
@@ -453,6 +454,7 @@ try {
   await docsClipboard(browser,false);
   await docsClipboard(browser,true);
   await copyAdvice(browser,browserPage,inspectAccessibility);
+  await notation(browser,browserPage);
   await semantics(browser,browserPage,320,640);
   await semantics(browser,browserPage,1440,900);
   await extensions(browser,browserPage);

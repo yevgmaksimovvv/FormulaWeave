@@ -173,6 +173,26 @@ test('После замены звёздочки Word показывает пр�
   controller.dispose();
 });
 
+test('панель Word отправляет mod только после подтверждения предупреждения об OMML', async () => {
+  const { editor, controller, webview, apply } = open();
+  webview.select('caret');
+  await controller.ready;
+  const expression = String.raw`35\bmod 6=5`;
+  editor.edit(expression);
+  await apply.click();
+  assert.equal(apply.textContent, 'Подтвердить вставку');
+  assert.match(editor.notices.at(-1).message, /оператор mod/);
+  assert.equal(webview.sent.length, 1);
+  const request = apply.click();
+  assert.equal(webview.sent.length, 2);
+  assert.equal(webview.sent[1].omml, omml(expression));
+  webview.select('equation', { omml: omml(expression) });
+  await request;
+  assert.equal(editor.getDraft().source, expression);
+  assert.match(editor.notices.at(-1).message, /mod/);
+  controller.dispose();
+});
+
 test('привязка записанного черновика не меняет дерево, источник и шаги истории', () => {
   const session = createSession();
   session.edit('x');

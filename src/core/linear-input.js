@@ -4,7 +4,7 @@ import {
   nary, parseColor, root, row, script, style, symbol, text,
 } from './tree.js';
 import {
-  asciiSigns, closing, delimiters, environments, functions, keyboardWords, marks, pairs, signs,
+  asciiSigns, closing, delimiters, environments, functions, isPrime, keyboardWords, marks, pairs, signs,
   spaces, styles, subChars, supChars, withLimits,
 } from './notation.js';
 
@@ -12,7 +12,7 @@ const relation = /^[+−\-±∓=<>≤≥≠≈≡∼≃∝∈∉⊂⊃⊆⊇→�
 const fractionMarks = new Map([['/', 'bar'], ['⁄', 'skw'], ['∕', 'lin'], ['¦', 'noBar']]);
 const isLetter = c => /^[a-zA-Z]$/.test(c);
 const isDigit = c => /^[0-9]$/.test(c);
-const isSeparator = value => relation.test(value) || ['&', '@', '\\\\', '\\end', '\\right'].includes(value);
+const isSeparator = value => relation.test(value) || ['&', '@', '\\\\', '\\end', '\\right', '\\bmod'].includes(value);
 const ungroup = node => node.type === 'fence' && node.left === '(' && node.right === ')' ? node.body : node;
 
 function stripComments(input, warn, breaks) {
@@ -54,13 +54,16 @@ function tokenize(input, latex) {
       if (isLetter(input[i])) while (isLetter(input[i])) i++;
       else if (i < input.length) i += String.fromCodePoint(input.codePointAt(i)).length;
       const name = input.slice(start + 1, i);
-      add(delimiters.get(name) ?? signs.get(name) ?? '\\' + name, start);
+      add(name === 'doubleprime' ? '″' : delimiters.get(name) ?? signs.get(name) ?? '\\' + name, start);
       continue;
     }
     if (!latex && isLetter(c)) {
       while (isLetter(input[i])) i++;
       const word = input.slice(start, i);
-      if (keyboardWords.has(word)) add(asciiSigns.get(word) ?? signs.get(word) ?? '\\' + word, start);
+      const previous = tokens.at(-1)?.value;
+      if (word === 'mod' && gap && previous && !isSeparator(previous)
+        && (!pairs.has(previous) || closing.has(previous)) && /\s/u.test(input[i])) add('\\bmod', start);
+      else if (keyboardWords.has(word)) add(asciiSigns.get(word) ?? signs.get(word) ?? '\\' + word, start);
       else if (input[i] === '⁡') add(word, start);
       else for (let p = start; p < i; p++) add(input[p], p, p + 1);
       continue;
@@ -262,16 +265,24 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
     }
     return root(argument(), degree);
   }
-  function scripts(position) {
+  // В одной позиции две метки prime образуют двойной штрих. Не помещаем
+  // второй штрих в показатель первого при чтении группы {\prime\prime}.
+  function primes(first) {
+    let count = first === '″' ? 2 : 1;
+    while (isPrime(peek())) count += take() === '″' ? 2 : 1;
+    const marks = Array.from({ length: Math.floor(count / 2) }, () => symbol('″'));
+    if (count % 2) marks.push(symbol('′'));
+    return row(marks);
+  }
+  function scripts(position, allowPrime = true) {
     let sub = null, sup = null;
     if (accept('\\limits')) position = 'limits';
     else if (accept('\\nolimits')) position = 'side';
     while (peek() != null) {
       const c = peek();
-      if (c === "'" || c === '′' || c === '″') {
-        const primes = [];
-        do primes.push(symbol(take() === '″' ? '″' : '′')); while (["'", '′', '″'].includes(peek()));
-        sup = row(sup ? [sup, ...primes] : primes);
+      if (isPrime(c) && allowPrime) {
+        if (sup) error('После верхнего индекса неоднозначен штрих. Заключите основание в группу.');
+        sup = primes(take());
         continue;
       }
       const chars = subChars.has(c) ? subChars : supChars.has(c) ? supChars : null;
@@ -319,6 +330,7 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
     if (['%', '&', '#', '_', '$', '^', '~', '/'].includes(name)) return symbol(name);
     switch (name) {
       case 'sqrt': return radical();
+      case 'bmod': return symbol('mod', 'operator');
       case 'root': {
         const [degree, body] = tuple();
         return root(body, degree);
@@ -394,6 +406,7 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
       const current = token();
       const c = take();
       if (c == null) error('Не хватает аргумента формулы.');
+      if (isPrime(c)) return primes(c);
       if (c === '■' || c === '█') return keyboardMatrix(c === '█' ? 'gathered' : 'matrix');
       if (['√', '∛', '∜'].includes(c)) return radical(c);
       if (isNary(c)) return application(c, true);
@@ -427,7 +440,8 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
     let node = atom();
     while (/^\p{M}$/u.test(peek() ?? '')) node = accent(node, take());
     const position = node.type === 'accent' && ['⏞', '⏟'].includes(node.mark) ? 'limits' : 'side';
-    const { sub, sup, position: place } = scripts(position);
+    const canPrime = node.type !== 'symbol' || !(isSeparator(node.value) || node.value === 'mod');
+    const { sub, sup, position: place } = scripts(position, canPrime);
     if (sub || sup) {
       if (empty(node) && peek() && !closing.has(peek()) && !isSeparator(peek())) {
         node = script(atom(), sub, sup, 'pre');
@@ -470,8 +484,14 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
         continue;
       }
       if (token().gap) start = nodes.length;
+      const afterNumber = latex && !token().gap && isDigit(c) && nodes.at(-1)?.kind === 'number'
+        && (isDigit(peek(-1)) || peek(-1) === '.');
       const node = factor();
-      if (latex && !token(-1).gap && node.kind === 'number' && nodes.at(-1)?.kind === 'number') {
+      if (afterNumber && node.type === 'script' && node.base.kind === 'number') {
+        // У 15″ и 15^\circ основание индекса — всё число.
+        node.base = symbol(nodes.pop().value + node.base.value, 'number');
+        nodes.push(node);
+      } else if (latex && !token(-1).gap && node.kind === 'number' && nodes.at(-1)?.kind === 'number') {
         nodes.at(-1).value += node.value;
       } else nodes.push(node);
       if (isSeparator(c)) start = nodes.length;
