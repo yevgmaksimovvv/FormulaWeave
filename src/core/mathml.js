@@ -85,7 +85,15 @@ export function readMathML(element, warn) {
     const [position, hasSub, hasSup] = scriptTags[node.localName];
     const [base, first, second] = args(node, hasSub && hasSup ? 3 : 2).map(read);
     const sub = hasSub ? first : null, sup = hasSup ? second ?? first : null;
-    if (base.type === 'nary' && empty(base.body)) return { ...base, sub, sup, position };
+    if (base.type === 'nary' && empty(base.body)) {
+      // msub + msup и munder + mover могут по очереди заполнять разные пределы.
+      // Вложенные подписи одного вида нельзя заменять последней из них.
+      if ((!base.sub && !base.sup || base.position === position) && !(sub && base.sub || sup && base.sup)) {
+        return { ...base, sub: sub ?? base.sub, sup: sup ?? base.sup, position };
+      }
+      warn('У оператора несколько уровней пределов. Они оставлены отдельными индексами.');
+      return script(base, sub, sup, position);
+    }
     if (position === 'limits' && !(sub && sup)) {
       const key = sub ? 'accentunder' : 'accent';
       const mark = first.value;
@@ -162,7 +170,10 @@ export function readMathML(element, warn) {
         const separators = Array.from((a(node, 'separators') ?? ',').replace(/\s/g, ''));
         const items = [];
         for (const [i, child] of args(node).entries()) {
-          if (i && separators.length) items.push(symbol(separators[i - 1] ?? separators.at(-1)));
+          if (i && separators.length) {
+            const separator = separators[i - 1] ?? separators.at(-1);
+            items.push(symbol(separator === '|' ? '∣' : separator));
+          }
           items.push(read(child));
         }
         return fence(a(node, 'open') ?? '(', row(items), a(node, 'close') ?? ')');

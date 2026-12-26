@@ -87,8 +87,13 @@ function requireValue(test) {
 
 // Сериализатор принимает в том числе JSON из редактора. Проверяем его до обхода,
 // включая размеры повторно использованных поддеревьев и все значения атрибутов.
-export function checkTree(tree) {
+export function checkTree(tree, warn) {
   let count = 0, characters = 0, cells = 0;
+  function blank(node) {
+    if (node.type === 'row') return node.children.every(blank);
+    if (node.type === 'style') return blank(node.body);
+    return (node.type === 'text' || node.type === 'symbol') && !node.value.trim();
+  }
   function string(value) {
     checkString(value);
     characters += value.length;
@@ -114,10 +119,14 @@ export function checkTree(tree) {
         requireValue(['bar', 'skw', 'lin', 'noBar'].includes(node.bar));
         child(node.numerator);
         child(node.denominator);
+        if (blank(node.numerator)) warn('В дроби не заполнен числитель.');
+        if (blank(node.denominator)) warn('В дроби не заполнен знаменатель.');
         break;
       case 'root':
         child(node.body);
         maybe(node.degree);
+        if (blank(node.body)) warn('Не заполнено подкоренное выражение.');
+        if (node.degree && blank(node.degree)) warn('Не заполнен показатель корня.');
         break;
       case 'script':
         requireValue(['side', 'limits', 'pre'].includes(node.position) && (node.sub || node.sup));

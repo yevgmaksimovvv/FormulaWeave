@@ -1,17 +1,26 @@
 import { defaultPosition, empty } from './tree.js';
 import {
-  delimiters, environments, functions, marks, reverse, signs, spaces, styles, withLimits,
+  checkDelimiter, delimiters, environments, functions, marks, reverse, signs, spaces, styles, withLimits,
 } from './notation.js';
 
 const signNames = reverse(signs), markNames = reverse(marks), styleNames = reverse(styles);
 const delimNames = reverse(delimiters), spaceNames = reverse(spaces);
 const delim = value => {
+  checkDelimiter(value);
   if (!value) return '.';
   if ('()[]|'.includes(value)) return value;
   if (value === '{' || value === '}') return '\\' + value;
+  if (value === '↑' || value === '↓') return '\\' + signNames.get(value);
+  if (value === '∣') return '\\vert';
   return delimNames.has(value) ? '\\' + delimNames.get(value) : value;
 };
-const escapeText = value => value.replace(/[\\{}%$&_#]/g, c => c === '\\' ? '\\textbackslash{}' : '\\' + c);
+const escapeText = value => value.replace(/[\\{}%$&_#^~]/g, c => {
+  if (c === '\\') return '\\textbackslash{}';
+  if (c === '^') return '\\textasciicircum{}';
+  if (c === '~') return '\\textasciitilde{}';
+  return '\\' + c;
+});
+const compound = node => node.type === 'symbol' && Array.from(node.value).length > 1;
 function join(parts) {
   let word = false, output = '';
   for (const part of parts) {
@@ -32,7 +41,7 @@ export function writeLatex(tree, warn, mathlive) {
   const braced = item => '{' + write(item) + '}';
   const bounds = node => (node.sub ? '_' + braced(node.sub) : '') + (node.sup ? '^' + braced(node.sup) : '');
   function argument(node) {
-    return empty(node) ? '' : node.type === 'row' ? braced(node) : write(node);
+    return empty(node) ? '' : node.type === 'row' || compound(node) ? braced(node) : write(node);
   }
   function matrix(node, name) {
     const rows = node.rows.map(r => r.map(write).join('&')).join('\\\\');
@@ -77,7 +86,7 @@ export function writeLatex(tree, warn, mathlive) {
           if (node.sup) content = '\\overset' + braced(node.sup) + '{' + content + '}';
           return content;
         }
-        const simple = ['symbol', 'fence', 'root', 'accent', 'style', 'fraction'].includes(node.base.type);
+        const simple = !compound(node.base) && ['symbol', 'fence', 'root', 'accent', 'style', 'fraction'].includes(node.base.type);
         return (simple ? write(node.base) : braced(node.base)) + bounds(node);
       }
       case 'nary': {
@@ -100,7 +109,10 @@ export function writeLatex(tree, warn, mathlive) {
         if (body.type === 'fraction' && body.bar === 'noBar' && left === '(' && right === ')') {
           return '\\binom' + braced(body.numerator) + braced(body.denominator);
         }
-        return join(['\\left' + delim(left), write(body), '\\right' + delim(right)]);
+        const inner = (body.type === 'row' ? body.children : [body]).map(item =>
+          item.kind === 'operator' && ['|', '∣', '‖'].includes(item.value)
+            ? '\\middle' + (item.value === '‖' ? '\\Vert' : '|') : write(item));
+        return join(['\\left' + delim(left), ...inner, '\\right' + delim(right)]);
       }
       case 'matrix': return matrix(node, node.layout === 'equations' ? 'gathered' : 'matrix');
       case 'accent': {

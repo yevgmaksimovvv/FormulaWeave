@@ -1,11 +1,22 @@
 import { formatLetters } from './alphabet.js';
 import { defaultPosition, empty } from './tree.js';
-import { asciiSigns, functions, marks, reverse, signs, styles, withLimits } from './notation.js';
+import { asciiSigns, checkDelimiter, functions, marks, reverse, signs, styles, withLimits } from './notation.js';
 
 const names = reverse(new Map([...asciiSigns, ...signs]));
 const markNames = reverse(marks), variantNames = reverse(styles);
 const operators = /^[+−\-±∓=<>≤≥≠≈≡∼≃∝∈∉⊂⊃⊆⊇→←↔⇒⇐⇔,;:⋅×÷*∧∨∪∩]$/u;
 const fractionMark = { bar: '/', noBar: '¦', skw: '⁄', lin: '∕' };
+const needsGroup = node => node.type === 'symbol' && (
+  node.kind === 'identifier' && Array.from(node.value).length > 1 || node.value.includes(',')
+);
+const codes = new Set([...asciiSigns.keys()].filter(name => name.length > 1 && !/[a-z]/i.test(name)));
+
+// Два соседних знака модели не должны стать одной клавиатурной командой.
+function combines(left, right) {
+  if (!left || !right) return false;
+  return codes.has(left.at(-1) + right[0]) || codes.has(left.slice(-2) + right[0])
+    || codes.has(left.at(-1) + right.slice(0, 2));
+}
 
 export function writeKeyboard(tree, ascii, warn) {
   function sign(value) {
@@ -22,21 +33,27 @@ export function writeKeyboard(tree, ascii, warn) {
   const invisible = value => ascii ? '{' + value + '}' : '〖' + value + '〗';
   function arg(node) {
     const value = write(node);
+    if (needsGroup(node)) return group(value);
     if (node.type === 'symbol' && node.kind !== 'operator' || node.type === 'root') return value;
     if (node.type === 'text' && value.startsWith('"')) return value;
     return group(value);
   }
   const bounds = node => (node.sub ? '_' + arg(node.sub) : '') + (node.sup ? '^' + arg(node.sup) : '');
-  function sequence(items) {
-    let output = '', prev;
+  function sequence(items, insideFence = false) {
+    let output = '', prev, last = '';
     for (const item of items) {
-      const current = write(item);
+      const current = insideFence && item.kind === 'operator' && ['|', '∣'].includes(item.value)
+        ? ascii ? '\\middle|' : '∣' : write(item);
       const boundary = prev && !operators.test(prev.value) && !operators.test(item.value);
-      const separate = ascii && /[a-z]$/i.test(output) && /^[a-z]/i.test(current)
-        || output.endsWith('"') && current.startsWith('"');
-      if (output && (separate || boundary && (prev.type === 'fraction' || item.type === 'fraction'
-        || prev.type === 'script' && prev.sup?.kind === 'number' && item.kind === 'number'))) output += ' ';
+      // Word продолжает индекс и тело оператора до следующего пробела или знака.
+      // Пробел также не даёт имени функции слиться с соседним множителем.
+      const separate = combines(last, current) || last.endsWith('"') && current.startsWith('"')
+        || ascii && /[a-z]$/i.test(last) && /^[a-z]/i.test(current)
+        || boundary && (['script', 'fraction', 'nary', 'function'].includes(prev.type)
+          || ['fraction', 'nary', 'function'].includes(item.type));
+      if (output && separate) output += ' ';
       output += current;
+      last = current;
       prev = item;
     }
     return output;
@@ -56,9 +73,7 @@ export function writeKeyboard(tree, ascii, warn) {
   }
   function explicitArgument(body) {
     const value = write(body);
-    // Внешняя пара после знака применения задаёт границы аргумента.
-    // У (x+y)^2 видимые скобки и показатель должны остаться внутри аргумента.
-    return ['row', 'fence', 'fraction'].includes(body.type) || value.startsWith('(') ? group(value) : value;
+    return body.type === 'symbol' && !needsGroup(body) ? value : invisible(value);
   }
   function write(node) {
     switch (node.type) {
@@ -84,37 +99,44 @@ export function writeKeyboard(tree, ascii, warn) {
         }
         if (node.position === 'limits') warn('Подпись над или под выражением передана как индекс.');
         const base = write(node.base);
-        return (['symbol', 'fence', 'root', 'accent'].includes(node.base.type) ? base : invisible(base)) + bounds(node);
+        const simple = !needsGroup(node.base) && ['symbol', 'fence', 'root', 'accent'].includes(node.base.type);
+        return (simple ? base : invisible(base)) + bounds(node);
       }
       case 'nary': {
         if (!node.operator) warn('Пустой знак оператора нельзя однозначно записать в линейной форме.');
         if (defaultPosition(node.operator) !== node.position) warn('Положение пределов оператора может измениться.');
         const name = (node.operator ? sign(node.operator) : invisible('')) + bounds(node);
         if (empty(node.body)) return name;
-        if (ascii) return name + ' ' + (['row', 'fraction'].includes(node.body.type) ? invisible(write(node.body)) : write(node.body));
-        return name + '▒' + explicitArgument(node.body);
+        if (ascii) return name + ' ' + explicitArgument(node.body);
+        return name + '▒' + invisible(write(node.body));
       }
       case 'function': {
         const name = functionName(node.name);
         if (empty(node.body)) return name;
-        if (node.body.type === 'fence') return name + write(node.body);
+        if (ascii && node.body.type === 'fence') return name + write(node.body);
         if (!ascii) return name + '⁡' + explicitArgument(node.body);
-        const value = write(node.body);
-        return name + ' ' + (['row', 'fraction'].includes(node.body.type) ? invisible(value) : value);
+        return name + ' ' + explicitArgument(node.body);
       }
       case 'fence': {
+        checkDelimiter(node.left);
+        checkDelimiter(node.right);
+        const contents = sequence(node.body.type === 'row' ? node.body.children : [node.body], true);
         if (!node.left || !node.right) {
           warn('Для односторонней скобки использованы команды \\left и \\right.');
           const delim = c => c === '{' || c === '}' ? '\\' + c : c || '.';
-          return '\\left' + delim(node.left) + write(node.body) + '\\right' + delim(node.right);
+          return '\\left' + delim(node.left) + contents + '\\right' + delim(node.right);
         }
-        const left = node.left === '{' ? '\\{' : node.left;
-        const right = node.right === '}' ? '\\}' : node.right;
-        return left + write(node.body) + right;
+        const left = ascii && node.left === '{' ? '\\{' : node.left;
+        const right = ascii && node.right === '}' ? '\\}' : node.right;
+        return left + contents + right;
       }
       case 'matrix': {
         const prefix = node.layout === 'equations' ? ascii ? 'gathered' : '█' : ascii ? 'matrix' : '■';
-        const cells = node.rows.map(r => r.map(write).join(ascii ? ',' : '&'));
+        const cell = item => {
+          const value = write(item);
+          return (ascii ? /[,;&@]/ : /[;&@]/).test(value) ? invisible(value) : value;
+        };
+        const cells = node.rows.map(r => r.map(cell).join(ascii ? ',' : '&'));
         return prefix + group(cells.join(ascii ? ';' : '@'));
       }
       case 'accent': {

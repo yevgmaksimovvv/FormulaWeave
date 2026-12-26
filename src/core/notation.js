@@ -64,6 +64,10 @@ export const pairs = new Map(Object.entries({
   '|': '|', '‖': '‖', '〖': '〗',
 }));
 export const closing = new Set(pairs.values());
+export function checkDelimiter(value) {
+  if (value === '' || pairs.has(value) || closing.has(value) || ['/', '∣', '↑', '↓', '<', '>'].includes(value)) return;
+  throw new Error('В линейной записи разделитель должен быть одним известным знаком. Проверьте границы выражения.');
+}
 export const delimiters = new Map(Object.entries({
   lbrace: '{', rbrace: '}', lfloor: '⌊', rfloor: '⌋', lceil: '⌈', rceil: '⌉',
   langle: '⟨', rangle: '⟩', lbrack: '[', rbrack: ']', lparen: '(', rparen: ')',

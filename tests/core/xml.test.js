@@ -63,7 +63,11 @@ test('несколько аргументов скобки становятся 
   const xml = wrap('<m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val="}"/><m:sepChr m:val="|"/></m:dPr>'
     + arg('j') + arg('j≤9') + '</m:d>');
   const original = parseFormula(xml);
-  assert.match(original.warnings[0], /Разделители/);
+  assert.deepEqual(original.warnings, []);
+  const reconstructed = serializeFormula(original.tree, 'omml').text;
+  assert.equal((reconstructed.match(/<m:e>/g) ?? []).length, 2);
+  assert.match(reconstructed, /<\/m:e><m:e>/);
+  assert.equal(original.tree.body.children[1].value, '∣');
   for (const format of ['latex', 'ascii', 'unicodemath', 'omml', 'mathml']) {
     const output = serializeFormula(original.tree, format).text;
     assert.deepEqual(parseFormula(output, format).tree, original.tree, format);

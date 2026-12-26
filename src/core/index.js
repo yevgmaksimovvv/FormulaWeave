@@ -44,12 +44,29 @@ function read(source, format, warn) {
     if (!expression) throw new Error('Между разделителями нет формулы.');
     tree = parseLinear(expression, linearFormat, warn);
   }
-  checkTree(tree);
+  checkTree(tree, warn);
   return { tree, format, source };
 }
 
-function write(tree, format, warn) {
+// Сопоставляем с полями заново прочитанного дерева. Порядок свойств JSON и
+// дополнительные данные редактора не влияют на проверку формулы.
+function sameTree(original, parsed) {
+  if (original === parsed || original == null && parsed == null) return true;
+  if (!original || !parsed || typeof original !== 'object' || typeof parsed !== 'object') return false;
+  if (Array.isArray(parsed)) {
+    return Array.isArray(original) && parsed.length === original.length
+      && parsed.every((node, i) => sameTree(original[i], node));
+  }
+  return Object.keys(parsed).every(key => sameTree(original[key], parsed[key]));
+}
+
+function write(tree, format, report) {
   let output;
+  let explained = false;
+  function warn(message) {
+    explained = true;
+    report(message);
+  }
   switch (format) {
     case 'latex': case 'mathlive': output = writeLatex(tree, warn, format === 'mathlive'); break;
     case 'unicodemath': output = writeKeyboard(tree, false, warn); break;
@@ -58,7 +75,18 @@ function write(tree, format, warn) {
     case 'omml': output = writeOMML(tree, warn); break;
     default: throw new Error('Выберите выходной формат формулы.');
   }
-  if (output.length > limits.source) warn('Результат длиннее ограничения на повторный ввод. Разделите формулу перед повторным разбором.');
+  if (output.length > limits.source) {
+    warn('Результат длиннее ограничения на повторный ввод. Разделите формулу перед повторным разбором.');
+  } else if (!explained) {
+    // Учитываем неоднозначную запись, даже если на неё ещё нет специального
+    // правила. Повторный разбор не вызывает сериализацию и не меняет исходник.
+    try {
+      const parsed = read(output, format, () => {});
+      if (!sameTree(tree, parsed.tree)) warn('При повторном разборе изменилась структура записи. Сверьте результат с исходником.');
+    } catch {
+      warn('Не удалось повторно разобрать результат. Проверьте запись перед переносом.');
+    }
+  }
   return output;
 }
 
@@ -69,8 +97,8 @@ export function parseFormula(source, format = 'auto') {
 }
 
 export function serializeFormula(tree, format) {
-  checkTree(tree);
   const d = diagnostics();
+  checkTree(tree, d.warn);
   const text = write(tree, format, d.warn);
   return { text, warnings: d.values() };
 }

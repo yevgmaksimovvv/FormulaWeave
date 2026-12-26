@@ -19,6 +19,24 @@ const isDigit = c => /^[0-9]$/.test(c);
 const isSeparator = value => relation.test(value) || ['&', '@', '\\\\', '\\end', '\\right'].includes(value);
 const ungroup = node => node.type === 'fence' && node.left === '(' && node.right === ')' ? node.body : node;
 
+function stripComments(input, warn) {
+  const spans = [];
+  let start = 0;
+  for (let i = 0; i < input.length; i++) {
+    if (input[i] === '\\') { i++; continue; }
+    if (input[i] !== '%') continue;
+    warn('Комментарии LaTeX оставлены только в исходнике.');
+    spans.push(input.slice(start, i));
+    while (i < input.length && !/[\n\r]/.test(input[i])) i++;
+    if (input[i] === '\r' && input[i + 1] === '\n') i++;
+    start = i + 1;
+    // Не склеивать имя команды перед комментарием с переменной следующей строки.
+    if (/\\[a-zA-Z]+$/.test(spans.at(-1)) && isLetter(input[start])) spans.push(' ');
+  }
+  spans.push(input.slice(start));
+  return spans.join('');
+}
+
 function tokenize(input, latex) {
   const tokens = [];
   let i = 0, gap = false;
@@ -68,7 +86,8 @@ function tokenize(input, latex) {
 
 export function parseLinear(source, format, warn) {
   const latex = format === 'latex';
-  const input = source.trim();
+  const input = (latex ? stripComments(source, warn) : source).trim();
+  if (!input) throw new Error('В записи не осталось математического выражения.');
   const tokens = tokenize(input, latex);
   let i = 0, depth = 0;
   const token = (offset = 0) => tokens[i + offset];
@@ -100,7 +119,12 @@ export function parseLinear(source, format, warn) {
     error(`Не закрыта группа «${open}».`);
   }
   function literal(value) {
-    return value.replace(/\\textbackslash\{\}/g, '\\').replace(/\\([{}%&$#_\\])/g, '$1');
+    return value.replace(/\\(?:textbackslash\{\}|textasciicircum\{\}|textasciitilde\{\}|[{}%&$#_\\])/g, c => {
+      if (c === '\\textbackslash{}') return '\\';
+      if (c === '\\textasciicircum{}') return '^';
+      if (c === '\\textasciitilde{}') return '~';
+      return c[1];
+    });
   }
   function bracket(open, tokenIsBrace) {
     const close = pairs.get(open);
@@ -181,7 +205,7 @@ export function parseLinear(source, format, warn) {
       const sign = symbol(take());
       return row([sign, nested(argument)]);
     }
-    const value = atom();
+    const value = atom(true);
     return latex ? value : ungroup(value);
   }
   function tuple() {
@@ -288,7 +312,10 @@ export function parseLinear(source, format, warn) {
         if (!(accept('\\right') || accept('\\mright'))) error('Не найдена правая граница \\right.');
         return fence(left, body, delimiter());
       }
-      case 'middle': return symbol(delimiter());
+      case 'middle': {
+        const mark = delimiter();
+        return symbol(mark === '|' ? '∣' : mark);
+      }
       case 'abs': case 'norm': {
         const bar = name === 'abs' ? '|' : '‖';
         return fence(bar, argument(), bar);
@@ -332,7 +359,7 @@ export function parseLinear(source, format, warn) {
         return text('\\' + name);
     }
   }
-  function atom() {
+  function atom(argumentGroup = false) {
     return nested(() => {
       const current = token();
       const c = take();
@@ -356,7 +383,7 @@ export function parseLinear(source, format, warn) {
         error('Не закрыты кавычки текста.');
       }
       if (!latex && c === '[' && peek() === '[') return arrayMatrix();
-      if (pairs.has(c)) return bracket(c, input[current.start] === '{');
+      if (pairs.has(c)) return bracket(c, (argumentGroup || format !== 'unicodemath') && input[current.start] === '{');
       if (closing.has(c)) error(`Лишняя закрывающая скобка «${c}».`);
       if (c === '^' || c === '_' || subChars.has(c) || supChars.has(c)) error('Не указано основание индекса.');
       if (c === '▒' || c === '⁡') error('Не указана функция или оператор перед аргументом.');
@@ -397,7 +424,8 @@ export function parseLinear(source, format, warn) {
     while (peek() != null && !stop.includes(peek())) {
       const c = peek();
       if (set && c === '|' && nodes.length && !isSeparator(nodes.at(-1).value)) {
-        nodes.push(symbol(take()));
+        take();
+        nodes.push(symbol('∣'));
         start = nodes.length;
         continue;
       }

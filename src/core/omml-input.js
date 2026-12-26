@@ -200,9 +200,11 @@ export function readOMML(element, warn) {
         const separator = prop(node, 'sepChr', '|');
         const fields = all(node, 'e');
         if (!fields.length) throw new Error('В скобках OMML нет аргумента e.');
-        if (fields.length > 1) warn('Разделители внутри скобок OMML переданы обычными знаками.');
+        if (fields.length > 1 && !['|', '∣'].includes(separator)) {
+          warn('Разделители внутри скобок OMML переданы обычными знаками.');
+        }
         for (const field of fields) {
-          if (pieces.length && separator) pieces.push(symbol(separator, 'operator'));
+          if (pieces.length && separator) pieces.push(symbol(separator === '|' ? '∣' : separator, 'operator'));
           const part = sequence(field);
           if (part.type === 'row' && !empty(part)) pieces.push(...part.children);
           else pieces.push(part);

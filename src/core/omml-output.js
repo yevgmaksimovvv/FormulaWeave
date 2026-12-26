@@ -74,7 +74,20 @@ export function writeOMML(tree, warn) {
       }
       case 'fence': {
         const props = val('begChr', node.left) + val('endChr', node.right);
-        return tag('d', tag('dPr', props) + body());
+        const fields = [[]];
+        const items = node.body.type === 'row' ? node.body.children : [node.body];
+        for (const item of items) {
+          if (item.kind === 'operator' && item.value === '∣') fields.push([]);
+          else fields.at(-1).push(item);
+        }
+        // Для соседних m:e Word показывает стандартный вертикальный разделитель.
+        // Вложенные скобки и их разделители принадлежат собственному узлу m:d.
+        if (fields.length > 64) {
+          warn('В скобках больше 64 частей. Разделители записаны как обычные знаки.');
+          return tag('d', tag('dPr', props) + body());
+        }
+        const args = fields.map(field => tag('e', field.map(child).join(''))).join('');
+        return tag('d', tag('dPr', props) + args);
       }
       case 'matrix': {
         if (node.layout === 'equations') return tag('eqArr', node.rows.map(([entry]) => arg('e', entry)).join(''));
