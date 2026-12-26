@@ -55,11 +55,24 @@ finally { $zip.Dispose() }
 $references = @(
     '/r:System.dll', '/r:System.Core.dll', '/r:Microsoft.CSharp.dll',
     '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll',
-    '/r:System.Xml.dll', '/r:System.Xml.Linq.dll',
+    '/r:System.Xml.dll', '/r:System.Xml.Linq.dll', '/r:System.Runtime.Serialization.dll',
     "/r:$output\Microsoft.Web.WebView2.Core.dll", "/r:$output\Microsoft.Web.WebView2.WinForms.dll"
 )
 $source = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object { $_.FullName })
 if ($Diagnostics) { $references += '/define:TRACE_HOST' }
+if (!$NativeOnly) {
+    $module = Join-Path $WebRoot 'word-exchange.js'
+    if (Test-Path -LiteralPath $module -PathType Leaf) {
+        $file = Get-Item -LiteralPath $module
+        $webDirectory = Get-Item -LiteralPath $WebRoot
+        if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            ($webDirectory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $file.Length -le 0 -or $file.Length -gt 4MB) {
+            throw 'Проверьте размер и расположение модуля обмена с Docs.'
+        }
+        $references += "/resource:$module,FormulaWeave.Word.Exchange.js"
+    }
+}
 & $compiler /nologo /target:library /platform:x64 /optimize+ /warnaserror+ /codepage:65001 /langversion:5 "/out:$output\FormulaWeave.Word.dll" @references @source | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать надстройку Word.' }
 
@@ -73,6 +86,8 @@ function Copy-EditorFolder([IO.DirectoryInfo] $Folder, [string] $Destination, [i
         $dest = Join-Path $Destination $item.Name
         if ($item -is [IO.DirectoryInfo]) {
             Copy-EditorFolder $item $dest ($Level + 1)
+        } elseif ($Level -eq 0 -and $item.Name -ceq 'word-exchange.js') {
+            continue
         } elseif ($item.Extension -cin '.js','.css','.woff2','.svg','.ico','.png','.txt' -or
                 ($Level -eq 0 -and $item.Name -ceq 'index.html')) {
             [IO.File]::Copy($item.FullName, $dest)

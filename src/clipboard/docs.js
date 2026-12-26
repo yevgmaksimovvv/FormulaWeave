@@ -124,8 +124,18 @@ function operation(command, [a, b, c]) {
 // не содержать завершающие null. У каждого узла и листа должна быть команда.
 export function decodeEquation(spacers, styles) {
   requireValid(typeof spacers === 'string' && spacers.length <= MAX_SPACERS);
+  return decodeCommands(spacers, commandsFor(spacers, styles));
+}
+
+// Надстройка передаёт только пары «позиция — команда» прошедшей отбор формулы.
+export function decodeCommands(spacers, commands) {
+  requireValid(typeof spacers === 'string' && spacers.length <= MAX_SPACERS);
   requireValid(spacers.startsWith(OPEN) && spacers.endsWith(CLOSE));
-  const commands = commandsFor(spacers, styles);
+  requireValid(commands instanceof Map && commands.size <= MAX_COMMANDS);
+  for (const [index, command] of commands) {
+    requireValid(Number.isInteger(index) && (spacers[index] === START || spacers[index] === LEAF));
+    requireValid(typeof command === 'string' && command.length <= 32);
+  }
   let i = 1;
 
   function sequence(stop, depth) {

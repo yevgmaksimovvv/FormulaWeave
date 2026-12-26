@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFormula, prepareFormulaCopy } from '../../src/clipboard/index.js';
+import { copyFormula, DOCS_MIME, installClipboard, prepareFormulaCopy } from '../../src/clipboard/index.js';
+import * as actualCore from '../../src/core/index.js';
 
 const tree = { type: 'symbol', kind: 'identifier', value: 'r' };
 function serializer(text, format, warnings = []) {
@@ -35,15 +36,42 @@ test('Цель Google Документы даёт одну строку LaTeX в
   assert.deepEqual(event.calls, [['text/plain', prepared.text]]);
 });
 
-test('Цель Word использует только текст MathML, предупреждает об акцентах и начертании', () => {
+test('Цель Word меняет только корневой display и не предупреждает о несуществующих потерях', () => {
   const xml = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>r</mi></math>';
   const prepared = prepareFormulaCopy(tree, 'word', serializer(xml, 'mathml'));
   assert.equal(prepared.format, 'mathml');
-  assert.equal(prepared.text, xml);
-  assert.match(prepared.warnings.join(' '), /акценты.*начертание/);
+  const expected = xml.replace('><mi>', ' display="inline"><mi>');
+  assert.equal(prepared.text, expected);
+  assert.deepEqual(prepared.warnings, []);
+  assert.match(prepared.hint, /надстройку/);
   const event = copy();
   assert.equal(copyFormula(event, prepared), true);
-  assert.deepEqual(event.calls, [['text/plain', xml]]);
+  assert.deepEqual(event.calls, [['text/plain', expected]]);
+  const nested = '<math display="block"><mtext>display="block"</mtext></math>';
+  assert.equal(prepareFormulaCopy(tree, 'word', serializer(nested, 'mathml')).text,
+    '<math display="inline"><mtext>display="block"</mtext></math>');
+  assert.throws(() => prepareFormulaCopy(tree, 'word', serializer('<other/>', 'mathml')));
+});
+
+test('Редактор получает два провайдера, обычная дробь не требует подтверждения', () => {
+  const editor = { setPasteReader(fn) { this.read = fn; }, setCopyProvider(fn) { this.copy = fn; } };
+  installClipboard(editor);
+  const formula = actualCore.parseFormula('\\frac{\\sqrt{r+4}}{t-6}', 'latex').tree;
+  const docs = editor.copy(formula, 'docs');
+  assert.deepEqual(docs.warnings, []);
+  assert.ok(docs.hint);
+  assert.equal(docs.text, '\\(\\frac{\\sqrt{r+4}}{t-6}\\)');
+  const word = editor.copy(formula, 'word');
+  assert.deepEqual(word.warnings, []);
+  assert.ok(word.text.includes('display="inline"'));
+  assert.deepEqual(actualCore.parseFormula(word.text, 'mathml').tree, formula);
+  assert.ok(editor.copy(formula, 'mathml').text.includes('display="block"'));
+  assert.equal(editor.read({ types: ['text/plain'] }), null);
+  assert.throws(() => editor.read({ types: [DOCS_MIME], getData: () => 'bad' }));
+  for (const [source, warning] of [['\\mathbf{r}', /жирн/], ['\\overline{r}', /знака/]]) {
+    const styled = actualCore.parseFormula(source, 'latex').tree;
+    assert.match(editor.copy(styled, 'word').warnings.join(' '), warning);
+  }
 });
 
 test('Чистые форматы используют собственный сериализатор ядра без оболочки', () => {

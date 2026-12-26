@@ -1,4 +1,5 @@
 import { ClipboardError, DOCS_MIME, readDocsTree } from './docs.js';
+import * as localCore from '../core/index.js';
 
 export { DOCS_MIME };
 
@@ -8,7 +9,7 @@ const formats = new Map([
 ]);
 const knownLatex = new Set(['frac', 'sqrt', 'alpha', 'beta', 'gamma', 'theta', 'leq', 'sum', 'int', 'sin', 'log']);
 const docsFailure = 'Не удалось прочитать формулу Google Документов. Откройте копию DOCX.';
-const importWarning = 'При вставке из Google Документов начертание может измениться. Проверьте жирные символы.';
+const importHint = 'Из Google Документов переносится структура формулы. При необходимости сверьте оформление.';
 
 function checkedText(text) {
   if (typeof text !== 'string' || text.length > 131072 || !text.trim()
@@ -23,7 +24,7 @@ function read(payload, core) {
   if (!tree) return null;
   try {
     const { text, warnings } = core.serializeFormula(tree, 'latex');
-    return { tree, format: 'latex', source: checkedText(text), warnings: [importWarning, ...warnings] };
+    return { tree, format: 'latex', source: checkedText(text), warnings, hint: importHint };
   } catch {
     throw new ClipboardError(docsFailure);
   }
@@ -74,7 +75,21 @@ function docsWarnings(text, warnings) {
     } else if (name !== '\\' && !knownLatex.has(name)) unknown = true;
   }
   if (unknown) warnings.add('Поддержка части команд LaTeX в Google Документах не подтверждена. Формула может остаться текстом.');
-  warnings.add('Проверьте, что Google Документы создали редактируемую формулу и сохранили её структуру.');
+}
+
+// Сериализатор ядра выдаёт только один корневой math. Блочное отображение
+// при вставке в Word может перенести соседний текст на другую строку.
+function inlineMathML(text, warnings) {
+  const end = text.indexOf('>');
+  if (end < 5 || !/^<math(?:\s|>)/.test(text)) throw new ClipboardError('Для Word требуется MathML.');
+  const start = text.slice(0, end);
+  const display = /\sdisplay="(?:inline|block)"/;
+  const tag = display.test(start) ? start.replace(display, ' display="inline"') : start + ' display="inline"';
+  if (/<m(?:over|under)\b[^>]*\baccent(?:under)?="true"/.test(text)) {
+    warnings.add('Word может изменить вид надстрочного или подстрочного знака.');
+  }
+  if (/\bmathvariant="[^"]*bold/.test(text)) warnings.add('Word может заменить жирное начертание на жирный курсив.');
+  return checkedText(tag + text.slice(end));
 }
 
 // core — локальное ядро. В буфер может попасть только результат его сериализации.
@@ -83,17 +98,24 @@ export function prepareFormulaCopy(tree, target, core) {
   if (!format) throw new ClipboardError('Выберите назначение копирования формулы.');
   const result = core.serializeFormula(tree, format);
   const warnings = new Set(result.warnings);
-  let text = checkedText(result.text);
+  let text = checkedText(result.text), hint;
   if (target === 'docs') {
     if (/[\r\n\u0085\u2028\u2029]/.test(text)) {
       throw new ClipboardError('Для Google Документов нужна однострочная формула. Используйте DOCX.');
     }
     docsWarnings(text, warnings);
     text = checkedText('\\(' + text.trim() + '\\)');
+    hint = 'Вставьте сочетанием Ctrl+V и проверьте, можно ли править формулу в Google Документах.';
   } else if (target === 'word') {
-    warnings.add('При вставке MathML Word может изменить акценты или начертание. Для прямой вставки OMML используйте надстройку.');
+    text = inlineMathML(text, warnings);
+    hint = 'Для прямой вставки OMML используйте надстройку Word.';
   }
-  return Object.freeze({ target, format, text, warnings: Object.freeze([...warnings]) });
+  return Object.freeze({ target, format, text, warnings: Object.freeze([...warnings]), ...(hint ? { hint } : {}) });
+}
+
+export function installClipboard(editor) {
+  editor.setPasteReader(data => readClipboardData(data, localCore));
+  editor.setCopyProvider((tree, target) => prepareFormulaCopy(tree, target, localCore));
 }
 
 // Подключается только к явной команде копирования формулы целиком. Не меняем

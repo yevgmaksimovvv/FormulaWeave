@@ -31,8 +31,8 @@ test('Вставка читает только целую формулу и со
   assert.equal(formula.tree.numerator.value, 'm');
   assert.equal(formula.tree.denominator.value, '4');
   assert.equal(formula.tree.bar, 'bar');
-  assert.match(formula.warnings.join(' '), /начертание/);
-  assert.ok(formula.warnings.includes('Тест'));
+  assert.match(formula.hint, /оформление/);
+  assert.deepEqual(formula.warnings, ['Тест']);
   assert.deepEqual(event.reads, [DOCS_MIME]);
   assert.deepEqual(readClipboardData(paste(fraction).clipboardData, core), readDocsEquation(fraction, core));
   assert.equal(readDocsEquation(plain, core).tree.children[2].value, '8');

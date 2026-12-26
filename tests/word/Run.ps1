@@ -29,3 +29,10 @@ if ($Live) {
 if ($LASTEXITCODE -ne 0) { throw 'Проверка надстройки не прошла.' }
 & node (Join-Path $PSScriptRoot 'core-interop.js') $tests
 if ($LASTEXITCODE -ne 0) { throw 'Нарушена совместимость конвертера и надстройки.' }
+& node (Join-Path $PSScriptRoot 'docs-interop.js') $tests
+if ($LASTEXITCODE -ne 0) { throw 'Не прошла проверка обмена с Google Документами.' }
+$clipboardTests = Join-Path $output 'ClipPayloadTests.exe'
+& $compiler /nologo /target:exe /platform:x64 /checked+ /warnaserror+ /codepage:65001 /langversion:5 "/out:$clipboardTests" (Join-Path $word 'ClipPayload.cs') (Join-Path $PSScriptRoot '..\clipboard\ClipPayloadTests.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать тесты чтения контейнеров.' }
+& $clipboardTests
+if ($LASTEXITCODE -ne 0) { throw 'Ошибка при чтении контейнера браузера.' }

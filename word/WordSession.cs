@@ -60,7 +60,7 @@ namespace FormulaWeave.Word
         Target Insert(Target target, string package);
     }
 
-    internal sealed class WordSession : IWordSession
+    internal sealed class WordSession : IWordSession, IDocsSession
     {
         private readonly dynamic app;
 
@@ -92,11 +92,20 @@ namespace FormulaWeave.Word
                 (int)range.Bookmarks.Count == 0;
         }
 
-        public Target Capture()
+        public Target Capture() { return Capture(false, false, null); }
+
+        public Target CaptureDocs(bool paste, Target expected)
+        {
+            return Capture(true, paste, expected);
+        }
+
+        private Target Capture(bool docs, bool paste, Target expected)
         {
             if ((int)app.Documents.Count == 0) return Target.Unsupported("Откройте редактируемый документ в Word.");
             dynamic doc = app.ActiveDocument;
             dynamic window = app.ActiveWindow;
+            if (expected != null && (!Object.ReferenceEquals(expected.Document, (object)doc) ||
+                !Object.ReferenceEquals(expected.Window, (object)window))) return Target.Unsupported();
             dynamic selection = window.Selection;
             int type = (int)selection.Type;
             if ((bool)doc.ReadOnly || (int)doc.ProtectionType != -1)
@@ -117,6 +126,9 @@ namespace FormulaWeave.Word
             dynamic maths = range.OMaths;
             int count = (int)maths.Count;
             if (count > 1) return Target.Unsupported("Выделено несколько уравнений. Выберите только одно.");
+            // Не читать текст обычного выделения ради Ctrl+C. В режиме обмена
+            // курсор внутри или на границе OMath не считается полной формулой.
+            if (docs && (start == end ? !paste || count != 0 : count != 1)) return Target.Unsupported();
             if (count == 1)
             {
                 range = maths[1].Range;
@@ -187,19 +199,33 @@ namespace FormulaWeave.Word
 
         public Target Insert(Target target, string package)
         {
+            return Insert(target, package, null);
+        }
+
+        public void InsertDocs(Target target, string package, Func<bool> current)
+        {
+            Insert(target, package, current);
+        }
+
+        private Target Insert(Target target, string package, Func<bool> current)
+        {
             string expected = EquationXml.ContentKey(EquationXml.Extract(package));
             dynamic undo = app.UndoRecord;
             if ((bool)undo.IsRecordingCustomRecord)
                 throw new UserError("Word уже записывает другое действие. Повторите вставку позже.");
-            if (!target.Matches(Capture())) throw new UserError(Bridge.Changed);
+            if (!target.Matches(Capture(current != null, true, target)) || current != null && !current())
+                throw new UserError(Bridge.Changed);
             dynamic doc = target.Document;
             dynamic range = doc.Range(target.Start, target.End);
+            bool attempted = false;
             undo.StartCustomRecord("FormulaWeave");
             try
             {
                 Target result;
                 try
                 {
+                    if (current != null && !current()) throw new UserError(Bridge.Changed);
+                    attempted = true;
                     range.InsertXML(package);
                     // InsertXML collapses its range. Recompute the inserted span,
                     // without selecting a neighbouring formula in the paragraph.
@@ -220,6 +246,7 @@ namespace FormulaWeave.Word
             }
             catch (Exception cause)
             {
+                if (!attempted) throw;
                 throw AfterFailure(target, (object)undo, cause);
             }
         }
