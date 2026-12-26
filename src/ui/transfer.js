@@ -11,7 +11,7 @@ const storedTarget = () => {
   return 'word';
 };
 
-export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual}) {
+export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual,readSelection}) {
   const selector=document.getElementById('target');
   const copyButton=document.getElementById('copy');
   const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
@@ -33,8 +33,9 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     const {draft}=session.current;
     if(!draft.ready) throw Error(draft.error || 'Сначала введите формулу.');
     const partial=allowSelection && !field.selectionIsCollapsed && !wholeSelection();
-    const item=partial ? decorate(makeDraft(fromField(field.getValue(field.selection,'latex')),'mathlive',{
-      warnings:unique(draft.provenance??[],draft.previewWarnings),
+    const fragment=partial && readSelection();
+    const item=partial ? decorate(makeDraft(fromField(fragment.source),'mathlive',{
+      warnings:unique(draft.provenance??[],draft.previewWarnings,fragment.warning),
     },true), draft.appearance) : draft;
     if(!item.ready) throw Error('Выделите фрагмент целиком, вместе с его аргументами.');
     return { ...prepareCopy(item,selector.value,provider), partial };

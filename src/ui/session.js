@@ -32,7 +32,7 @@ export function createSession() {
     return true;
   }
 
-  function edit(source, visual = false, view = state.view) {
+  function edit(source, visual = false, view = state.view, textWarning = '') {
     const {saved} = state;
     // The quick input is an explicit replacement of the displayed source.
     // Only the visual field edits the base under the toolbar's overrides.
@@ -40,10 +40,10 @@ export function createSession() {
     const draft = appearance?.base ?? state.draft;
     const format = visual ? 'mathlive' : view;
     const derived = visual ? draft.format !== 'latex' : view !== 'auto' && view !== draft.format;
-    const keep = draft.tree && draft.ready && (derived || (visual && (draft.warnings.length || draft.previewWarnings.length)));
+    const keep = draft.tree && draft.ready && (derived || (visual && (textWarning || draft.warnings.length || draft.previewWarnings.length)));
     const carry = source.trim() && (visual || derived) && draft.ready
       ? unique(draft.provenance, visual?draft.previewWarnings:project(draft,view).warnings) : [];
-    const warnings=source.trim()?unique(state.losses??[],carry):[];
+    const warnings=source.trim()?unique(state.losses??[],carry,textWarning):[];
     let next;
     try {
       next = makeDraft(visual ? fromField(source) : source, format, {context:draft.context,warnings},visual);

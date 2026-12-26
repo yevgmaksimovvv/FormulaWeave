@@ -3,13 +3,14 @@ import { icon, mark } from './icons.js';
 import { setupPalette } from './palette.js';
 import { setupDialogs } from './dialogs.js';
 import { observeOverflow } from './overflow.js';
-import { formats, targets, unique, exportDraft, project, editableText } from './model.js';
+import { formats, targets, unique, exportDraft, project, editableText, makeDraft } from './model.js';
 import { createSession } from './session.js';
 import { describe, linkDescription } from './description.js';
 import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachControls } from './controls.js';
-import { installFieldAppearance, toField } from './appearance.js';
+import { installFieldAppearance, toField, fromField } from './appearance.js';
+import { readFieldText } from './field-text.js';
 
 const $ = id=>document.getElementById(id);
 function text(node,value) { if(node.textContent!==value) node.textContent=value; }
@@ -44,7 +45,7 @@ export function createEditor() {
   const listeners=new Set();
   const draftKeys=new WeakMap();
   let painting=false, lastValue='', description='', visualWarning='', hintState='';
-  let pendingShortcut=false;
+  let pendingShortcut=false, fieldText=null;
   populateOptions(format,{auto:'Авто',...formats});
   populateOptions($('target'),targets);
 
@@ -127,12 +128,14 @@ export function createEditor() {
     const {draft,selection}=session.current;
     painting=true;
     visualWarning='';
+    let projected='';
     try {
       // Only core-generated LaTeX reaches the renderer. The original source
       // (including XML, pasted text and unsupported commands) stays in the model.
       field.disabled=false;
       const preview=editableText(draft.appearance?.base ?? draft);
-      replaceExpression(toField(preview??''));
+      projected=toField(preview??'');
+      replaceExpression(projected);
       if (field.errors.length) throw Error();
       if(selection && selection.ranges.every(r=>r.every(offset=>offset>=0 && offset<=field.lastOffset))) {
         field.selection=selection;
@@ -147,7 +150,8 @@ export function createEditor() {
       // Silent setValue also bypasses this mirror. Keep the actual textbox
       // value consistent after loading, clearing or travelling in history.
       if(sink) text(sink,field.selectionIsCollapsed?'':field.getValue(field.selection,'latex-expanded'));
-      lastValue=field.value;
+      fieldText=readFieldText(field,null,null,projected);
+      lastValue=fieldText.latex;
       painting=false;
     }
   }
@@ -283,12 +287,13 @@ export function createEditor() {
   }
   function syncVisual(event) {
     if(painting || event?.type==='input' && event.composedPath()[0]!==field) return;
-    const value=field.value;
-    if(lastValue===value) return;
-    lastValue=value;
+    const next=readFieldText(field,fieldText);
+    if(lastValue===next.latex && (fieldText?.signature??'')===(next.signature??'')) return;
+    fieldText=next;
+    lastValue=next.latex;
     pendingShortcut=true;
     visualWarning='';
-    session.edit(value,true);
+    session.edit(next.source,true,session.current.view,next.warning);
     session.select(field.selection);
     update(session.current.draft.promoted);
   }
@@ -297,6 +302,21 @@ export function createEditor() {
     focus();
     if(['power','index','sum','integral','limit'].includes(template)) {
       latex=latex.replace('#0','\\mleft.#0\\mright.');
+    }
+    // The automatic #0 substitution re-parses the ambiguous LaTeX of a
+    // selection. Serialize the checked fragment when it contains text.
+    if(latex.includes('#0') && !field.selectionIsCollapsed && fieldText?.runs.length) {
+      const fragment=readFieldText(field,fieldText,field.selection);
+      if(fragment.latex.includes('\\text{')) {
+        try {
+          const item=makeDraft(fromField(fragment.source),'mathlive',{},true);
+          const safe=editableText(item);
+          if(!item.ready || !safe || fragment.warning || item.warnings.length) throw Error();
+          latex=latex.replace('#0',()=>safe);
+        } catch {
+          return shell.notify('Проверьте выделенный текст в строке ввода перед применением шаблона.','warning');
+        }
+      }
     }
     mathTyping();
     field.insert(toField(latex),{mode:'math',format:'latex',focus:true,selectionMode:'placeholder'});
@@ -312,6 +332,7 @@ export function createEditor() {
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description);
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,refresh:render,insert,syncVisual,
+    readSelection:()=>readFieldText(field,fieldText,field.selection),
     load:item=>{session.load(item);update();focus();},
   });
 
@@ -320,7 +341,11 @@ export function createEditor() {
   field.addEventListener('input',syncVisual);
   field.addEventListener('keyup',syncVisual,true);
   field.addEventListener('selection-change',()=>{
-    if(!painting && lastValue===field.value) session.select(field.selection);
+    if(painting || lastValue!==field.value) return;
+    // A real space after a symbol can leave the LaTeX string unchanged.
+    // In that case the selection belongs to the new edit, not its Undo entry.
+    if(fieldText?.runs.length && readFieldText(field,fieldText).signature!==fieldText.signature) return;
+    session.select(field.selection);
   });
   const focusTabs=setupPalette(insert);
   attachControls({field,source,focus,focusTabs,undo,redo,copy:transfer.copy,
