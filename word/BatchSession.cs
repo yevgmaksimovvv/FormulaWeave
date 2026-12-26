@@ -22,7 +22,7 @@ namespace FormulaWeave.Word
             // and direction overrides rather than trying to strip a prefix.
             if (String.IsNullOrWhiteSpace(name) || name.Length > 255 || name == "." || name == ".." ||
                 name.IndexOfAny(new[] {'/', '\\', ':', '*', '?', '"', '<', '>', '|'}) >= 0 ||
-                Regex.IsMatch(name, @"[\p{Cc}\p{Cf}]")) return "Документ Word";
+                Regex.IsMatch(name, @"[\p{Cc}\p{Cf}]|%(?:25)*(?:2[fF]|5[cC]|3[aA])")) return "Документ Word";
             return name;
         }
 
@@ -30,7 +30,8 @@ namespace FormulaWeave.Word
         {
             dynamic span = value, font = span.Font;
             return BatchRules.Hash(String.Join("\u001F", new object[] { font.Name, font.Size, font.Color,
-                font.Bold, font.Italic, font.Underline, font.Hidden, span.HighlightColorIndex }));
+                font.Bold, font.Italic, font.Underline, font.Hidden, font.StrikeThrough, font.DoubleStrikeThrough,
+                font.Subscript, font.Superscript, font.SmallCaps, font.AllCaps, span.HighlightColorIndex }));
         }
 
         internal static void Writable(object document, object window)
@@ -191,6 +192,7 @@ namespace FormulaWeave.Word
     internal sealed class BatchRange
     {
         private readonly object range;
+        private readonly BatchSlot slot;
         private readonly string original;
         internal readonly string Appearance;
         internal readonly int Start, End;
@@ -263,6 +265,7 @@ namespace FormulaWeave.Word
 
         private BatchRange(object equation, BatchEntry entry, BatchSlot pick)
         {
+            slot = pick;
             object current = equation;
             foreach (var step in pick.Path) current = Argument(current, step);
             dynamic span = ((dynamic)current).Range.Duplicate;
@@ -305,12 +308,22 @@ namespace FormulaWeave.Word
                 (string)current.Characters[1].Text == original, BatchRules.Stale);
         }
 
-        internal void Replace(string text, Action beginWrite)
+        internal string CurrentAppearance()
+        {
+            return BatchState.Appearance(range);
+        }
+
+        internal void Replace(object document, string text, Action beginWrite)
         {
             Verify();
             dynamic character = ((dynamic)range).Characters[1];
             beginWrite();
             character.Text = text;
+            // Reacquire the argument rather than reading an old Range, which
+            // may have collapsed or changed width after the native setter.
+            object current = ((dynamic)document).OMaths[slot.Ordinal];
+            foreach (var step in slot.Path) current = Argument(current, step);
+            BatchRules.Require(Matches((string)((dynamic)current).Range.Text, text), BatchRules.Inconsistent);
         }
     }
 }

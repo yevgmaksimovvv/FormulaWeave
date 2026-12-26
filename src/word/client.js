@@ -71,6 +71,13 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
   }
 
   function receive({ data }) {
+    if (data?.action === 'tools.invalidated' && data.id == null) {
+      revision++;
+      token = null;
+      if (pending) fail(new Error(pending.writing ? unknown : refresh));
+      else publish('idle', null, refresh);
+      return;
+    }
     if (!pending || !data || data.id !== pending.id) return;
     let result;
     try {
@@ -120,9 +127,9 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
     });
   }
 
-  async function selection() {
+  async function selection({ explicit = false } = {}) {
     checkIdle();
-    return request({ action: 'selection' });
+    return request({ action: 'selection', ...(explicit === true ? { refresh: true } : {}) });
   }
 
   async function insert({ revision: target, omml, replaceText = false } = {}) {

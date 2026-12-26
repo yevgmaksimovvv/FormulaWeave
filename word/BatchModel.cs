@@ -27,7 +27,7 @@ namespace FormulaWeave.Word
         internal const string TooLarge = "Документ слишком велик для групповой правки в Word. Попробуйте открыть копию DOCX.";
         internal const string Invalid = "Некорректная команда панели Word.";
         internal const string Inconsistent = "Не удалось сверить структуру документа Word. Обновите список формул.";
-        internal const string WrongWindow = "Вернитесь в исходное окно Word или заново откройте панель в нужном документе.";
+        internal const string WrongWindow = "Активируйте редактор и нажмите «Получить из Word» для текущего документа.";
 
         internal static void Require(bool ok, string error)
         {
@@ -80,7 +80,8 @@ namespace FormulaWeave.Word
         private static readonly XNamespace M = BatchRules.M, W = BatchRules.W;
         internal int Ordinal, Paragraph, Table, Row, Column, Start, End;
         internal bool Display, CanNumber;
-        internal string SectionId, Section, Omml, Number, Reason = "";
+        internal string SectionId, Section, SectionKey, Omml, Number, Reason = "";
+        internal int SectionStart;
         internal readonly List<BatchSlot> Slots = new List<BatchSlot>();
         internal string Id { get { return "m" + Ordinal; } }
 
@@ -121,11 +122,6 @@ namespace FormulaWeave.Word
             math.SetAttributeValue(XNamespace.Xmlns + "w", W.NamespaceName);
             Omml = math.ToString(SaveOptions.DisableFormatting);
             if (Omml.Length > 128 * 1024) { Omit("Формула больше 128 КиБ."); return; }
-            if (math.Descendants().Any(n => n.Name == M + "nor" || n.Name == M + "lit"))
-            {
-                Reason = "В формуле есть обычный текст. Доступен только поиск.";
-                return;
-            }
             foreach (var hide in math.Descendants().Where(n => n.Name == M + "degHide" ||
                 n.Name == M + "subHide" || n.Name == M + "supHide"))
             {
@@ -136,6 +132,12 @@ namespace FormulaWeave.Word
                     Omit(BatchRules.Restricted);
                     return;
                 }
+            }
+
+            if (math.Descendants().Any(n => n.Name == M + "nor" || n.Name == M + "lit"))
+            {
+                Reason = "В формуле есть обычный текст. Доступен только поиск.";
+                return;
             }
 
             // Match the exact UTF-16 position in the standalone OMML searched

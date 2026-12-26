@@ -26,8 +26,10 @@ namespace FormulaWeave.Tests
     public sealed class FakeWindow
     {
         public FakeSelection Selection;
+        public readonly FakeDocument Document;
         public FakeWindow(FakeDocument document)
         {
+            Document = document;
             document.Window = this;
             Selection = new FakeSelection { Range = document.Range(5, 5) };
         }
@@ -60,6 +62,7 @@ namespace FormulaWeave.Tests
     {
         public string Name = "Cambria Math";
         public int Size = 11, Color, Bold, Italic, Underline, Hidden;
+        public int StrikeThrough, DoubleStrikeThrough, Subscript, Superscript, SmallCaps, AllCaps;
     }
 
     public sealed class FakeDocument

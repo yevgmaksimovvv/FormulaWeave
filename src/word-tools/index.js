@@ -15,6 +15,12 @@ function context(item) {
   return parts.join(' · ');
 }
 
+function fileLabel(name) {
+  if (typeof name !== 'string' || name.length > 255 || !name.trim() || name === '.' || name === '..' ||
+      /[/\\:*?"<>|\p{Cc}\p{Cf}\p{Cs}]|%(?:25)*(?:2f|5c|3a)/iu.test(name)) return 'Документ Word';
+  return name;
+}
+
 function inventory(reply) {
   const sections = new Map();
   const items = reply.items.map(item => {
@@ -38,7 +44,7 @@ function inventory(reply) {
       reply.numbering.placement === 'inline' ? 'В той же строке справа от формулы.' : '',
   });
   return Object.freeze({
-    items: Object.freeze(items), sections: Object.freeze([...sections.values()]), numbering,
+    name: fileLabel(reply.name), items: Object.freeze(items), sections: Object.freeze([...sections.values()]), numbering,
     fields: reply.fields, pictures: reply.pictures, embedded: reply.embedded,
   });
 }
@@ -82,7 +88,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
       requireValue(result?.ok !== false, result?.error || stale);
       return result;
     } catch (error) {
-      reset();
+      if (before === generation) reset();
       throw error;
     } finally {
       running = false;
@@ -92,9 +98,12 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
   async function refresh() {
     requireValue(!running, 'Дождитесь ответа Word.');
     reset();
+    const requested = generation;
     const reply = await send('scan', {});
-    requireValue(reply?.token && Array.isArray(reply.items));
-    scan = inventory(reply);
+    requireValue(requested === generation && reply?.token && Array.isArray(reply.items));
+    const next = inventory(reply);
+    requireValue(requested === generation);
+    scan = next;
     token = reply.token;
     return scan;
   }
@@ -148,8 +157,10 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
       for (const message of plan.warnings) warnings.add(message);
     }
 
+    const requested = generation;
     const reply = await send('prepare', { token, picks, text });
-    requireValue(reply?.plan && reply.count === picks.length && reply.changes?.length === expected.size);
+    requireValue(requested === generation && reply?.plan &&
+      reply.count === picks.length && reply.changes?.length === expected.size);
     const changes = reply.changes.map(change => {
       const local = expected.get(change.target);
       requireValue(local && change.before === local.item.omml && change.after === local.xml);
@@ -159,6 +170,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
     const preview = Object.freeze({
       total: picks.length, changes: Object.freeze(changes), warnings: Object.freeze([...warnings]),
     });
+    requireValue(requested === generation);
     pending = { preview, key: reply.plan };
     return preview;
   }
@@ -167,7 +179,11 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
     requireValue(scan && !running);
     const payload = includeToken ? { token, ...fields } : fields;
     reset();
-    return send(action, payload);
+    const requested = generation;
+    const reply = await send(action, payload);
+    requireValue(requested === generation, action === 'goto' ? stale :
+      'Не удалось подтвердить результат. Проверьте открытый документ и историю отмены Word.');
+    return reply;
   }
 
   return Object.freeze({

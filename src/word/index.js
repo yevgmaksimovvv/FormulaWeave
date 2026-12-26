@@ -21,7 +21,13 @@ const labels = {
 // No write is triggered by startup, editing, import, Undo or a late host reply.
 export function installWord(editor, { webview = wordWebView(), timeoutMs, onState } = {}) {
   if (!webview) return null;
-  const client = createWordClient({ webview, timeoutMs, onState });
+  const client = createWordClient({ webview, timeoutMs, onState(state) {
+    if (state.status === 'idle') {
+      target = approval = null;
+      render();
+    }
+    onState?.(state);
+  } });
   let target = null;
   let approval = null;
   let busy = false;
@@ -69,8 +75,8 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     target = approval = null;
     render(before);
     try {
-      const result = await client.selection();
-      if (closed) return;
+      const result = await client.selection({ explicit: !initial });
+      if (closed || result.revision !== client.state.revision) return;
       if (result.kind === 'unsupported') {
         editor.notify(result.reason, 'warning');
         return;
@@ -158,7 +164,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       const result = await client.insert({
         revision: current.revision, omml: output.text, replaceText: current.kind === 'text',
       });
-      if (closed) return;
+      if (closed || result.revision !== client.state.revision) return;
       if (editor.getDraft().revision !== draft.revision) {
         editor.notify('Word принял предыдущую версию. Текущий черновик сохранён. Обновите выделение.', 'warning');
         return;

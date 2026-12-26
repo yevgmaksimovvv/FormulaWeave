@@ -101,8 +101,8 @@ namespace FormulaWeave.Word
             CheckWindow();
             object record = ((dynamic)application).UndoRecord;
             dynamic undo = record;
-            bool attempted = false, ended = false;
-            string written = null;
+            bool attempted = false, completed = false, ended = false;
+            string written = null, failureState = null;
             BatchRules.Require(!(bool)undo.IsRecordingCustomRecord, "Завершите другое действие в Word и повторите.");
             Action current = delegate {
                 CheckWindow();
@@ -128,6 +128,7 @@ namespace FormulaWeave.Word
                     run(beginWrite);
                     current();
                     BatchRules.Require(attempted, BatchRules.Stale);
+                    completed = true;
                 }
                 finally
                 {
@@ -139,6 +140,7 @@ namespace FormulaWeave.Word
                             {
                                 current();
                                 written = MainState();
+                                if (!completed) failureState = proof.AtFailure();
                                 current();
                             }
                         }
@@ -167,18 +169,21 @@ namespace FormulaWeave.Word
                 if (Diagnostics) Console.Error.WriteLine("Проверка записи: " + failure.GetType().Name);
 #endif
                 if (!attempted) throw;
-                if (!ended || written == null) throw new ToolError(Check);
+                // Word offers no reliable handle to the top of the Undo
+                // stack once the record is closed. A failure detected only
+                // during post-verification might be a newer user operation.
+                if (completed || !ended || written == null || failureState == null) throw new ToolError(Check);
                 if (written == before.Length + "/" + before.TextHash)
                     throw new ToolError(failure is ToolError ? failure.Message :
                         "Word не подтвердил изменение. Проверьте выбранное место перед повтором.");
-                // Only undo a mutation observed inside our own record, on the
-                // same active document, with the same final text. If ownership
-                // is unclear, stop and ask the user to inspect Word's history.
+                // The native setter failed inside the record. Require more
+                // than the text checksum before touching the undo stack.
                 try
                 {
                     CheckWindow();
                     BatchState.Writable(document, window);
-                    BatchRules.Require(MainState() == written && !(bool)undo.IsRecordingCustomRecord, Check);
+                    BatchRules.Require(proof.AtFailure() == failureState && MainState() == written &&
+                        !(bool)undo.IsRecordingCustomRecord, Check);
                     CheckWindow();
                     BatchRules.Require((bool)((dynamic)document).Undo(1), Check);
                     var restored = Read(null, false);
@@ -201,7 +206,7 @@ namespace FormulaWeave.Word
             var proof = Prove(before, plan, ranges);
             BatchRules.Require(proof.Signature == plan.NativeSignature, BatchRules.Stale);
             Record(before, proof, "FormulaWeave — замена обозначений", delegate(Action beginWrite) {
-                foreach (var range in ranges) range.Replace(plan.Text, beginWrite);
+                foreach (var range in ranges) range.Replace(document, plan.Text, beginWrite);
             }, delegate(BatchState result) {
                 BatchRules.Require(result.Source.Stamp == before.Source.Expected, BatchRules.Inconsistent);
             });
@@ -230,18 +235,20 @@ namespace FormulaWeave.Word
             }
             else if (before.Numbers.Stale == 0) return false;
 
+            string foreign = NumberBook.FieldStamp(document, before.Numbers);
             string expected = before.Numbers.Predict(document, position, display, reference);
             string added = position < 0 ? null : (reference == null ? "FWEqu" : "FWRef") + BatchRules.Ticket();
             string bookmark = reference == null ? null : reference.Name;
             var proof = new BatchProof(document, window, before, action, equations);
             Record(before, proof, "FormulaWeave — номера и ссылки", delegate(Action beginWrite) {
                 if (added != null) NumberBook.Add(document, position, display, added, bookmark, beginWrite);
-                before.Numbers.Update(document, position, added != null && bookmark == null, beginWrite);
+                before.Numbers.Update(document, position, added != null && bookmark == null, beginWrite,
+                    reference == null ? null : added, bookmark);
+                BatchRules.Require(BatchRules.Hash((string)((dynamic)document).Content.Text) == expected, NumberBook.Invalid);
             }, delegate(BatchState result) {
                 BatchRules.Require(result.Numbers != null && result.Numbers.Stale == 0 &&
-                    result.TextHash == expected && result.Source.Items.Count == before.Source.Items.Count &&
-                    result.Source.Items.Zip(before.Source.Items, (a, b) => a.Omml == b.Omml &&
-                        a.Display == b.Display && a.Section == b.Section).All(same => same), NumberBook.Invalid);
+                    result.TextHash == expected && NumberBook.FieldStamp(document, result.Numbers) == foreign &&
+                    before.Source.SameLayout(result.Source, display ? before.Selected.Paragraph : 0), NumberBook.Invalid);
                 before.Numbers.CheckSuccessor(result.Numbers, added, bookmark);
             });
             return true;

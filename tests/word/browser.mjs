@@ -80,7 +80,8 @@ async function check(browser, width, height, fromCaret = false) {
 
     async function refresh(fields) {
       await read.click();
-      await reply('selection', fields);
+      const request = await reply('selection', fields);
+      assert.equal(request.refresh, true);
     }
 
     if (fromCaret) {
@@ -142,6 +143,16 @@ async function check(browser, width, height, fromCaret = false) {
       const repaired = await reply('insert', { kind: 'equation', omml: filled });
       assert.equal(repaired.omml, filled);
       assert.match(repaired.omml, /<m:sub><m:eqArr>.*<\/m:e><m:e>.*<\/m:eqArr><\/m:sub>/);
+
+      await source.fill(operator);
+      await page.evaluate(() => window.chrome.webview.dispatchEvent(new MessageEvent('message', {
+        data: { action: 'tools.invalidated' },
+      })));
+      assert.ok(await apply.isDisabled());
+      assert.equal(await source.inputValue(), operator);
+      await refresh({ kind: 'caret' });
+      assert.equal(await source.inputValue(), operator);
+      assert.ok(await apply.isEnabled());
       assert.deepEqual(errors, []);
       console.log('Word editor: fresh insertion, example confirmation, linked edit, stale result rejected.');
       return;

@@ -72,6 +72,10 @@ namespace FormulaWeave.Word
             Reject(delegate { BatchSource.Parse(Flat(Paragraph(Ratio("a"))).Replace("/word/document.xml", "/word/header.xml")); });
 
             TestBook();
+            TestFields();
+            TestContext();
+            TestPrivacy();
+            TestLayout();
             TestBridge();
             TestGuard();
             TestEditorBridge();

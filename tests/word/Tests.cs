@@ -122,6 +122,45 @@ namespace FormulaWeave.Tests
             Check(app.ActiveDocument.Writes == 0 && app.UndoRecord.Starts == 0, "stale target modified document");
         }
 
+        private static void VisibleSession()
+        {
+            var app = new FakeWord();
+            var first = app.ActiveDocument;
+            var sender = new object();
+            bool visible = true;
+            using (var panel = new EditorBridge(app, sender, first, app.ActiveWindow, () => visible))
+            {
+                Func<object, Dictionary<string, object>> send = command =>
+                    (Dictionary<string, object>)Json.DeserializeObject(panel.Dispatch(sender, OfflineSite.Entry,
+                        OfflineSite.Entry, Json.Serialize(command)));
+                var startup = new { id = "open", action = "selection" };
+                var refresh = new { id = "user", action = "selection", refresh = true };
+                Func<object, object> write = token => new { id = "write", action = "insert", token = token,
+                    omml = Fraction("x") };
+                var selection = send(startup);
+                Check((string)selection["kind"] == "caret", "visible startup");
+                Check((bool)send(write(selection["token"]))["ok"] && first.Writes == 1, "active insertion");
+                selection = send(refresh);
+                Check((string)selection["kind"] == "equation", "explicit active read");
+                visible = false;
+                panel.ResetTools();
+                var next = new FakeDocument();
+                app.ActiveDocument = next;
+                app.ActiveWindow = new FakeWindow(next);
+                Check(!(bool)send(refresh)["ok"], "inactive explicit read");
+                visible = true;
+                Check(!(bool)send(startup)["ok"] && !(bool)send(write(selection["token"]))["ok"],
+                    "stale startup and write in different document");
+                var current = send(refresh);
+                Check((bool)send(write(current["token"]))["ok"] && next.Writes == 1 &&
+                    first.Writes == 1, "new window after explicit rebind");
+                selection = send(refresh);
+                app.UndoRecord.OnStart = panel.ResetTools;
+                Check(!(bool)send(write(selection["token"]))["ok"] && next.Writes == 1 && next.Undos == 0,
+                    "deactivation just before editor InsertXML");
+            }
+        }
+
         private static void Session()
         {
             Stale(app => app.ActiveDocument.Range(4, 4).Select());
@@ -379,6 +418,7 @@ namespace FormulaWeave.Tests
                 }
                 Xml();
                 Session();
+                VisibleSession();
                 VerifyWrites();
                 Offline();
                 Ribbon();

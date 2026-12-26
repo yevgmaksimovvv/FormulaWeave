@@ -34,11 +34,23 @@ namespace FormulaWeave.Word
             public object Font
             {
                 get { return new { Name = "Cambria Math", Bold = 0, Size = 11, Italic = 0, Underline = 0,
-                    Color = doc.Color, Hidden = doc.Hidden ? -1 : 0 }; }
+                    Color = doc.Color, Hidden = doc.Hidden ? -1 : 0,
+                    StrikeThrough = (doc.Style ?? "").Contains("<w:strike") ? -1 : 0,
+                    DoubleStrikeThrough = (doc.Style ?? "").Contains("<w:dstrike") ? -1 : 0,
+                    Subscript = 0, Superscript = 0, SmallCaps = 0, AllCaps = 0 }; }
             }
             public int HighlightColorIndex { get { return 0; } }
             public bool[] Information { get { return new bool[47]; } }
-            public One Fields { get { return new One(Start == 7 && End == 29 ? new SimField(doc) : null); } }
+            public One Fields
+            {
+                get
+                {
+                    if (Start == 7 && End == 29 && doc.Marked) return new One(new SimField(doc));
+                    if (doc.Link != null && Start == doc.Link.At && End == doc.Link.Stop) return new One(doc.Link);
+                    return new One(null);
+                }
+            }
+            public string Literal { get; set; }
             public One ContentControls { get { return new One(null); } }
             public One Revisions { get { return ContentControls; } }
             public One InlineShapes { get { return ContentControls; } }
@@ -63,6 +75,7 @@ namespace FormulaWeave.Word
             {
                 get
                 {
+                    if (Literal != null) return Literal;
                     if (whole) return doc.Visible;
                     if (doc.Marked && Start == 8 && End == 26) return doc.Code;
                     if (doc.Marked && Start == 27 && End == 28) return doc.Number;
@@ -83,7 +96,9 @@ namespace FormulaWeave.Word
             public void InsertXML(string package)
             {
                 doc.Writes++;
-                throw new InvalidOperationException("Неожиданная запись в устаревшую цель.");
+                Assert(doc.AllowLink && Start == End && End == doc.Content.End - 1 &&
+                    !doc.PendingLink && package.Contains("> ()<"), "Цель вставки ссылки.");
+                doc.PendingLink = true;
             }
 
             internal SimRange(SimDocument doc, int start, int end, bool whole = false)
@@ -107,6 +122,7 @@ namespace FormulaWeave.Word
             {
                 doc.Writes++;
                 doc.Number = "1";
+                doc.SequenceUpdates++;
                 return true;
             }
         }
@@ -115,13 +131,23 @@ namespace FormulaWeave.Word
         {
             private readonly SimDocument doc;
             internal SimBookmarks(SimDocument doc) { this.doc = doc; }
-            public bool Exists(string name) { return doc.Marked && doc.Mark == name; }
+            public bool Exists(string name)
+            {
+                return doc.Marked && doc.Mark == name || doc.Link != null && doc.Link.Bookmark == name;
+            }
+            public void Add(string name, SimRange span)
+            {
+                Assert(doc.Link != null && !Exists(name) && span.Start == doc.Link.At &&
+                    span.End == doc.Link.Stop, "Закладка новой ссылки.");
+                doc.Link.Bookmark = name;
+            }
             public object this[string name]
             {
                 get
                 {
                     if (!Exists(name)) throw new InvalidOperationException();
-                    return new { Range = doc.Range(7, 29) };
+                    return new { Range = name == doc.Mark ? doc.Range(7, 29) :
+                        doc.Range(doc.Link.At, doc.Link.Stop) };
                 }
             }
         }
@@ -184,12 +210,32 @@ namespace FormulaWeave.Word
             public Action Nested { get; set; }
             public string Style { get; set; }
             public SimUndo Record { get; set; }
-            public string Visible { get { return Prefix + " x/" + Value + (Marked ? " (" + Number + ")" : "") + " ;\r"; } }
-            public SimRange Content { get { return new SimRange(this, 0, Visible.Length + (Marked ? 21 : 0), true); } }
+            public int SequenceUpdates { get; set; }
+            public bool PendingLink { get; set; }
+            public bool AllowLink { get; set; }
+            public SecondaryField Link { get; set; }
+            public SecondaryField External { get; set; }
+            private int Extra { get { return Link != null ? Link.Hidden : External != null ? External.Hidden : 0; } }
+            public string Visible
+            {
+                get
+                {
+                    string suffix = PendingLink ? " (" + (Link == null ? "" : Link.Value) + ")" : "";
+                    if (External != null) suffix += External.Value;
+                    return Prefix + " x/" + Value + (Marked ? " (" + Number + ")" : "") + " ;" + suffix + "\r";
+                }
+            }
+            public SimRange Content { get { return new SimRange(this, 0, Visible.Length + (Marked ? 21 : 0) + Extra, true); } }
             public SimBookmarks Bookmarks { get { return new SimBookmarks(this); } }
-            public One Fields { get { return new One(Marked ? new SimField(this) : null); } }
+            public SimFields Fields { get { return new SimFields(this); } }
             public SimRange Range(int start, int end) { return new SimRange(this, start, end); }
-            public int VisibleOffset(int cp) { return Marked && cp >= 29 ? cp - 21 : cp; }
+            public int VisibleOffset(int cp)
+            {
+                int hidden = Marked && cp >= 29 ? 21 : 0;
+                var extra = Link ?? External;
+                if (extra != null && cp >= extra.Stop) hidden += extra.Hidden;
+                return cp - hidden;
+            }
             public string Xml
             {
                 get
@@ -197,8 +243,10 @@ namespace FormulaWeave.Word
                     string field = Marked ? Text(" (") + "<w:bookmarkStart w:id=\"1\" w:name=\"" + Mark +
                         "\"/><w:fldSimple w:instr=\"" + Code + "\">" + Text(Number) +
                         "</w:fldSimple><w:bookmarkEnd w:id=\"1\"/>" + Text(")") : "";
+                    string extra = Link != null ? Text(" (") + Link.Xml + Text(")") :
+                        External != null ? External.Xml : "";
                     return Flat(Paragraph(Text(Prefix + " ") + MathXml(Fraction(Run("x"),
-                        "<m:r>" + Style + "<m:t>" + Value + "</m:t></m:r>")) + field + Text(" ;")));
+                        "<m:r>" + Style + "<m:t>" + Value + "</m:t></m:r>")) + field + Text(" ;") + extra));
                 }
             }
             public One OMaths

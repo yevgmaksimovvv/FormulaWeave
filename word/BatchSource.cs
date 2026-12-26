@@ -19,7 +19,7 @@ namespace FormulaWeave.Word
         internal readonly List<BatchEntry> Items = new List<BatchEntry>();
         internal readonly List<string> Marks = new List<string>();
         internal string Stamp, Expected, Styles;
-        internal int FieldCount, Candidates, Pictures, Embedded;
+        internal int FieldCount, Candidates, Pictures, Embedded, ParagraphCount;
         internal bool HasHiddenRows;
         internal string FieldRisk = "", NumberRisk = "";
 
@@ -107,12 +107,33 @@ namespace FormulaWeave.Word
             return false;
         }
 
-        private static string Title(XElement p, int paragraph)
+        private static bool Concealed(XElement element)
+        {
+            return element.Descendants().Any(n => (n.Name == W + "vanish" || n.Name == W + "webHidden" ||
+                n.Name == W + "specVanish") && !new[] { "0", "false", "off" }.Contains(Value(n)));
+        }
+
+        private static bool MaskedStyle(XElement element, Dictionary<string, XElement> styles)
+        {
+            foreach (var styleRef in element.Descendants().Where(n => n.Name == W + "pStyle" || n.Name == W + "rStyle"))
+            {
+                string id = Value(styleRef);
+                for (int depth = 0; id != null; ++depth)
+                {
+                    XElement style;
+                    if (depth >= 16 || !styles.TryGetValue(id, out style) || Concealed(style)) return true;
+                    id = Value(style.Element(W + "basedOn"));
+                }
+            }
+            return false;
+        }
+
+        private static string Title(XElement p, int paragraph, bool unsafeText)
         {
             // Only plain, visible heading runs are useful in the list. Never
             // include field results, hyperlinks, revision text or other prose.
             string fallback = "Заголовок в абзаце " + paragraph;
-            if (p.Elements().Any(n => n.Name != W + "pPr" && n.Name != W + "r" &&
+            if (unsafeText || p.Elements().Any(n => n.Name != W + "pPr" && n.Name != W + "r" &&
                     n.Name != W + "bookmarkStart" && n.Name != W + "bookmarkEnd") ||
                 p.Descendants().Any(n => n.Name == W + "vanish" || n.Name == W + "webHidden" ||
                     n.Name == W + "specVanish" || n.Name == W + "fldChar" || n.Name == W + "instrText")) return fallback;
@@ -128,11 +149,19 @@ namespace FormulaWeave.Word
                 .Any(flag => !new[] { "0", "false", "off" }.Contains(Value(flag)));
         }
 
+        private static bool Revision(XElement n)
+        {
+            return n.Name == W + "cellDel" || n.Name == W + "cellIns" || n.Name == W + "cellMerge" ||
+                n.Name == W + "trPrChange" || n.Name == W + "tcPrChange" || n.Name == W + "tblPrChange" ||
+                n.Name == W + "ins" || n.Name == W + "del" || n.Name == W + "moveTo" || n.Name == W + "moveFrom";
+        }
+
         private static bool SafeAncestor(XElement element)
         {
             return element.Ancestors().All(n => n.Name == W + "body" || n.Name == W + "tbl" ||
-                n.Name == W + "tr" && !HiddenRow(n) || n.Name == W + "tc" || n.Name == W + "p" ||
-                n.Name == M + "oMathPara");
+                (n.Name == W + "tr" && !HiddenRow(n) && !n.Elements(W + "trPr").Descendants().Any(Revision)) ||
+                (n.Name == W + "tc" && !n.Elements(W + "tcPr").Descendants().Any(Revision)) ||
+                n.Name == W + "p" || n.Name == M + "oMathPara");
         }
 
         private void Instruction(string code)
@@ -151,6 +180,7 @@ namespace FormulaWeave.Word
             var stack = new Stack<StringBuilder>();
             foreach (var node in body.Descendants().Where(InStory))
             {
+                if (node.Name == W + "p" && stack.Count != 0) unsafeItems.Add(node);
                 if (node.Name == W + "bookmarkStart")
                 {
                     string name = (string)node.Attribute(W + "name");
@@ -186,9 +216,8 @@ namespace FormulaWeave.Word
                 else if (node.Name == M + "oMath" && stack.Count != 0) unsafeItems.Add(node);
                 else if (node.Name == W + "drawing" || node.Name == W + "pict") Pictures++;
                 else if (node.Name == W + "object") Embedded++;
-                else if (node.Name == W + "permStart" || node.Name == W + "permEnd" ||
-                    node.Name == W + "ins" || node.Name == W + "del" || node.Name == W + "moveTo" ||
-                    node.Name == W + "moveFrom") FieldRisk = BatchRules.Protected;
+                else if (node.Name == W + "permStart" || node.Name == W + "permEnd" || Revision(node))
+                    FieldRisk = BatchRules.Protected;
             }
             if (stack.Count > 0) FieldRisk = BatchRules.Inconsistent;
             return unsafeItems;
@@ -214,26 +243,34 @@ namespace FormulaWeave.Word
             var underField = InspectFields(body);
             var tables = body.Descendants(W + "tbl").Where(InStory).ToList();
             var paragraphs = body.Descendants(W + "p").Where(InStory).ToList();
-            string title = "Основной текст", section = "s1";
-            bool boundary = false;
-            int volume = 0;
+            string title = "Основной текст", sectionKey = "main";
+            string boundaryKey = null;
+            bool hiddenDefault = styles != null && (styles.Elements(W + "docDefaults").Any(Concealed) ||
+                styles.Elements(W + "style").Where(s =>
+                    new[] { "1", "true", "on" }.Contains((string)s.Attribute(W + "default"))).Any(Concealed));
+            int volume = 0, sectionStart = 1;
+            ParagraphCount = paragraphs.Count;
             for (int i = 0; i < paragraphs.Count; i++)
             {
                 var p = paragraphs[i];
                 var table = p.Ancestors(W + "tbl").FirstOrDefault();
                 bool heading = table == null && SafeAncestor(p) && Heading(p, byId);
-                if (heading || boundary)
+                if (heading || boundaryKey != null)
                 {
-                    section = "s" + (i + 1);
-                    title = heading ? Title(p, i + 1) : "Раздел в абзаце " + (i + 1);
+                    sectionStart = i + 1;
+                    sectionKey = heading ? "heading/" + BatchRules.Hash(p.ToString(SaveOptions.DisableFormatting)) : boundaryKey;
+                    title = heading ? Title(p, sectionStart, hiddenDefault || underField.Contains(p) || MaskedStyle(p, byId)) :
+                        "Раздел в абзаце " + sectionStart;
                 }
-                boundary = p.Elements(W + "pPr").Elements(W + "sectPr").Any();
+                var sectionEnd = p.Elements(W + "pPr").Elements(W + "sectPr").FirstOrDefault();
+                boundaryKey = sectionEnd == null ? null : "section/" + BatchRules.Hash(sectionEnd.ToString(SaveOptions.DisableFormatting));
                 var maths = p.Descendants(M + "oMath").Where(InStory).ToList();
                 foreach (var raw in maths)
                 {
                     BatchRules.Require(Items.Count < MaxEquations, BatchRules.TooLarge);
                     var entry = new BatchEntry {
-                        Ordinal = Items.Count + 1, Paragraph = i + 1, Section = title, SectionId = section,
+                        Ordinal = Items.Count + 1, Paragraph = i + 1, Section = title, SectionId = "s" + sectionStart,
+                        SectionKey = sectionKey, SectionStart = sectionStart,
                         Display = raw.Parent.Name == M + "oMathPara",
                         Number = maths.Count == 1 ? PrintedNumber(p) : null
                     };
@@ -246,12 +283,13 @@ namespace FormulaWeave.Word
                         if (row != null) entry.Row = row.ElementsBeforeSelf(W + "tr").Count() + 1;
                         if (cell != null) entry.Column = cell.ElementsBeforeSelf(W + "tc").Count() + 1;
                     }
-                    if (!SafeAncestor(raw) || underField.Contains(raw))
+                    if (!SafeAncestor(raw) || underField.Contains(raw) || hiddenDefault ||
+                        p.Elements(W + "pPr").Any(props => MaskedStyle(props, byId)) || MaskedStyle(raw, byId))
                     {
                         entry.Omit(BatchRules.Restricted);
                         continue;
                     }
-                    entry.CanNumber = !heading && !boundary && maths.Count == 1 && entry.Number == null &&
+                    entry.CanNumber = !heading && sectionEnd == null && maths.Count == 1 && entry.Number == null &&
                         !p.Descendants().Any(n => n.Name == W + "fldSimple" || n.Name == W + "fldChar" ||
                             n.Name == W + "hyperlink" || n.Name == W + "sdt" || n.Name == W + "numPr");
                     if (entry.Display && i + 1 < paragraphs.Count &&
@@ -266,6 +304,26 @@ namespace FormulaWeave.Word
                 }
             }
             BatchRules.Require(Items.Count == body.Descendants(M + "oMath").Count(InStory), BatchRules.Inconsistent);
+        }
+
+        // A displayed number inserts exactly one paragraph. Section labels
+        // may include the new ordinal, so compare the section definition and
+        // its relocated start, never a translated fallback label.
+        internal bool SameLayout(BatchSource next, int addedAfter)
+        {
+            if (next.ParagraphCount != ParagraphCount + (addedAfter > 0 ? 1 : 0) ||
+                next.Items.Count != Items.Count || addedAfter > ParagraphCount) return false;
+            for (int i = 0; i < Items.Count; ++i)
+            {
+                var old = Items[i];
+                var item = next.Items[i];
+                int paragraph = old.Paragraph + (addedAfter > 0 && old.Paragraph > addedAfter ? 1 : 0);
+                int start = old.SectionStart + (addedAfter > 0 && old.SectionStart > addedAfter ? 1 : 0);
+                if (item.Paragraph != paragraph || item.SectionStart != start || item.SectionKey != old.SectionKey ||
+                    item.Table != old.Table || item.Row != old.Row || item.Column != old.Column ||
+                    item.Omml != old.Omml || item.Display != old.Display) return false;
+            }
+            return true;
         }
     }
 }

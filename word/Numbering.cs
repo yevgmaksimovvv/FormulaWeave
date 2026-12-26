@@ -132,6 +132,34 @@ namespace FormulaWeave.Word
             }
         }
 
+        // Keep only local digests. Foreign fields may move when a number
+        // changes width, but their order, instruction, result and formatting
+        // must be preserved. Never update a field while inspecting it.
+        internal static string FieldStamp(object document, NumberBook exclude = null)
+        {
+            dynamic fields = ((dynamic)document).Fields;
+            int count = (int)fields.Count;
+            BatchRules.Require(count >= 0 && count <= 4096, BatchRules.TooLarge);
+            var own = exclude == null ? null : new HashSet<int>(exclude.marks.Select(m => m.Start));
+            var evidence = new StringBuilder();
+            for (int i = 1; i <= count; i++)
+            {
+                dynamic field = fields[i];
+                dynamic code = field.Code;
+                int start = (int)code.Start - 1;
+                if (own != null && own.Remove(start)) continue;
+                dynamic result = field.Result;
+                if (own == null)
+                    evidence.Append(start).Append(':').Append((int)code.End).Append(':').Append((int)result.End);
+                evidence.Append('#').Append((int)field.Type).Append(':').Append((bool)field.Locked)
+                    .Append(':').Append(BatchRules.Hash((string)code.Text))
+                    .Append(':').Append(BatchRules.Hash((string)result.Text))
+                    .Append(':').Append(BatchState.Appearance((object)result));
+            }
+            BatchRules.Require(own == null || own.Count == 0, Invalid);
+            return BatchRules.Hash(evidence.ToString());
+        }
+
         internal static NumberBook Read(object document, BatchSource source)
         {
             BatchRules.Require(source.NumberRisk == "", source.NumberRisk);
@@ -204,7 +232,8 @@ namespace FormulaWeave.Word
                 BatchRules.Require(next.marks.Any(n => n.Name == added && n.Target == target), Invalid);
         }
 
-        internal void Update(object document, int position, bool sequence, Action checkpoint)
+        internal void Update(object document, int position, bool sequence, Action checkpoint,
+            string newReference = null, string target = null)
         {
             var expected = OrderedValues(position, sequence);
             // Fields.Update would evaluate unrelated content. Reacquire by
@@ -220,6 +249,18 @@ namespace FormulaWeave.Word
                 checkpoint();
                 selected.Update();
                 BatchRules.Require((string)selected.Result.Text == wanted, Invalid);
+            }
+            if (newReference == null) return;
+            // Word computes a newly inserted REF immediately. If its SEQ
+            // was stale, resolve the same bookmark again after updating SEQ.
+            object added;
+            var link = ReadMark(document, newReference, out added);
+            BatchRules.Require(link.Target == target && expected.ContainsKey(target), Invalid);
+            if (link.Current != expected[target])
+            {
+                checkpoint();
+                ((dynamic)added).Update();
+                BatchRules.Require((string)((dynamic)added).Result.Text == expected[target], Invalid);
             }
         }
 

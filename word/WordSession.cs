@@ -74,8 +74,13 @@ namespace FormulaWeave.Word
     {
         private const string UndoName = "FormulaWeave";
         private readonly dynamic app;
+        private readonly Func<bool> editorActive;
 
-        internal WordSession(object application) { app = application; }
+        internal WordSession(object application, Func<bool> editorActive = null)
+        {
+            app = application;
+            this.editorActive = editorActive;
+        }
 
         private static string Digest(string text)
         {
@@ -85,10 +90,7 @@ namespace FormulaWeave.Word
 
         private static string Appearance(dynamic range)
         {
-            dynamic font = range.Font;
-            string value = String.Join("\u001F", new object[] { font.Name, font.Size, font.Color, font.Bold,
-                font.Italic, font.Underline, range.HighlightColorIndex });
-            return Digest(value);
+            return BatchState.Appearance((object)range);
         }
 
         private static bool SafeRange(dynamic range)
@@ -117,6 +119,7 @@ namespace FormulaWeave.Word
 
         private Target Capture(bool docs, bool paste, Target expected, Action<object, int, int> readStructure = null)
         {
+            if (editorActive != null && !editorActive()) throw new UserError(Bridge.Changed);
             if ((int)app.Documents.Count == 0) return Target.Unsupported("Откройте редактируемый документ в Word.");
             dynamic doc = app.ActiveDocument;
             dynamic window = app.ActiveWindow;
@@ -186,7 +189,7 @@ namespace FormulaWeave.Word
 
         private bool Active(Target target)
         {
-            return (int)app.Documents.Count != 0 &&
+            return (editorActive == null || editorActive()) && (int)app.Documents.Count != 0 &&
                 Object.ReferenceEquals((object)app.ActiveDocument, target.Document) &&
                 Object.ReferenceEquals((object)app.ActiveWindow, target.Window);
         }
@@ -269,9 +272,7 @@ namespace FormulaWeave.Word
             const string unknown = "Не удалось подтвердить вставку или восстановление исходного содержимого. Проверьте документ в Word.";
             try
             {
-                if (!Object.ReferenceEquals((object)app.ActiveDocument, target.Document) ||
-                    !Object.ReferenceEquals((object)app.ActiveWindow, target.Window) ||
-                    (bool)((dynamic)record).IsRecordingCustomRecord)
+                if (!Active(target) || (bool)((dynamic)record).IsRecordingCustomRecord)
                     return new UserError(unknown, cause);
                 // No change means no record of our own. Do not consume the
                 // user's preceding Undo, even if Word changed its Saved flag.
@@ -370,12 +371,22 @@ namespace FormulaWeave.Word
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { RecursionLimit = 4, MaxJsonLength = 2 * 1024 * 1024 };
         private Target current;
 
-        private readonly Action beforeInsert;
+        private readonly Action beforeInsert, rebind;
+        private readonly Func<bool> active;
 
-        internal Bridge(IWordSession session, Action beforeInsert = null)
+        internal Bridge(IWordSession session, Action beforeInsert = null, Action rebind = null, Func<bool> active = null)
         {
             this.session = session;
             this.beforeInsert = beforeInsert;
+            this.rebind = rebind;
+            this.active = active;
+        }
+
+        private void RequireActive()
+        {
+            if (active == null || active()) return;
+            Reset();
+            throw new UserError("Активируйте редактор и нажмите «Получить из Word» для текущего документа.");
         }
 
         internal void Reset() { current = null; }
@@ -390,6 +401,7 @@ namespace FormulaWeave.Word
 
         private string Success(string id, Target target)
         {
+            RequireActive();
             var response = new Dictionary<string, object> {
                 {"id", id}, {"ok", true}, {"token", target.Token}, {"kind", target.Kind}
             };
@@ -414,10 +426,16 @@ namespace FormulaWeave.Word
                 if (action == "selection")
                 {
                     current = null;
-                    if (request.Count != 2) throw new UserError(Invalid);
+                    object explicitRequest;
+                    bool refresh = request.TryGetValue("refresh", out explicitRequest);
+                    if (request.Count != (refresh ? 3 : 2) || refresh && !Object.Equals(explicitRequest, true))
+                        throw new UserError(Invalid);
+                    if (refresh && rebind != null) rebind();
+                    RequireActive();
                     return Success(id, session.Capture());
                 }
                 if (action != "insert") throw new UserError("Команда не поддерживается надстройкой Word.");
+                RequireActive();
                 object flag;
                 bool hasFlag = request.TryGetValue("replaceText", out flag);
                 if (request.Count != (hasFlag ? 5 : 4) || (hasFlag && !(flag is bool))) throw new UserError(Invalid);
@@ -429,6 +447,7 @@ namespace FormulaWeave.Word
                     throw new UserError("Подтвердите замену выделенного текста формулой.");
                 string package = EquationXml.Package(Field(request, "omml"));
                 current = null; // consume before COM can re-enter the message pump
+                RequireActive();
                 if (beforeInsert != null) beforeInsert();
                 return Success(id, session.Insert(target, package));
             }

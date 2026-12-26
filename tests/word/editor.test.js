@@ -66,6 +66,34 @@ function open(editor = new Editor()) {
   return { editor, webview, controller, apply: editor.buttons.get('word-insert'), read: editor.buttons.get('word-selection') };
 }
 
+test('Только явный выбор разрешает повторное чтение. При деактивации остаётся черновик', async () => {
+  const { editor, controller, webview, apply, read } = open();
+  assert.deepEqual(Object.keys(webview.sent[0]).sort(), ['action', 'id']);
+  webview.select('caret');
+  await controller.ready;
+  editor.edit('q');
+  const draft = editor.getDraft();
+  assert.equal(apply.disabled, false);
+  webview.reply({ action: 'tools.invalidated' }, null);
+  assert.equal(apply.disabled, true);
+  await apply.click();
+  assert.equal(webview.sent.length, 1);
+  assert.deepEqual(editor.getDraft(), draft);
+  const recapture = read.click();
+  assert.equal(webview.sent.at(-1).refresh, true);
+  webview.select('equation', { omml: omml('t') });
+  await recapture;
+  assert.equal(editor.getDraft().source, omml('t'));
+  assert.equal(apply.disabled, false);
+  const interrupted = read.click();
+  webview.select('equation', { omml: omml('z') });
+  webview.reply({ action: 'tools.invalidated' }, null);
+  await interrupted;
+  assert.equal(editor.getDraft().source, omml('t'));
+  assert.equal(apply.disabled, true);
+  controller.dispose();
+});
+
 test('После замены звёздочки Word показывает предупреждение и сохраняет исходный черновик', async () => {
   const { editor, controller, webview, apply } = open();
   webview.select('caret');

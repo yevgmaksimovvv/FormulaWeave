@@ -7,28 +7,76 @@ namespace FormulaWeave.Word
     // open another path to Word while a native command is in progress.
     internal sealed class EditorBridge : IDisposable
     {
-        private readonly object owner;
+        private readonly object owner, application;
+        private readonly Func<bool> active;
         private readonly Bridge editor;
-        private readonly WordTools tools;
+        private object document, window;
+        private WordTools tools;
         private bool busy, closed;
+        private long generation, invocation;
 
         internal EditorBridge(object application, object core, object document, object window,
             Func<bool> active, IWordSession session = null)
         {
             owner = core;
-            editor = new Bridge(session ?? new WordSession(application), ResetTools);
-            tools = new WordTools(application, core, document, window, active, editor.Reset);
+            this.application = application;
+            this.active = active;
+            editor = new Bridge(session ?? new WordSession(application, Current),
+                delegate { tools.Reset(); }, Rebind, Current);
+            Bind(document, window);
         }
 
-        internal void ResetTools() { tools.Reset(); }
+        private void Bind(object doc, object view)
+        {
+            document = doc;
+            window = view;
+            tools = new WordTools(application, owner, document, window, Ready, editor.Reset);
+        }
+
+        private bool Ready()
+        {
+            return !closed && busy && invocation == generation && active();
+        }
+
+        private bool Current()
+        {
+            dynamic app = application;
+            return Ready() && (int)app.Documents.Count > 0 &&
+                Object.ReferenceEquals(document, (object)app.ActiveDocument) &&
+                Object.ReferenceEquals(window, (object)app.ActiveWindow) &&
+                Object.ReferenceEquals(document, (object)((dynamic)window).Document) && Ready();
+        }
+
+        // Only a new, explicit "Получить из Word" can switch the binding.
+        // Automatic initial selection must still match the opening window.
+        private void Rebind()
+        {
+            dynamic app = application;
+            if (!Ready() || (int)app.Documents.Count == 0) throw new UserError(Bridge.Changed);
+            object view = app.ActiveWindow, doc = app.ActiveDocument;
+            if (!Object.ReferenceEquals(doc, (object)((dynamic)view).Document) || !Ready())
+                throw new UserError(Bridge.Changed);
+            if (Object.ReferenceEquals(window, view) && Object.ReferenceEquals(document, doc)) return;
+            tools.Reset();
+            Bind(doc, view);
+        }
+
+        internal void ResetTools()
+        {
+            generation++;
+            tools.Reset();
+            editor.Reset();
+        }
 
         internal string Dispatch(object sender, string source, string activeSource, string message)
         {
             if (closed || busy || !Object.ReferenceEquals(sender, owner) ||
                 source != WordTools.Page || activeSource != WordTools.Page) return null;
             busy = true;
+            invocation = ++generation;
             try
             {
+                if (!Ready()) ResetTools();
                 string response = tools.Dispatch(sender, source, activeSource, message);
                 if (response == null && !closed) response = editor.Dispatch(message);
                 return closed ? null : response;
@@ -39,8 +87,7 @@ namespace FormulaWeave.Word
         public void Dispose()
         {
             closed = true;
-            tools.Reset();
-            editor.Reset();
+            ResetTools();
         }
     }
 }
