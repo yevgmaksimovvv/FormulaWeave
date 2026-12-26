@@ -32,7 +32,7 @@ export function createSession() {
     return true;
   }
 
-  function edit(source, visual = false, view = state.view, textWarning = '') {
+  function edit(source, visual = false, view = state.view, textWarning = '', replaceAll = false) {
     const {saved} = state;
     // The quick input is an explicit replacement of the displayed source.
     // Only the visual field edits the base under the toolbar's overrides.
@@ -46,6 +46,18 @@ export function createSession() {
     const warnings=source.trim()?unique(state.losses??[],carry,textWarning):[];
     let next;
     try {
+      // A full replacement of the original quick input can start a new
+      // formula. Drop only the previous text-mapping warning, only if no
+      // text survives. Other warnings and prior history remain intact.
+      if (replaceAll && !visual && !derived && !draft.appearance && state.textWarning &&
+          source.trim()!==draft.source.trim()) {
+        const losses=warnings.filter(item=>item!==state.textWarning);
+        const fresh=makeDraft(source,format,{context:draft.context,warnings:losses});
+        if(fresh.ready && !fresh.kinds.has('text')) {
+          record({draft:fresh,view,pinned:state.pinned,saved:losses.length?saved:null,losses});
+          return;
+        }
+      }
       next = makeDraft(visual ? fromField(source) : source, format, {context:draft.context,warnings},visual);
       if (visual) next = retainSingleStyle(draft, next);
       if (appearance) next = decorate(next, appearance);
@@ -57,6 +69,7 @@ export function createSession() {
     record({
       draft:next, view:pinned || visual && next.kind==='invalid'?'latex':view, pinned,
       saved:saved ?? (keep ? draft : null),losses:warnings,
+      textWarning:source.trim() ? textWarning || state.textWarning : '',
     });
   }
 

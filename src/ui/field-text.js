@@ -1,6 +1,9 @@
+import { convertLatexToMathMl } from 'mathlive';
 import { parseFormula, serializeFormula } from '../core/index.js';
+import { fromField, toField } from './appearance.js';
+import { makeDraft } from './model.js';
 import { readXML } from '../core/xml.js';
-import { checkString } from '../core/tree.js';
+import { checkString, limits } from '../core/tree.js';
 
 const uncertain = 'Некоторые знаки, пробелы или оформление текста могли измениться. Сверьте запись с исходником.';
 
@@ -28,25 +31,62 @@ function groups(latex) {
 
 // MathLive writes both A€B and A€ B as A\euro B. Only its text nodes
 // distinguish these. Never reconstruct any mathematical node from MathML.
-function visibleRuns(fragment) {
+function readLayout(fragment) {
   checkString(fragment);
   const xml=fragment.replaceAll('&nbsp;','&#160;').replaceAll('&ne;','&#8800;');
   const root=readXML('<math>'+xml+'</math>');
-  const values=[];
+  const values=[], shape=[];
   function visit(node) {
+    shape.push(node.localName,'(');
     if(node.localName==='mtext') {
       if(node.firstChild && (node.firstChild!==node.lastChild || node.firstChild.nodeType!==3)) throw Error();
       values.push(node.textContent);
-      return;
+    } else {
+      for(const child of Array.from(node.childNodes)) if(child.nodeType===1) visit(child);
     }
-    const children=Array.from(node.childNodes).filter(child=>child.nodeType===1);
-    // In LaTeX the index in sqrt and the annotations in overset and
-    // underset precede the expression they modify.
-    if(['mroot','mover','munder'].includes(node.localName)) children.reverse();
-    children.forEach(visit);
+    shape.push(')');
   }
   visit(root);
-  return values;
+  return {values,shape:shape.join('')};
+}
+
+// Both nesting orders of overset/underset can become a single munderover.
+// The same XML element can also represent an operator with limits. Recover
+// the permutation by placing unique labels on the *checked* formula, not by
+// guessing from the element name or matching possibly identical strings.
+function slotOrder(latex, slots, actual, cached, maxMatrixCols) {
+  if(actual.values.length!==slots.length) throw Error();
+  if(slots.length<2) return null;
+  let marked='',offset=0;
+  const labels=new Map();
+  for(const [index,slot] of slots.entries()) {
+    const label='FWslot'+index;
+    labels.set(label,index);
+    marked+=latex.slice(offset,slot.start)+'\\text{'+label+'}';
+    offset=slot.end;
+  }
+  marked+=latex.slice(offset);
+  if(cached?.marked===marked && cached.shape===actual.shape && cached.maxMatrixCols===maxMatrixCols) return cached;
+  const draft=makeDraft(fromField(marked),'mathlive');
+  if(!draft.preview) throw Error();
+  let probeLatex=toField(draft.preview);
+  // MathLive 0.111.4's static converter ignores maxMatrixCols in options.
+  // Specify the active field's columns on each probe matrix explicitly.
+  if(maxMatrixCols!==undefined && draft.kinds.has('matrix')) {
+    if(!Number.isSafeInteger(maxMatrixCols) || maxMatrixCols<1 || maxMatrixCols>limits.cells) throw Error();
+    const columns='['+'c'.repeat(maxMatrixCols)+']';
+    probeLatex=probeLatex.replace(/\\begin\{(?:[pbBvV]?matrix|smallmatrix)\}/g,open=>open+columns);
+    checkString(probeLatex);
+  }
+  const probe=readLayout(convertLatexToMathMl(probeLatex));
+  if(probe.shape!==actual.shape) throw Error();
+  const order=probe.values.map(label=>{
+    const index=labels.get(label);
+    if(!labels.delete(label)) throw Error();
+    return index;
+  });
+  if(labels.size) throw Error();
+  return {marked,shape:actual.shape,order,maxMatrixCols};
 }
 
 // A partial range may export text as a list of mi elements. Determine which
@@ -132,14 +172,26 @@ export function readFieldText(field, previous=null, selection=null, preview=null
   try {
     const slots=groups(latex);
     const original=preview===null ? null : groups(preview);
-    const visible=selection ? selectedRuns(field,selection) : visibleRuns(field.getValue('math-ml'));
-    if(visible.length!==slots.length || original && original.length!==slots.length) throw Error();
+    if(original && original.length!==slots.length) throw Error();
+    const actual=selection && slots.length===1 ? {values:selectedRuns(field,selection)}
+      : readLayout(selection ? field.getValue(selection,'math-ml') : field.getValue('math-ml'));
+    const layout=slotOrder(latex,slots,actual,previous?.layout,field.maxMatrixCols);
+    const visible=[],priorSlots=[];
+    const priorOrder=preview!==null && preview!==latex
+      ? slotOrder(preview,original,actual,layout,field.maxMatrixCols)?.order
+      : previous?.layout?.shape===layout?.shape ? previous?.layout?.order : null;
+    actual.values.forEach((value,i)=>{
+      const index=layout?.order[i]??i;
+      visible[index]=value;
+      priorSlots[index]=priorOrder?.[i]??index;
+    });
     let source='',offset=0,warning=previous?.warning;
     if(previous && previous.runs.length!==slots.length && previous.runs.some(spelling)) warning=uncertain;
     const runs=slots.map((slot,i)=>{
       const value=visibleText(visible[i],slot.source);
-      const prior=previous?.runs.length===slots.length ? previous.runs[i] : null;
-      let body=original?.[i].source;
+      const prior=previous?.runs.length===slots.length ? previous.runs[priorSlots[i]] : null;
+      const verified=original?.[priorSlots[i]];
+      let body=verified?.source;
       if(!body) {
         try {
           if(prior?.style && !slot.style) warning=uncertain;
@@ -152,10 +204,10 @@ export function readFieldText(field, previous=null, selection=null, preview=null
       }
       source+=latex.slice(offset,slot.start)+body;
       offset=slot.end;
-      return {value,source:body,style:original?.[i].style??slot.style};
+      return {value,source:body,style:verified?.style??slot.style};
     });
     source+=latex.slice(offset);
-    return {latex,source,runs,signature:JSON.stringify(visible),warning};
+    return {latex,source,runs,signature:JSON.stringify(visible),layout,warning};
   } catch {
     // Mismatched boundaries are not evidence that an inferred conversion
     // is safe. Keep the prior draft recoverable and require confirmation.

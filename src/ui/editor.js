@@ -366,8 +366,17 @@ export function createEditor() {
     source.addEventListener('focus',restoreRange,{once:true});
     modal.addEventListener('close',()=>source.removeEventListener('focus',restoreRange),{once:true});
   });
+  // After input the browser reports a collapsed caret. Test the actual
+  // selected range before replacement, not a string diff after the edit.
+  let wholeRevision=null;
+  source.addEventListener('beforeinput',event=>{
+    wholeRevision=event.inputType?.startsWith('insert') && source.value &&
+      source.selectionStart===0 && source.selectionEnd===source.value.length ? session.revision : null;
+  });
   source.addEventListener('input',()=>{
-    session.edit(source.value);
+    const replaceAll=wholeRevision===session.revision;
+    wholeRevision=null;
+    session.edit(source.value,false,session.current.view,'',replaceAll);
     update();
   });
   function setViewFormat(value) {

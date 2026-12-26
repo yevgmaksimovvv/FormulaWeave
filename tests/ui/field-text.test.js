@@ -41,3 +41,53 @@ test('при несовпадающих границах или некоррек
     assert.equal(session.current.draft.source,input);
   }
 });
+test('Порядок подписей матрицы учитывает maxMatrixCols активного поля',()=>{
+  const cells=Array.from({length:12},(_,i)=>'X'+i);
+  const source='\\begin{matrix}'+cells.map(v=>'\\text{'+v+'}').join('&')+'\\end{matrix}';
+  const markup='<mtable><mtr>'+cells.map(v=>'<mtd><mtext>'+v+'</mtext></mtd>').join('')+'</mtr></mtable>';
+  const field=mock(source,markup);
+  field.maxMatrixCols=12;
+  const result=readFieldText(field);
+  assert.equal(result.warning,undefined);
+  assert.equal(result.source,source);
+  // A stale 12-column map must not be used for a field with a 10-column limit.
+  field.maxMatrixCols=10;
+  assert.match(readFieldText(field,result).warning,/Сверьте/);
+  field.maxMatrixCols=256;
+  assert.equal(readFieldText(field).source,source);
+  assert.equal(readFieldText(field).warning,undefined);
+});
+
+test('идентичные подписи связываются с ветвями, а не с текстом или именем XML-элемента',()=>{
+  const input=tex`\overset{\text{AB}}{\underset{\text{AB}}{\text{AB}}}`;
+  const xml=(base,lower,upper)=>'<munderover>'+[base,lower,upper].map(value=>'<mtext>'+value+'</mtext>').join('')+'</munderover>';
+  const initial=readFieldText(mock(input,xml('AB','AB','AB')),null,null,input);
+  const upper=readFieldText(mock(input,xml('AB','AB','AvB')),initial);
+  assert.equal(upper.source,tex`\overset{\text{AvB}}{\underset{\text{AB}}{\text{AB}}}`);
+  assert.equal(upper.warning,undefined);
+  const other=tex`\underset{\text{AB}}{\overset{\text{AB}}{\text{AB}}}`;
+  const lower=readFieldText(mock(other,xml('AB','AvB','AB')),initial);
+  assert.equal(lower.source,tex`\underset{\text{AvB}}{\overset{\text{AB}}{\text{AB}}}`);
+  const base=readFieldText(mock(other,xml('AvB','AB','AB')),lower);
+  assert.equal(base.source,tex`\underset{\text{AB}}{\overset{\text{AB}}{\text{AvB}}}`);
+  const collision=readFieldText(mock(other,xml('FWslot1','FWslot2','FWslot0')));
+  assert.equal(collision.source,tex`\underset{\text{FWslot2}}{\overset{\text{FWslot0}}{\text{FWslot1}}}`);
+  const malformed=xml('AB','AB','AvB').replaceAll('munderover','msubsup');
+  assert.match(readFieldText(mock(input,malformed),initial).warning,/Сверьте/);
+});
+
+test('полная замена снимает только старое предупреждение об утрате текста',()=>{
+  const session=createSession();
+  const prior='Проверьте оформление при импорте.';
+  const lost='Нужно сверить текст.';
+  session.setDraft(tex`\text{A}\text{B}`,'latex',{context:'doc',warnings:[prior]});
+  session.edit(tex`\text{AB}+z`,true,'latex',lost);
+  assert.deepEqual(session.current.draft.warnings,[prior,lost]);
+  session.edit('x+2',false,'latex','',true);
+  assert.deepEqual(session.current.draft.warnings,[prior]);
+  assert.equal(session.current.draft.context,'doc');
+  session.undo();
+  assert.deepEqual(session.current.draft.warnings,[prior,lost]);
+  session.redo();
+  assert.deepEqual(session.current.draft.warnings,[prior]);
+});
