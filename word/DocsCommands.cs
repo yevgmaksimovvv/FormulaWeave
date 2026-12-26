@@ -147,6 +147,7 @@ namespace FormulaWeave.Word
         private void ShowDocsResult(DocsExchange session)
         {
             string title = session.Status, advice = session.Advice;
+            int generation = session.Generation;
             if (notice != title) Report(title);
             if (advice == null)
             {
@@ -158,7 +159,10 @@ namespace FormulaWeave.Word
             if (dispatcher == null) return;
             dispatcher.BeginInvoke((MethodInvoker)delegate
             {
-                if (dispatcher == null || notice != title) return;
+                // Две удачные операции могут иметь одинаковый заголовок.
+                // Не показываем отложенную подсказку уже другой формулы.
+                if (dispatcher == null || notice != title || session.Generation != generation ||
+                    session.Advice != advice || exchange != null && exchange != session) return;
                 try
                 {
                     DismissDocsNotice();

@@ -38,11 +38,12 @@ try {
     assert.equal(answer.kind, data.kind === 'hello' ? 'ready' : data.kind);
     child.stdin.write(JSON.stringify(answer) + '\n');
   }
-  assert.deepEqual(stages, ['hello', 'copy', 'paste', 'paste']);
+  assert.deepEqual(stages, ['hello', 'copy', 'paste', 'paste',
+    ...Array(4).fill(['copy', 'paste']).flat(), 'paste']);
 } finally {
   dispose?.();
   child.stdin.end();
   const [code] = await ended;
   assert.equal(code, 0);
 }
-console.log((embedded ? 'Release DLL' : 'Source') + ': handshake, Word → LaTeX, Docs → OMML, undo, math asterisk.');
+console.log((embedded ? 'Release DLL' : 'Source') + ': handshake, Word → LaTeX, Docs → OMML, undo, math asterisk, argument notices.');

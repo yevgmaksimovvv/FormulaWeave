@@ -4,8 +4,8 @@ using System.Windows.Forms;
 
 namespace FormulaWeave.Word
 {
-    // Показывается при отказе или восстановлении потенциально спорного
-    // оформления. Обычный обмен не открывает дополнительных окон.
+    // Одно уведомление для отказа или сверки структуры и оформления.
+    // Подтверждение записи не требуется.
     internal sealed class DocsNotice : Form
     {
         protected override bool ShowWithoutActivation { get { return true; } }

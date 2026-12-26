@@ -1,5 +1,6 @@
 import { ClipboardError, DOCS_MIME, plainDocsText, readDocsTree } from './docs.js';
 import { docsLatex } from './vocabulary.js';
+import { argumentAdvice } from './arguments.js';
 import * as localCore from '../core/index.js';
 
 export { DOCS_MIME };
@@ -25,7 +26,10 @@ function read(payload, core) {
   if (!tree) return null;
   try {
     const { text, warnings } = core.serializeFormula(tree, 'latex');
-    return { tree, format: 'latex', source: checkedText(text), warnings: [...restored, ...warnings], hint: importHint };
+    const advice = argumentAdvice(tree)?.advisory;
+    return { tree, format: 'latex', source: checkedText(text),
+      warnings: [...(advice ? [advice] : []), ...restored, ...warnings],
+      hint: advice ? 'Формулу можно править. Сверьте границы с оригиналом.' : importHint };
   } catch {
     throw new ClipboardError(docsFailure);
   }
@@ -167,7 +171,7 @@ export function prepareFormulaCopy(tree, target, core) {
   let result = core.serializeFormula(tree, format);
   if (target === 'docs') result = groupParentheses(tree, result, core);
   const warnings = new Set(result.warnings);
-  let text = checkedText(result.text), hint;
+  let text = checkedText(result.text), hint, advisory;
   if (target === 'docs') {
     if (/[\r\n\u0085\u2028\u2029]/.test(text)) {
       throw new ClipboardError('Для Google Документов нужна однострочная формула. Выберите LaTeX для вставки текстом.');
@@ -175,12 +179,15 @@ export function prepareFormulaCopy(tree, target, core) {
     text = docsShorthand(text, core);
     docsWarnings(text, warnings);
     text = checkedText('\\(' + text.trim() + '\\)');
-    hint = 'Вставьте через Ctrl+V.';
+    const scope = argumentAdvice(tree);
+    advisory = scope?.advisory;
+    hint = scope?.hint ?? 'Вставьте через Ctrl+V.';
   } else if (target === 'word') {
     text = inlineMathML(text, warnings);
     hint = 'Для OMML используйте надстройку Word.';
   }
-  return Object.freeze({ target, format, text, warnings: Object.freeze([...warnings]), ...(hint ? { hint } : {}) });
+  return Object.freeze({ target, format, text, warnings: Object.freeze([...warnings]),
+    ...(hint ? { hint } : {}), ...(advisory ? { advisory } : {}) });
 }
 
 export function installClipboard(editor) {

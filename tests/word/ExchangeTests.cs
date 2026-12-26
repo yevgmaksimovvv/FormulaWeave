@@ -100,6 +100,7 @@ namespace FormulaWeave.Tests
 
         private static void DocsActions()
         {
+            ArgumentChecks();
             CheckReads();
             CheckScriptChanges();
             CheckFractionChanges();
@@ -674,9 +675,11 @@ namespace FormulaWeave.Tests
             Check(exchange.Ready && exchange.Begin(false), "copy accepted");
             exchange.Receive(Console.ReadLine());
             Check(clipboard.Writes == 1 && clipboard.Value == Latex, "portable LaTeX");
+            Check(exchange.Advice == null, "simple fraction copied without a warning");
             Check(exchange.Begin(true), "paste accepted");
             exchange.Receive(Console.ReadLine());
             Check(app.ActiveDocument.Writes == 1 && app.ActiveDocument.Text == "Head [b4]| Tail\r", "native fraction");
+            Check(exchange.Advice == null, "simple fraction pasted without a warning");
             var xml = XElement.Parse(EquationXml.Extract(app.ActiveDocument.Package));
             Check(xml.Element(EquationXml.M + "f") != null && app.UndoRecord.Ends == 1, "formula shape and undo");
 
@@ -687,6 +690,7 @@ namespace FormulaWeave.Tests
             exchange.Receive(Console.ReadLine());
             Check(app.ActiveDocument.Text.Contains("u*v") && app.ActiveDocument.Undos == 0 &&
                 exchange.Advice != null && exchange.Advice.Contains("∗"), "report normalized Docs asterisk");
+            WireArguments(app, clipboard, exchange);
         }
 
         private const string Input = @"{""data"":""{\""resolved\"":{\""dsl_spacers\"":\""\\u001a\\u0019b\\u001d4\\u001b\\u001e\"",\""dsl_styleslices\"":[{\""stsl_type\"":\""equation_function\"",\""stsl_styles\"":[null,{\""eqfs_c\"":\""\\\\frac\""}]}]}}""}";

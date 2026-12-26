@@ -73,7 +73,7 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
       const revision=session.revision;
       if(result.warnings.length) {
         dialogs.copyDialog({
-          title:'Проверьте перед копированием',warnings:result.warnings,text:result.text,
+          title:'Проверьте перед копированием',warnings:unique(result.warnings,result.advisory),text:result.text,
           message:'Запись для '+targets[result.target]+'. Исходник останется в редакторе.',
           confirm:()=>write(result,revision,request),
         });

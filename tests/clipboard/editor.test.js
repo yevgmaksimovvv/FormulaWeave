@@ -4,7 +4,7 @@ import { DOCS_MIME, installClipboard } from '../../src/clipboard/index.js';
 import { createSession } from '../../src/ui/session.js';
 import { attachTransfer } from '../../src/ui/transfer.js';
 import { parseFormula } from '../../src/core/index.js';
-import { fraction } from './samples.js';
+import { fraction, sine, sum } from './samples.js';
 
 // Те же обработчики поля и модель редактора, без браузера и системного буфера.
 function dispatch(field, name, input = {}) {
@@ -114,4 +114,32 @@ test('Поздний ответ не показывает прежний усп�
   requests[3].resolve();
   await Promise.resolve();
   assert.equal(log.at(-1).message, '');
+});
+
+test('Границы аргументов можно проверить без второго действия, оформление требует прежнего подтверждения', t => {
+  const { field, session, transfer, dialogs, log } = mount(t);
+  transfer.setTarget('docs');
+  for (const source of ['\\sum_{k=2}^m k^3', '\\log_4 p', '\\int_2^5 r\\,dr', '\\sin x']) {
+    session.setDraft(source, 'latex');
+    const revision = session.revision;
+    assert.match(transfer.forCopy(false).advisory, /Сверьте границы/);
+    const copy = dispatch(field, 'copy');
+    assert.deepEqual(parseFormula(copy.values.get('text/plain'), 'latex').tree, session.current.draft.tree);
+    assert.equal(dialogs.length, 0);
+    assert.match(log.at(-1).message, /сверьте границы/);
+    assert.equal(session.revision, revision);
+  }
+  session.setDraft('\\mathbf{\\sin u}', 'latex');
+  assert.equal(dispatch(field, 'copy').values.size, 0);
+  assert.equal(dialogs.length, 1);
+  assert.match(dialogs[0].warnings.join(' '), /жирное/);
+  assert.match(dialogs[0].warnings.join(' '), /аргумента функции/);
+  for (const payload of [sum, sine]) {
+    session.clear();
+    const { reads } = dispatch(field, 'paste', { [DOCS_MIME]: payload, 'text/plain': 'unrelated' });
+    assert.deepEqual(reads, [DOCS_MIME]);
+    assert.ok(session.current.draft.ready);
+    assert.match(session.current.draft.warnings.join(' '), /Сверьте границы/);
+    assert.equal(dialogs.length, 1);
+  }
 });

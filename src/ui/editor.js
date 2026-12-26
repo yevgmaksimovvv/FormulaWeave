@@ -203,9 +203,9 @@ export function createEditor() {
       catch(failure) {copyError=failure.message;}
     }
     const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,visualWarning);
-    const advisory=ready && !copyError ? draft.advisory : '';
-    const hintOnly=advisory && !warnings.length;
-    const warning=kind==='slots'?'':error || copyError || [advisory,...warnings].filter(Boolean).join('\n');
+    const hints=ready && !copyError ? unique(draft.advisory,output?.advisory) : [];
+    const hintOnly=hints.length && !warnings.length;
+    const warning=kind==='slots'?'':error || copyError || unique(hints,warnings).join('\n');
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
     toggle($('copy'),'disabled',!ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);

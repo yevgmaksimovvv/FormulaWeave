@@ -255,23 +255,27 @@ namespace FormulaWeave.Word
                 Advice = null;
                 string value = Text(response, "value");
                 if (!Current(command)) { Reject(command.Paste, Stale, false); return; }
+                string scope = command.Paste ? null : EquationXml.DocsArgumentAdvice(command.Target.Value);
                 if (kind == "decline")
                 {
                     string risk = value == "matrix" ? "Матрица может потерять сетку при конвертации DOCX в Google Документы." :
                         value == "style" ? "Google Документы могут потерять жирное начертание или цвет." :
                         value == "binomial" ? "При экспорте из Google Документов биномиальный коэффициент может стать обычной дробью." :
                         "Проверьте границы аргументов и скобки в редакторе.";
-                    Reject(command.Paste, command.Paste ? Risk : risk +
+                    Reject(command.Paste, command.Paste ? Risk : risk + (scope == null ? "" : " " + scope) +
                         " В редакторе выберите LaTeX для вставки текстом или передайте оригинал DOCX без преобразования.");
                     return;
                 }
                 if (command.Paste && kind == "paste")
                 {
                     string package = EquationXml.Package(value);
+                    scope = EquationXml.DocsArgumentAdvice(value);
                     bool normalized = session.InsertDocs(command.Target, package, () => Current(command));
                     Status = "Формула из Docs вставлена";
                     Advice = command.Reconstruction;
                     if (normalized) Advice = "Word сохранил математический знак ∗ как *. Сверьте запись при обратном переносе." +
+                        (Advice == null ? "" : " " + Advice);
+                    if (scope != null) Advice = "Формулу можно править. " + scope +
                         (Advice == null ? "" : " " + Advice);
                 }
                 else if (!command.Paste && kind == "copy" && DocsVocabulary.SafeLatex(value))
@@ -285,6 +289,7 @@ namespace FormulaWeave.Word
                     if (clipboard.Write(command.Sequence, value, () => Current(command)) && !PreviousClipboard())
                     {
                         Status = "Скопировано для Google Docs";
+                        if (scope != null) Advice = scope + " После вставки проверьте, что формула редактируется.";
                     }
                     else Reject(false, "Windows не подтвердила запись. Повторите копирование.", false);
                 }
