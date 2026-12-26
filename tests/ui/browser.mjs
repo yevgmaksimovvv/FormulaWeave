@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 import { extensions, palette } from './additional.mjs';
+import { wideMatrices } from './wide-matrices.mjs';
 import { semantics } from './semantics.mjs';
 import { textMode } from './text-mode.mjs';
 import { textRoundtrip } from './text-roundtrip.mjs';
@@ -448,6 +449,7 @@ try {
   }
   await warningOverflow(browser,false);
   await warningOverflow(browser,true);
+  await wideMatrices(browser,browserPage);
   await docsClipboard(browser,false);
   await docsClipboard(browser,true);
   await copyAdvice(browser,browserPage,inspectAccessibility);
