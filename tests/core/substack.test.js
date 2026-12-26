@@ -141,6 +141,29 @@ test('группа в начале строки защищает звёздоч�
   }
 });
 
+test('перенос после удаления в MathLive обозначает пустую строку, в исходном LaTeX он необязателен', () => {
+  const rows = tex`\begin{gathered}u\\v\\ \end{gathered}`;
+  for (const prefix of ['', 'a^', '\\sum_', '\\prod^']) {
+    const input = prefix ? prefix + '{' + rows + '}z' : rows;
+    const manual = parseFormula(input, 'latex');
+    const field = parseFormula(input, 'mathlive');
+    const lines = tree => {
+      const base = tree.type === 'row' ? tree.children[0] : tree;
+      return (base.sup ?? base.sub ?? base).rows;
+    };
+    assert.deepEqual(parseFormula(input).tree, manual.tree);
+    assert.equal(lines(manual.tree).length, 2);
+    assert.deepEqual(manual.warnings, []);
+    assert.equal(lines(field.tree).length, 3);
+    assert.deepEqual(lines(field.tree)[2], [{ type: 'row', children: [] }]);
+    assert.match(field.warnings.join(' '), /строка 3/);
+    for (const format of ['latex', 'mathlive', 'omml']) {
+      const text = serializeFormula(field.tree, format).text;
+      assert.deepEqual(parseFormula(text, format).tree, field.tree);
+    }
+  }
+});
+
 test('ошибки группировки и неоднозначные разделители не проходят как обычные строки', () => {
   for (const input of [
     tex`\substack`, tex`\substack a`, tex`\substack\{a\\b\}`, tex`\substack{a\\b`,

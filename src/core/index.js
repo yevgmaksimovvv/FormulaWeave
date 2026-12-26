@@ -39,10 +39,9 @@ function read(source, format, warn) {
     tree = format === 'omml' ? readOMML(element, warn) : readMathML(element, warn);
   } else {
     if (format === 'auto') format = detectLinear(input);
-    const linearFormat = format === 'mathlive' ? 'latex' : format;
-    const expression = linearFormat === 'latex' ? unboxLatex(input) : input;
+    const expression = format === 'latex' || format === 'mathlive' ? unboxLatex(input) : input;
     if (!expression) throw new Error('Между разделителями нет формулы.');
-    tree = parseLinear(expression, linearFormat, warn);
+    tree = parseLinear(expression, format, warn);
   }
   checkTree(tree, warn);
   return { tree, format, source };

@@ -160,6 +160,38 @@ test('необязательный перенос перед концом gather
   }
 });
 
+test('удаление последней буквы в визуальной строке сохраняет место и запрещает экспорт до заполнения',()=>{
+  const initial=String.raw`\begin{gathered}v\\u\\w\end{gathered}`;
+  const deleted=String.raw`\begin{gathered}v\\ u\\ \end{gathered}`;
+  for(const wrap of [body=>body,body=>'a^{'+body+'}',body=>'\\sum_{'+body+'}^m j',body=>'\\prod^{'+body+'}_m j']) {
+    const session=createSession();
+    session.setDraft(wrap(initial),'latex');
+    session.edit(wrap(deleted),true);
+    const checkMissing=()=>{
+      const draft=session.current.draft;
+      assert.equal(draft.ready,false);
+      assert.match(draft.error,/строку 3/);
+      assert.match(describe(draft.tree),/Строк 3.*Строка 3\. пусто/);
+      assert.deepEqual(parseFormula(draft.source,'latex').tree,draft.tree);
+      for (const format of ['omml','mathml','latex']) {
+        assert.throws(()=>exportDraft(draft,format),/строку 3/);
+        assert.throws(()=>prepareCopy(draft,format),/строку 3/);
+      }
+    };
+    checkMissing();
+    assert.ok(session.undo());
+    assert.equal(session.current.draft.source,wrap(initial));
+    assert.ok(session.redo());
+    checkMissing();
+    const repaired=wrap(initial.replace('w','k'));
+    session.edit(repaired,true);
+    const output=exportDraft(session.current.draft,'omml');
+    assert.deepEqual(parseFormula(output.text,'omml').tree,parseFormula(repaired,'latex').tree);
+    assert.ok(session.undo());
+    checkMissing();
+  }
+});
+
 test('переключение, правка производной записи, возврат к цветному оригиналу и Undo',()=>{
   const session=createSession();
   const original='  \\textcolor[HTML]{A32754}{q}  ';

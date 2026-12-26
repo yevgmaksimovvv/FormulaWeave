@@ -230,5 +230,74 @@ export async function semantics(browser,browserPage,width,height) {
     assert.deepEqual(expected(await value()),expected(after));
     assert.deepEqual(expected(await source()),expected(after));
   }
+
+  async function checkBlankLine(number,count) {
+    const linear=expected(await source());
+    const fieldTree=parseFormula(await value(),'mathlive').tree;
+    assert.deepEqual(fieldTree,linear);
+    const lines=[linear,linear.sub,linear.sup].find(n=>n?.layout==='equations').rows;
+    assert.equal(lines.length,count);
+    assert.deepEqual(lines[number-1], [{type:'row',children:[]}]);
+    assert.ok(await id('copy').isDisabled());
+    assert.match(await id('warning').innerText(),new RegExp('строку '+number));
+    await speech(new RegExp('Строк '+count+'.*Строка '+number+'[.] пусто'));
+  }
+  await clear();
+  const removable=String.raw`\sum_{\substack{t\\w}}^m a`;
+  await fill(removable);
+  await press('Alt+1');
+  await id('editor').scrollIntoViewIfNeeded();
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+  const glyph=id('editor').locator('.ML__mathit').filter({hasText:/^w$/});
+  const box=await glyph.boundingBox();
+  await page.mouse.click(box.x+box.width-1,box.y+box.height/2);
+  await press('Shift+ArrowLeft');
+  assert.equal(await id('editor').evaluate(f=>f.getValue(f.selection,'latex')),'w');
+  await press('Backspace');
+  await checkBlankLine(2,2);
+  await shot('deleted-last-limit');
+  const beforeDeletionCopy=await writes();
+  await press('Control+c');
+  assert.deepEqual(await writes(),beforeDeletionCopy);
+  assert.ok(!await id('dialog').isVisible());
+  await press('h');
+  assert.deepEqual(expected(await source()),expected(removable.replace('w','h')));
+  await press('Control+z');
+  await checkBlankLine(2,2);
+  await press('Control+z');
+  assert.equal(await source(),removable);
+  await press('Control+y');
+  await checkBlankLine(2,2);
+  await press('Control+y');
+  assert.deepEqual(expected(await source()),expected(removable.replace('w','h')));
+  await press('Control+z','g');
+  const repaired=expected(removable.replace('w','g'));
+  assert.deepEqual(expected(await source()),repaired);
+  await speech(/Строк 2.*Строка 2[.] g/);
+  await click('copy');
+  if(await id('dialog').isVisible()) await button('Скопировать');
+  const sent=await writes();
+  assert.equal(sent.length,beforeDeletionCopy.length+1);
+  assert.deepEqual(parseFormula(sent.at(-1),'omml').tree,repaired);
+
+  // Empty first, intermediate and final rows keep their position on both
+  // sides of an operator, in a script, and in an independent equation array.
+  for(const [input,number,count] of [
+    [String.raw`\prod^{\substack{v\\w}}_k t`,2,2],
+    [String.raw`x^{\substack{r\\w}}_j`,2,2],
+    [String.raw`\sum_{\substack{w\\v}}^m t`,1,2],
+    [String.raw`\sum_{\substack{v\\w\\y}}^m t`,2,3],
+    [String.raw`\sum_{\begin{gathered}v\\w\\\end{gathered}}^m t`,2,2],
+    [String.raw`\begin{gathered}v\\w\\\end{gathered}`,2,2],
+  ]) {
+    await clear();
+    await fill(input);
+    assert.ok(await id('copy').isEnabled(),input);
+    await replaceGlyph('w','Backspace');
+    await checkBlankLine(number,count);
+    await press('h');
+    assert.ok(await id('copy').isEnabled(),input);
+    assert.deepEqual(expected(await source()),expected(input.replace('w','h')));
+  }
   await finish();
 }

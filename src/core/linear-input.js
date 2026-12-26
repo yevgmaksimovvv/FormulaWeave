@@ -81,7 +81,7 @@ function tokenize(input, latex) {
 }
 
 export function parseLinear(source, format, warn) {
-  const latex = format === 'latex';
+  const latex = format === 'latex' || format === 'mathlive';
   const input = (latex ? stripComments(source, warn) : source).trim();
   if (!input) throw new Error('В записи не осталось математического выражения.');
   const tokens = tokenize(input, latex);
@@ -155,9 +155,10 @@ export function parseLinear(source, format, warn) {
       if (!nextLine.includes(peek())) break;
       const separator = take();
       if (separator !== '\\\\') continue;
-      // Перед \end{gathered} последний перенос может закрывать заполненную
-      // строку. В \substack{...\\} вторая строка остаётся незаполненной.
-      if (stops.includes(peek()) && (layout === 'matrix' || peek() === '\\end')) break;
+      // В исходном LaTeX завершающий перенос gathered необязателен. Поле
+      // MathLive выдаёт его после удаления последней буквы в отдельной строке.
+      const endOfEnvironment = peek() === '\\end' && format !== 'mathlive';
+      if (stops.includes(peek()) && (layout === 'matrix' || endOfEnvironment)) break;
       if (layout === 'equations' && (peek() === '[' || peek() === '*')) {
         error('Неоднозначный перенос строки. Заключите начало следующей строки в группу или уберите параметр переноса.');
       }
