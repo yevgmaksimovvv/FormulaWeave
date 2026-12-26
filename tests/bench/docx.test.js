@@ -3,13 +3,28 @@ import test from 'node:test';
 import { mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { examples } from '../../bench/cases.mjs';
 import { documentXml, makeSeries, reviewSeries, sha256 } from '../../bench/docx.mjs';
-import { checkSeries } from '../../bench/check.mjs';
+import { checkSeries, word } from '../../bench/check.mjs';
 
 const equations = examples.map(sample => sample.omml);
 const bytes = makeSeries(equations);
 function changed(first) { return makeSeries([first,...equations.slice(1)]); }
+
+test('the DOCX root requires the measured WordprocessingML name and namespace, not a specific prefix',() => {
+  const original = documentXml(bytes);
+  const repack = content => zipSync({...unzipSync(bytes),'word/document.xml':strToU8(content)});
+  for (const wrong of [
+    original.replace(word,'urn:other'),
+    original.replaceAll('w:document','w:other'),
+    original.replaceAll('w:document','document'),
+  ]) assert.throws(() => documentXml(repack(wrong)),/WordprocessingML/);
+  const alternate = original.replaceAll('w:','doc:').replace('xmlns:w=','xmlns:doc=');
+  const rows = checkSeries(examples,documentXml(repack(alternate)));
+  assert.equal(rows.length,12);
+  assert.ok(rows.every(row => row.result === 'preserved'));
+});
 
 test('a paragraph can acquire a visible neighbour while the equation itself survives',() => {
   const withText = changed('<w:r><w:t>42+</w:t></w:r>' + equations[0]);

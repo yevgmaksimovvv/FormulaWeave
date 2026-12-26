@@ -3,14 +3,14 @@ import { convertLatexToMathMl, validateLatex } from 'mathlive/ssr';
 import { office } from './cases.mjs';
 
 const math = 'http://www.w3.org/1998/Math/MathML';
-const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+export const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const children = el => Array.from(el?.childNodes ?? []).filter(x => x.nodeType === 1);
 const direct = (el,key,ns=office) => children(el).find(c => c.namespaceURI === ns && c.localName === key);
 const clean = text => text.replace(/\s/gu,'').replaceAll('−','-');
 const on = value => !['off','0','false'].includes(value);
 const is = (el,ns,name) => el?.namespaceURI === ns && el.localName === name;
 const hasText = el => Array.from(el.childNodes).some(c => [3,4].includes(c.nodeType) && c.data.trim());
-function xml(source) {
+export function xml(source) {
   return new DOMParser({ onError(level,message) { throw Error(message); } })
     .parseFromString(source, 'application/xml').documentElement;
 }
@@ -162,11 +162,12 @@ function mathTree(el) {
   return [name === 'munderover' ? 'msubsup' : name,...parts];
 }
 
-// MathLive repairs some incomplete input. Check paired groups and named
-// environments before rendering this restricted corpus of LaTeX.
-function balanced(text) {
+// An escaped percent is a token. A bare percent starts a comment, which
+// could hide part of a candidate from the renderer in this limited corpus.
+function validSyntax(text) {
   const stack = [];
-  for (const [token,command,env] of text.matchAll(/\\(begin|end)\s*\{([a-zA-Z*]+)\}|\\(?:[a-zA-Z]+|.)|[{}]/gu)) {
+  for (const [token,command,env] of text.matchAll(/\\(begin|end)\s*\{([a-zA-Z*]+)\}|\\(?:[a-zA-Z]+|.)|[{}%]/gu)) {
+    if (token === '%') return false;
     if (command === 'begin') stack.push(env);
     else if (command === 'end') {
       if (stack.pop() !== env) return false;
@@ -185,7 +186,7 @@ function parseMathML(text) {
 }
 
 export function checkLatex(sample,text) {
-  if (!balanced(text) || validateLatex(text).length) return 'invalid';
+  if (!validSyntax(text) || validateLatex(text).length) return 'invalid';
   const shape = tex => parseMathML(convertLatexToMathMl(tex)).shape;
   const actual = shape(text);
   if (actual === shape(sample.latex)) return 'preserved';

@@ -72,6 +72,16 @@ test('repairing malformed TeX is not evidence that the submitted groups were int
   ]) assert.equal(checkLatex(s,t),'invalid');
 });
 
+test('comments are outside the measured grammar, escaped percent remains printable',() => {
+  const s = sample.fraction;
+  for (const suffix of ['%', '%hidden', '%hidden\n', '\\\\%']) {
+    assert.equal(checkLatex(s,s.latex + suffix),'invalid');
+  }
+  const literal = {latex:'50\\%'};
+  assert.equal(checkLatex(literal,literal.latex),'preserved');
+  assert.equal(checkLatex(literal,literal.latex + '%hidden'),'invalid');
+});
+
 test('extra text in an OMML property or outside an m:t cannot disappear',() => {
   const s = sample.fraction;
   for (const changed of [

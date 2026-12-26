@@ -2,13 +2,16 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { checkSeries } from './check.mjs';
+import { checkSeries, word, xml } from './check.mjs';
 
 export function documentXml(docx) {
   const part = 'word/document.xml';
   const files = unzipSync(docx,{filter:entry => entry.name === part && entry.originalSize <= 4_000_000});
   if (!files[part]) throw Error('Expected a small synthetic word/document.xml');
-  return strFromU8(files[part]);
+  const content = strFromU8(files[part]);
+  const root = xml(content);
+  if (root.localName !== 'document' || root.namespaceURI !== word) throw Error('Expected a WordprocessingML document');
+  return content;
 }
 
 // A minimal document for a manual save/reopen experiment. One equation per
@@ -26,7 +29,7 @@ export function makeSeries(equations) {
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
     '</Relationships>');
   add('word/document.xml',
-    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    '<w:document xmlns:w="' + word + '"><w:body>' +
     equations.map(eq => '<w:p>' + eq + '</w:p>').join('') + '<w:sectPr/></w:body></w:document>');
   return zipSync(parts,{mtime:new Date(2000,0,1)});
 }
