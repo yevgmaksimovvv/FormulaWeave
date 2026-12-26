@@ -11,7 +11,22 @@ const fieldCommands = { '\\boldsymbol':'\\mathbfit' };
 const modelCommands = { '\\bm':'\\mathbf', '\\mathbfit':'\\boldsymbol', '\\mathnormal':'\\mathit' };
 const translate = (text, map) => text.replace(/\\(?:[A-Za-z]+|.)/gsu, command => map[command] ?? command);
 export const toField = text => translate(text, fieldCommands);
-export const fromField = text => translate(text, modelCommands);
+// MathLive uses text-only spellings after a visual edit. In particular \!
+// represents a literal exclamation inside \text but spacing in mathematics.
+// Preserve the latter and never decode arbitrary commands from the source.
+const textSymbols = {
+  '\\!':'!', '\\euro':'€', '\\textsterling':'£', '\\ldots':'…', '\\textbullet':'•',
+};
+export function fromField(text) {
+  const value = translate(text, modelCommands);
+  if (!value.includes('\\text{')) return value;
+  let depth = 0;
+  return value.replace(/\\text\{|\\(?:[A-Za-z]+|.)|[{}]/gsu, token => {
+    if (token === '\\text{' || depth && token === '{') depth++;
+    else if (depth && token === '}') depth--;
+    return depth ? textSymbols[token] ?? token : token;
+  });
+}
 
 // Replacing the complete contents of a single styled atom can return a bare
 // symbol even though the renderer kept the atom's style. Restore only that

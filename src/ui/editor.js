@@ -3,13 +3,14 @@ import { icon, mark } from './icons.js';
 import { setupPalette } from './palette.js';
 import { setupDialogs } from './dialogs.js';
 import { observeOverflow } from './overflow.js';
-import { formats, targets, unique, exportDraft, project, editableText } from './model.js';
+import { formats, targets, unique, exportDraft, project, editableText, makeDraft } from './model.js';
 import { createSession } from './session.js';
 import { describe, linkDescription } from './description.js';
 import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachControls } from './controls.js';
-import { installFieldAppearance, toField } from './appearance.js';
+import { installFieldAppearance, toField, fromField } from './appearance.js';
+import { readFieldText } from './field-text.js';
 
 const $ = id=>document.getElementById(id);
 function text(node,value) { if(node.textContent!==value) node.textContent=value; }
@@ -44,6 +45,7 @@ export function createEditor() {
   const listeners=new Set();
   const draftKeys=new WeakMap();
   let painting=false, lastValue='', description='', visualWarning='', hintState='';
+  let pendingShortcut=false, fieldText=null;
   populateOptions(format,{auto:'Авто',...formats});
   populateOptions($('target'),targets);
 
@@ -94,23 +96,53 @@ export function createEditor() {
     }
   }
 
+  // MathLive's parser and typing mode are independent. Changing the mode
+  // across a selection reinterprets its text, so keep the range out of it.
+  function mathTyping() {
+    if(field.mode==='math') return;
+    const selection=field.selectionIsCollapsed ? null : field.selection;
+    if(selection) field.position=0;
+    field.mode='math';
+    if(selection) field.selection=selection;
+  }
+
+  function replaceExpression(value) {
+    const options={mode:'math',format:'latex',silenceNotifications:true,
+      selectionMode:value.includes('\\placeholder{')?'placeholder':'after'};
+    if(pendingShortcut && value) {
+      // Unlike setValue(), insert clears the previous keystroke sequence.
+      // Keep old styling out of the replacement.
+      field.insert(value,{...options,insertionMode:'replaceAll',style:{}});
+    } else {
+      // setValue keeps an unchanged preview intact on appearance updates.
+      // insert('') is a no-op at a collapsed caret, so end a pending shortcut
+      // on clear with a navigation command instead.
+      field.setValue(value,options);
+      if(pendingShortcut) field.executeCommand('moveToMathfieldEnd');
+    }
+    pendingShortcut=false;
+    mathTyping();
+  }
+
   function showPreview() {
     const {draft,selection}=session.current;
     painting=true;
     visualWarning='';
+    let projected='';
     try {
       // Only core-generated LaTeX reaches the renderer. The original source
       // (including XML, pasted text and unsupported commands) stays in the model.
       field.disabled=false;
       const preview=editableText(draft.appearance?.base ?? draft);
-      field.setValue(toField(preview??''),{format:'latex',silenceNotifications:true});
+      projected=toField(preview??'');
+      replaceExpression(projected);
       if (field.errors.length) throw Error();
       if(selection && selection.ranges.every(r=>r.every(offset=>offset>=0 && offset<=field.lastOffset))) {
         field.selection=selection;
       }
       field.disabled=preview===null;
     } catch {
-      field.setValue('',{silenceNotifications:true});
+      replaceExpression('');
       field.disabled=true;
       visualWarning='Эта формула не отображается в визуальном поле. Правьте её в строке ввода.';
     } finally {
@@ -118,7 +150,8 @@ export function createEditor() {
       // Silent setValue also bypasses this mirror. Keep the actual textbox
       // value consistent after loading, clearing or travelling in history.
       if(sink) text(sink,field.selectionIsCollapsed?'':field.getValue(field.selection,'latex-expanded'));
-      lastValue=field.value;
+      fieldText=readFieldText(field,null,null,projected);
+      lastValue=fieldText.latex;
       painting=false;
     }
   }
@@ -254,11 +287,13 @@ export function createEditor() {
   }
   function syncVisual(event) {
     if(painting || event?.type==='input' && event.composedPath()[0]!==field) return;
-    const value=field.value;
-    if(lastValue===value) return;
-    lastValue=value;
+    const next=readFieldText(field,fieldText);
+    if(lastValue===next.latex && (fieldText?.signature??'')===(next.signature??'')) return;
+    fieldText=next;
+    lastValue=next.latex;
+    pendingShortcut=true;
     visualWarning='';
-    session.edit(value,true);
+    session.edit(next.source,true,session.current.view,next.warning);
     session.select(field.selection);
     update(session.current.draft.promoted);
   }
@@ -268,7 +303,23 @@ export function createEditor() {
     if(['power','index','sum','integral','limit'].includes(template)) {
       latex=latex.replace('#0','\\mleft.#0\\mright.');
     }
-    field.insert(toField(latex),{format:'latex',focus:true,selectionMode:'placeholder'});
+    // The automatic #0 substitution re-parses the ambiguous LaTeX of a
+    // selection. Serialize the checked fragment when it contains text.
+    if(latex.includes('#0') && !field.selectionIsCollapsed && fieldText?.runs.length) {
+      const fragment=readFieldText(field,fieldText,field.selection);
+      if(fragment.latex.includes('\\text{')) {
+        try {
+          const item=makeDraft(fromField(fragment.source),'mathlive',{},true);
+          const safe=editableText(item);
+          if(!item.ready || !safe || fragment.warning || item.warnings.length) throw Error();
+          latex=latex.replace('#0',()=>safe);
+        } catch {
+          return shell.notify('Проверьте выделенный текст в строке ввода перед применением шаблона.','warning');
+        }
+      }
+    }
+    mathTyping();
+    field.insert(toField(latex),{mode:'math',format:'latex',focus:true,selectionMode:'placeholder'});
     syncVisual();
   }
   function travel(action) {
@@ -281,6 +332,7 @@ export function createEditor() {
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description);
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,refresh:render,insert,syncVisual,
+    readSelection:()=>readFieldText(field,fieldText,field.selection),
     load:item=>{session.load(item);update();focus();},
   });
 
@@ -289,14 +341,42 @@ export function createEditor() {
   field.addEventListener('input',syncVisual);
   field.addEventListener('keyup',syncVisual,true);
   field.addEventListener('selection-change',()=>{
-    if(!painting && lastValue===field.value) session.select(field.selection);
+    if(painting || lastValue!==field.value) return;
+    // A real space after a symbol can leave the LaTeX string unchanged.
+    // In that case the selection belongs to the new edit, not its Undo entry.
+    if(fieldText?.runs.length && readFieldText(field,fieldText).signature!==fieldText.signature) return;
+    session.select(field.selection);
   });
   const focusTabs=setupPalette(insert);
   attachControls({field,source,focus,focusTabs,undo,redo,copy:transfer.copy,
     notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
   source.addEventListener('focus',showWarning);
+  // A native dialog can return focus to the textarea but collapse its range
+  // to zero. Restore just that range, only for the same draft and view.
+  source.addEventListener('blur',()=>{
+    const modal=document.querySelector('dialog[open]');
+    if(!modal) return;
+    const {value,selectionStart,selectionEnd,selectionDirection}=source;
+    const revision=session.revision;
+    function restoreRange() {
+      if(!modal.open && session.revision===revision && source.value===value) {
+        source.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+      }
+    }
+    source.addEventListener('focus',restoreRange,{once:true});
+    modal.addEventListener('close',()=>source.removeEventListener('focus',restoreRange),{once:true});
+  });
+  // After input the browser reports a collapsed caret. Test the actual
+  // selected range before replacement, not a string diff after the edit.
+  let wholeRevision=null;
+  source.addEventListener('beforeinput',event=>{
+    wholeRevision=event.inputType?.startsWith('insert') && source.value &&
+      source.selectionStart===0 && source.selectionEnd===source.value.length ? session.revision : null;
+  });
   source.addEventListener('input',()=>{
-    session.edit(source.value);
+    const replaceAll=wholeRevision===session.revision;
+    wholeRevision=null;
+    session.edit(source.value,false,session.current.view,'',replaceAll);
     update();
   });
   function setViewFormat(value) {

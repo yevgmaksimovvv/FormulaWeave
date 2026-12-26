@@ -5,6 +5,9 @@ import { resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 import { extensions, palette } from './additional.mjs';
 import { semantics } from './semantics.mjs';
+import { textMode } from './text-mode.mjs';
+import { textRoundtrip } from './text-roundtrip.mjs';
+import { textPositions } from './text-positions.mjs';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
 import { DOCS_MIME } from '../../src/clipboard/index.js';
 import { fraction as docsFraction } from '../clipboard/samples.js';
@@ -410,6 +413,13 @@ if(evidence) await mkdir(evidence,{recursive:true});
 const browser=await chromium.launch({headless:true});
 report.browser=browser.version();
 try {
+  await textPositions(browser,browserPage);
+  await textRoundtrip(browser,browserPage);
+  for (const virtual of [false,true]) {
+    const ui=await browserPage(browser,1170,860,1,virtual,null,virtual?'text-host':'text-file');
+    await textMode(ui.page,ui.shot);
+    await ui.finish();
+  }
   await warningOverflow(browser,false);
   await warningOverflow(browser,true);
   await docsClipboard(browser,false);
