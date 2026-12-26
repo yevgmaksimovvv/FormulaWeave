@@ -19,7 +19,8 @@ export function attachDocx(editor) {
   let batch = false, committed = null, redoPreview = null, matchCount = 0;
   const filters = setupFilters(view, search, () => committed ? search() : render());
   const bridge = linkEditor(editor, {
-    $, ask, current: () => doc, pending: () => selected.size > 0, fail: showError, onApply: apply,
+    $, ask, current: () => doc, fileVersion: () => operation,
+    pending: () => selected.size > 0, fail: showError, onApply: apply,
   });
 
   function message(id, text = '') {
@@ -204,9 +205,17 @@ export function attachDocx(editor) {
       const clipped = math.scrollWidth > math.clientWidth + 1 || math.scrollHeight > math.clientHeight + 1;
       if (clipped) math.tabIndex = 0;
       else math.removeAttribute('tabindex');
+      const hint = math.parentElement.querySelector('.dw-grid-scroll');
+      if (hint) {
+        hint.hidden = !clipped;
+        if (clipped) math.setAttribute('aria-describedby', hint.id);
+        else math.removeAttribute('aria-describedby');
+      }
     }
   }
-  new ResizeObserver(updateScroll).observe(panel);
+  const overflow = new ResizeObserver(updateScroll);
+  overflow.observe(panel);
+  overflow.observe($('dialog'));
 
   function showChanges(applied) {
     committed = applied;

@@ -8,6 +8,7 @@ import { parseFormula, serializeFormula } from '../../src/core/index.js';
 import { fraction as fractionTree, row, style, symbol } from '../../src/core/tree.js';
 import { demoDocx, openDocx } from '../../src/docx/index.js';
 import { basic, formula, fraction, main, p, run, sample, xmlText } from './fixtures.js';
+import { writerBrowser } from './writer-browser.mjs';
 
 const evidence = process.env.FORMULAWEAVE_DOCX_EVIDENCE;
 const dist = resolve('dist');
@@ -846,6 +847,7 @@ try {
   if (evidence) await mkdir(evidence);
   assert.deepEqual(await readFile(resolve(dist, 'licenses/fflate.txt')), await readFile(resolve('node_modules/fflate/LICENSE')));
   await unitsAndFormatting();
+  await writerBrowser(start);
   await styledDownloads();
   await exportRefusal();
   await notificationReflow();

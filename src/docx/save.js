@@ -7,7 +7,7 @@ export function copyName(name) {
   return (Array.from(stem).slice(0, 100).join('') || 'Документ') + ' — копия.docx';
 }
 
-export async function saveDocx(name, prepare) {
+export async function saveDocx(name, prepare, validate) {
   const inWord = window.chrome?.webview || location.origin === 'https://formulaweave.invalid';
   if (inWord) {
     if (!window.showSaveFilePicker) throw Error('В этой версии панели Word сохранение файла недоступно.');
@@ -20,10 +20,13 @@ export async function saveDocx(name, prepare) {
     if (target.size || !/\.docx$/i.test(target.name)) throw Error('Выберите новое имя DOCX. Документы с содержимым не заменяются.');
     const bytes = prepare();
     if ((await handle.getFile()).size) throw Error('Выбранный файл изменился. Укажите новое имя.');
+    validate?.();
     const stream = await handle.createWritable();
     try {
+      validate?.();
       await stream.write(bytes);
       if ((await handle.getFile()).size) throw Error('Файл изменился во время записи. Укажите новое имя.');
+      validate?.();
       await stream.close();
     } catch (error) {
       await stream.abort().catch(() => {});

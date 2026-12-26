@@ -1,5 +1,7 @@
 import { parseFormula, serializeFormula } from '../core/index.js';
-import { checkedOMML, formulaDocx } from './sample.js';
+import { checkedOMML } from './sample.js';
+import { prepareFormulaExport } from './matrix-export.js';
+import { count } from './vocabulary.js';
 import { inspectTree } from '../ui/model.js';
 import { el } from './panel-view.js';
 import { comparison, expression, position, title } from './results.js';
@@ -7,8 +9,12 @@ import { saveDocx } from './save.js';
 
 export function createDialog($) {
   const dialog = $('dialog');
-  $('cancel').onclick = $('cancel-x').onclick = () => dialog.close();
-  return function ask({ heading, action, content, accept, cancel, warnings = [] }) {
+  let active;
+  // close приходит асинхронно. После быстрого повторного открытия это
+  // событие уже не относится к видимому окну.
+  dialog.addEventListener('close', () => { if (!dialog.open) active?.finish(false); });
+  return function ask({ heading, action, content, accept, cancel, warnings = [], choice }) {
+    if (dialog.open) return;
     const body = $('dialog-body');
     const error = $('dialog-error');
     const confirm = $('confirm');
@@ -17,34 +23,89 @@ export function createDialog($) {
     $('dialog-title').textContent = heading;
     error.hidden = true;
     confirm.textContent = action;
+    const request = { finish };
+    active = request;
+    const current = () => active === request && dialog.open;
     let busy = false;
     function setBusy(value) {
       busy = value;
       confirm.disabled = $('cancel').disabled = $('cancel-x').disabled = value;
+      if (choice) choice.disabled = value;
     }
-    dialog.oncancel = event => { if (busy) event.preventDefault(); };
-    dialog.onclose = () => {
-      if (dialog.returnValue !== 'confirmed') cancel?.();
+    function finish(accepted) {
+      if (active !== request) return;
+      active = null;
+      setBusy(false);
+      confirm.onclick = dialog.oncancel = $('cancel').onclick = $('cancel-x').onclick = null;
       body.replaceChildren();
-      confirm.onclick = dialog.onclose = null;
+      if (dialog.open) dialog.close(accepted ? 'confirmed' : '');
+      if (!accepted) cancel?.();
+    }
+    dialog.oncancel = $('cancel').onclick = $('cancel-x').onclick = event => {
+      event.preventDefault();
+      if (current() && !busy) finish(false);
     };
     confirm.onclick = async () => {
+      if (busy || !current()) return;
       setBusy(true);
       try {
-        await accept();
-        dialog.close('confirmed');
+        await accept(current);
+        finish(true);
       } catch (problem) {
-        if (problem.name === 'AbortError') return;
+        if (!current() || problem.name === 'AbortError') return;
         error.textContent = problem instanceof DOMException ? 'Не удалось сохранить файл. Выберите доступную папку.' : problem.message;
         error.hidden = false;
       } finally {
-        setBusy(false);
+        if (current()) {
+          setBusy(false);
+          confirm.focus();
+        }
       }
     };
+    setBusy(false);
     dialog.returnValue = '';
     dialog.showModal();
-    $('cancel').focus();
+    (choice ?? $('cancel')).focus();
   };
+}
+
+function matrixChoice(preview, writer) {
+  // Метки существуют только в предпросмотре. В файл и дерево они не попадают.
+  for (const cell of preview.querySelectorAll('mtd > mrow:empty')) {
+    const mark = document.createElementNS(cell.namespaceURI, 'mspace');
+    mark.setAttribute('width', '.84em');
+    mark.setAttribute('height', '.67em');
+    mark.setAttribute('depth', '.08em');
+    mark.setAttribute('aria-hidden', 'true');
+    mark.classList.add('dw-blank-cell');
+    cell.append(mark);
+  }
+  const dimensions = writer.grids.slice(0, 3).map(grid => `${grid.rows} × ${grid.columns}`);
+  const size = writer.grids.length === 1 ? `Матрица ${dimensions[0]}`
+    : count(writer.grids.length, 'матрица', 'матрицы', 'матриц') +
+      ` (${dimensions.join(', ')}${writer.grids.length > 3 ? '…' : ''})`;
+  const empty = count(writer.count, 'пустая ячейка', 'пустые ячейки', 'пустых ячеек');
+  const caption = el('figcaption', '', `${size} · ${empty}`);
+  caption.id = 'dw-grid-size';
+  const overflow = el('span', 'dw-grid-scroll', 'Прокрутите формулу, чтобы увидеть всю матрицу.');
+  overflow.id = 'dw-grid-scroll';
+  overflow.hidden = true;
+  caption.append(overflow);
+  const figure = el('figure', 'dw-grid-preview');
+  figure.append(preview, caption);
+  const choice = el('input');
+  choice.type = 'checkbox';
+  choice.id = 'dw-libreoffice';
+  choice.autocomplete = 'off';
+  choice.setAttribute('aria-describedby', 'dw-grid-size dw-grid-help');
+  const label = el('label', 'dw-writer-label');
+  label.append(choice, 'Для LibreOffice Writer');
+  const skipped = writer.count === 1 ? 'пустую ячейку' : 'пустые ячейки';
+  const help = el('p', '', `Без этой настройки Writer может пропустить ${skipped} и сдвинуть данные. Пунктир виден только здесь.`);
+  help.id = 'dw-grid-help';
+  const option = el('div', 'dw-writer-option');
+  option.append(label, help);
+  return { choice, content: [figure, option] };
 }
 
 // With a toolbar override draft.source is generated OMML. At this point
@@ -68,7 +129,7 @@ function recoveryText(draft, appearance) {
   };
 }
 
-export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) {
+export function linkEditor(editor, { $, ask, current, fileVersion, onApply, pending, fail }) {
   let binding = null, returnAction, serial = 0;
   const stale = 'Цель изменилась. Откройте формулу из документа заново.';
   function sync(draft) {
@@ -179,21 +240,39 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
     try {
       const draft = editor.getDraft();
       const output = editor.exportFormula('omml');
-      let bytes;
-      try { bytes = formulaDocx(output.tree); }
+      const source = current(), revision = source?.revision, file = fileVersion();
+      let prepared;
+      try { prepared = prepareFormulaExport(output.tree); }
       catch (error) { return showSource(draft, error, false); }
+      const preview = expression({ omml: output.text }, 'Формула');
+      const option = prepared.writer && matrixChoice(preview, prepared.writer);
+      const warnings = [...draft.warnings, ...output.warnings];
+      if (prepared.warning) warnings.push(prepared.warning);
+      function ensureCurrent() {
+        const latest = editor.getDraft();
+        if (latest.revision !== draft.revision || latest.context !== draft.context ||
+            current() !== source || source?.revision !== revision || fileVersion() !== file) {
+          throw Error('Формула или документ изменились. Откройте окно сохранения заново.');
+        }
+      }
       ask({
         heading: 'Формула из редактора',
         action: 'Сохранить DOCX',
-        content: [expression({ omml: output.text }, 'Формула'),
-          el('p', '', 'В новом файле будет одно редактируемое уравнение Word.')],
-        warnings: [...draft.warnings, ...output.warnings],
-        async accept() {
-          const result = await saveDocx('Формула.docx', () => {
-            if (editor.getDraft().revision !== draft.revision) throw Error('Формула изменилась. Проверьте её заново.');
-            return bytes;
-          });
-          editor.notify(result.message, result.verified ? 'success' : 'info');
+        choice: option?.choice,
+        content: option?.content ?? [preview, el('p', '', 'В новом файле будет одно редактируемое уравнение Word.')],
+        warnings: option ? warnings.filter(line => line !== 'В матрице есть пустые ячейки.') : warnings,
+        async accept(active) {
+          function validate() {
+            if (!active()) throw Error('Окно сохранения уже закрыто.');
+            ensureCurrent();
+          }
+          validate();
+          const writer = option?.choice.checked;
+          const result = await saveDocx(writer ? 'Формула — LibreOffice.docx' : 'Формула.docx', () => {
+            validate();
+            return writer ? prepared.writer.bytes : prepared.bytes;
+          }, validate);
+          if (active()) editor.notify(result.message, result.verified ? 'success' : 'info');
         },
       });
     } catch (error) { fail(error); }
