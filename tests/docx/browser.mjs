@@ -11,7 +11,7 @@ import { basic, formula, fraction, main, p, run, sample, xmlText } from './fixtu
 const evidence = process.env.FORMULAWEAVE_DOCX_EVIDENCE;
 const dist = resolve('dist');
 const origin = 'https://formulaweave.invalid';
-const report = { checks: [], accessibility: [], widths: [] };
+const report = { checks: [], accessibility: [], widths: [], notifications: [] };
 const requested = [];
 const errors = [];
 const browser = await chromium.launch({ headless: true });
@@ -483,7 +483,7 @@ async function notificationReflow() {
   await click('undo');
   const notice = page.locator('#notification');
   await notice.waitFor();
-  const before = await notice.evaluate(el => el.style.left);
+  const before = await notice.boundingBox();
   await page.evaluate(() => {
     const extra = document.createElement('span');
     extra.id = 'additional-navigation';
@@ -491,15 +491,106 @@ async function notificationReflow() {
     document.getElementById('navigation').append(extra);
   });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  if (before) assert.notEqual(await notice.evaluate(el => el.style.left), before);
+  await checkNotice(page, 'navigation');
   await page.locator('#additional-navigation').evaluate(el => el.remove());
   await checkWidth(page, 360, 1, 'Уведомление');
-  assert.equal(await notice.evaluate(el => el.style.left), '');
   const rect = await notice.boundingBox();
+  assert.notEqual(rect.x, before.x);
   assert.ok(rect && rect.width >= 180 && rect.height < 95 && rect.x >= 0 && rect.x + rect.width <= 360);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'dw-redo');
   await snapshot('notification-narrow', false);
   await done('Уведомление после расширения навигации и перехода с 1140 на 360 пикселей');
+}
+
+async function checkNotice(page, state) {
+  const result = await page.evaluate(() => {
+    const notice = document.getElementById('notification');
+    const rect = notice.getBoundingClientRect();
+    const nav = document.getElementById('navigation');
+    const controls = document.querySelectorAll('button, input, select, textarea, math-field, summary, a[href], :focus');
+    const collisions = [...controls].filter(el => {
+      if (el === document.body || notice.parentElement.contains(el) || !el.checkVisibility()) return false;
+      const box = el.getBoundingClientRect();
+      return Math.min(rect.right, box.right) > Math.max(rect.left, box.left) &&
+        Math.min(rect.bottom, box.bottom) > Math.max(rect.top, box.top);
+    }).map(el => el.id || el.textContent.slice(0, 40));
+    return {
+      width: innerWidth, panels: nav.children.length, collisions,
+      overflow: Math.max(document.documentElement.scrollWidth - innerWidth, nav.scrollWidth - nav.clientWidth),
+      visible: notice.checkVisibility() && rect.width > 100 && rect.height >= 40 &&
+        rect.x >= 0 && rect.y >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
+      role: notice.getAttribute('role'),
+    };
+  });
+  report.notifications.push({ state, ...result });
+  assert.equal(result.role, 'status');
+  assert.ok(result.visible && result.overflow <= 1, JSON.stringify(result));
+  assert.deepEqual(result.collisions, [], JSON.stringify(result));
+}
+
+async function notificationLayout() {
+  const { page, dw, nav, click, upload, snapshot, done } = await start(1140, 810);
+  await page.evaluate(() => { HTMLAnchorElement.prototype.click = () => {}; });
+  await click('demo');
+  const close = page.getByRole('button', { name: 'Скрыть уведомление', exact: true });
+  const frame = page.locator('#notice-frame');
+  const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const layout = () => page.evaluate(() => ['navigation', 'dw-save', 'dw-filters', 'dw-rows'].map(id =>
+    document.getElementById(id).getBoundingClientRect().toJSON()));
+  for (const n of [2, 3, 4]) {
+    await page.evaluate(n => {
+      const bar = document.getElementById('navigation');
+      if (bar.children.length >= n) return;
+      const button = document.createElement('button');
+      button.textContent = n === 3 ? 'Библиотека' : 'В Word';
+      bar.append(button);
+    }, n);
+    await settle();
+    const initial = await layout();
+    await click('save');
+    await settle();
+    assert.deepEqual(await layout(), initial, 'Сообщение сдвинуло элементы документа');
+    for (const width of [320, 360, 400, 480, 520, 560, 610, 645, 688, 730, 756, 768, 840,
+      935, 950, 960, 980, 1024, 1064, 1120, 1192, 1279, 1350, 1366, 1440, 1600]) {
+      await page.setViewportSize({ width, height: 810 });
+      await settle();
+      await checkNotice(page, 'download');
+      if (n === 4 && [360, 1600].includes(width)) await snapshot('notice-' + width, width === 360);
+    }
+    const after = await layout();
+    await close.focus();
+    await page.keyboard.press('Escape');
+    assert.ok(await frame.isHidden());
+    assert.deepEqual(await layout(), after);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'dw-save');
+    await page.locator('#notice-dismiss').evaluate(el => el.focus());
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'dw-save');
+  }
+  await page.setViewportSize({ width: 360, height: 700 });
+  await click('save');
+  await nav('editor');
+  await page.locator('#source').focus();
+  await settle();
+  await checkNotice(page, 'editor');
+  await nav('docx');
+  await close.click();
+  assert.ok(await frame.isHidden());
+  await upload(sample(p(formula(run('x+'.repeat(499) + 'x')))));
+  await page.waitForFunction(() => document.getElementById('dw-name').textContent === 'Проверка.docx');
+  await page.locator('#dw-filters input[name=find]').fill('x');
+  const positions = page.locator('.dw-detail input');
+  assert.equal(await positions.count(), 500);
+  await click('save');
+  for (const i of [1, 25, 115, 250, 400, 498]) {
+    await positions.nth(i).focus();
+    await positions.nth(i).evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await settle();
+    await checkNotice(page, 'scroll');
+    assert.ok(await positions.nth(i).evaluate(el => el === document.activeElement));
+  }
+  await close.click();
+  assert.ok(await frame.isHidden());
+  await done('Положение уведомления, 2–4 раздела, смена панели, фокус и прокрутка 500 вхождений');
 }
 
 async function checkWidth(page, width, dpr, state) {
@@ -594,6 +685,7 @@ try {
   if (evidence) await mkdir(evidence);
   assert.deepEqual(await readFile(resolve(dist, 'licenses/fflate.txt')), await readFile(resolve('node_modules/fflate/LICENSE')));
   await notificationReflow();
+  await notificationLayout();
   await sourceProtection();
   await unconfirmedDownload();
   await activeDraft();
