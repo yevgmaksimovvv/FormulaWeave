@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { organizer } from './organizer.mjs';
 
 const dist = new URL('../../study/dist/', import.meta.url);
 const screenshots = new URL('../../study/.local/screenshots/', import.meta.url);
@@ -215,8 +216,9 @@ try {
   await click('discard');
   assert.equal(downloads.length, 1);
   assert.deepEqual(errors, []);
-  console.log(`Chromium ${browser.version()}: offline technical checks passed. No participant observations.`);
   await context.close();
+  await organizer(browser, result, partial, capture ? screenshots : null);
+  console.log(`Chromium ${browser.version()}: offline technical checks passed. No participant observations.`);
 } finally {
   await browser.close();
 }

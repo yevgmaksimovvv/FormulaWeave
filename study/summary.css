@@ -1,0 +1,32 @@
+#reset {color:var(--muted);white-space:normal;line-height:1.2}
+#statusLine {font-size:15px;color:var(--muted);font-weight:550}
+#filters {display:flex;align-items:end;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:20px 0}
+#filters select {max-width:100%}
+#filters button {margin:0;white-space:normal;min-height:44px}
+#warnings:empty {display:none}
+#warnings {margin-top:16px;border-radius:12px;padding:13px 16px;background:#fff2e4;color:#79370a}
+#warnings p {color:inherit;margin-top:0;font-size:15px}
+#warnings p+p {margin-top:6px}
+#study .cohort {margin-top:20px}
+#study .cohort h2 {margin-top:0;font-size:24px}
+.cohort p {margin-top:8px}
+.cohort h3,.cohort h4 {margin:0;font-size:17px;font-weight:625}
+.attempts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr));gap:15px;margin-block:22px}
+.attempt {padding:18px;border:1px solid var(--line);border-radius:14px;background:#fafbff}
+.attempt h4 {margin-top:14px}
+.cohort dl {margin:12px 0 0;font-size:14px}
+.cohort dl div {display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding-block:5px}
+.cohort dt {color:#394566}
+.cohort dd {margin:0;white-space:nowrap;font-weight:590;font-variant-numeric:tabular-nums}
+.attempt dl:first-of-type div:nth-child(3),.attempt dl:first-of-type div:nth-child(6) {border-top:1px solid var(--line);padding-top:10px;margin-top:5px}
+.cohort .pair {background:#f1f1ff;padding:16px 18px;border-radius:14px;margin-top:15px}
+.cohort h4 {font-size:15px;color:var(--accent-strong)}
+.cohort .pair dl,.cohort details dl {margin-top:5px}
+.cohort details {margin-top:14px}
+@media (max-width:480px) {
+  #reset {max-width:120px;padding-inline:4px;font-size:13px}
+  .attempt {padding:13px}
+  #filters :is(label,button) {width:100%}
+  #limits {display:block;text-align:center;width:100%;margin-top:8px}
+  #study .cohort h2 {font-size:21px}
+}

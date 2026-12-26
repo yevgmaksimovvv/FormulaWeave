@@ -19,7 +19,7 @@ if (!editor.includes('src="app.js"') || !editor.includes('<body>') || editor.mat
 await mkdir(out + 'licenses', { recursive: true });
 const [bundle] = await Promise.all([
   build({
-    absWorkingDir: root, entryPoints: ['study/main.js', 'study/editor.js'], outdir: out,
+    absWorkingDir: root, entryPoints: ['study/main.js', 'study/editor.js', 'study/summary.js'], outdir: out,
     target: 'es2022', bundle: true, minify: true, metafile: true, legalComments: 'eof',
     plugins: [{
       name: 'study-only',
@@ -32,7 +32,7 @@ const [bundle] = await Promise.all([
       },
     }],
   }),
-  ...['index.html', 'study.css'].map(async name => writeFile(out + name, await text(root + 'study/' + name))),
+  ...['index.html', 'study.css', 'summary.html', 'summary.css'].map(async name => writeFile(out + name, await text(root + 'study/' + name))),
   writeFile(out + 'app.css', await text(root + 'src/ui/app.css')),
   cp(mathlive + 'fonts', out + 'fonts', { recursive: true }),
   copyFile(mathlive + 'mathlive-fonts.css', out + 'mathlive-fonts.css'),
