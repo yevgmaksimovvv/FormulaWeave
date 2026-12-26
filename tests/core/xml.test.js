@@ -10,6 +10,22 @@ const run = value => `<m:r><m:t>${value}</m:t></m:r>`;
 const arg = value => `<m:e>${run(value)}</m:e>`;
 const tree = xml => parseFormula(xml).tree;
 
+test('положение черты при чтении OMML совпадает с Word и явно записывается при экспорте', () => {
+  const bar = pr => wrap('<m:bar>' + pr + arg('z') + '</m:bar>');
+  for (const pr of ['', '<m:barPr/>', '<m:barPr><m:pos/></m:barPr>',
+    '<m:barPr><m:pos m:val=""/></m:barPr>', '<m:barPr><m:pos m:val="bad"/></m:barPr>']) {
+    const read = convertFormula(bar(pr), 'omml', 'latex');
+    assert.equal(read.text, '\\underline{z}');
+    assert.match(read.warnings.join(' '), /черты OMML.*снизу/);
+    assert.match(serializeFormula(read.tree, 'omml').text, /<m:pos m:val="bot"/);
+  }
+  for (const [pos, latex] of [['bot', '\\underline{z}'], ['top', '\\overline{z}']]) {
+    const result = convertFormula(bar('<m:barPr><m:pos m:val="' + pos + '"/></m:barPr>'), 'omml', 'latex');
+    assert.equal(result.text, latex);
+    assert.deepEqual(result.warnings, []);
+  }
+});
+
 test('пространства имён OMML не зависят от префикса', () => {
   const expr = '<m:f><m:num>' + run('p+8') + '</m:num><m:den>' + run('q-3') + '</m:den></m:f>';
   const expected = tree(wrap(expr));

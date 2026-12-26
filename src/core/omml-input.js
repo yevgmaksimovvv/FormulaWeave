@@ -222,7 +222,14 @@ export function readOMML(element, warn) {
         return matrix(all(node, 'e').map(field => [sequence(field)]), warn, 'equations');
       case 'bar': case 'acc': case 'groupChr': {
         expectParts(node, ['e']);
-        const under = prop(node, 'pos', tag === 'groupChr' ? 'bot' : 'top') === 'bot';
+        // Word omits the position of an underbar when saving. The standard's
+        // overbar default would silently move that line across the expression.
+        const pos = tag === 'bar' ? value(one(settings(node), 'pos')) :
+          prop(node, 'pos', tag === 'groupChr' ? 'bot' : 'top');
+        if (tag === 'bar' && pos !== 'bot' && pos !== 'top') {
+          warn('Положение черты OMML не задано однозначно. Как в Word, черта показана снизу. Сверьте её с оригиналом.');
+        }
+        const under = tag === 'bar' ? pos !== 'top' : pos === 'bot';
         const mark = tag === 'bar' ? under ? '̲' : '¯' : prop(node, 'chr', tag === 'acc' ? '\u0302' : '⏟');
         return accent(arg('e'), mark, under ? 'under' : 'over');
       }

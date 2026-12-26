@@ -85,12 +85,20 @@ export function createSession() {
     record({draft,view:Object.hasOwn(formats,draft.format)?draft.format:'auto',saved:null});
     return true;
   }
+  // Associate a successful external write with the exact current draft. Do
+  // not create a text edit, change the original source or disturb undo/redo.
+  function bindDraftContext(revisionAtWrite, context) {
+    if (revision !== revisionAtWrite || !state.draft.ready || state.draft.context != null ||
+        typeof context !== 'string' || !context) return false;
+    state = {...state, draft:{...state.draft,context}};
+    return true;
+  }
   return {
     get current() {return state;},
     get revision() {return revision;},
     get canUndo() {return past.length>0;},
     get canRedo() {return future.length>0;},
-    load, setDraft, setTree, selectFormat, restore, edit,
+    load, setDraft, setTree, selectFormat, restore, edit, bindDraftContext,
     clear:()=>record({draft:emptyDraft(state.draft.context),view:state.pinned?'auto':state.view,saved:null}),
     select:selection=>{state={...state,selection};},
     undo:()=>travel(past,future),

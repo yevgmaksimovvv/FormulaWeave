@@ -1,0 +1,200 @@
+// Production bundle and editor, with only the WebView2 host replaced.
+// No Office, native clipboard, external navigation, storage or test exports in app.js.
+import assert from 'node:assert/strict';
+import { mkdir, readdir } from 'node:fs/promises';
+import { resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import { convertFormula } from '../../src/core/index.js';
+
+const web = resolve(process.argv[2] ?? 'dist');
+const origin = 'https://formulaweave.invalid/';
+const resources = new Map((await readdir(web, { recursive: true }))
+  .filter(name => /^(?:index\.html|.*\.(?:css|js|woff2|svg|ico|png))$/u.test(name))
+  .map(name => [origin + name.split(sep).join('/'), resolve(web, name)]));
+const omml = source => convertFormula(source, 'latex', 'omml').text;
+const original = '\\frac{\\sqrt{x+1}}{y-2}';
+const edited = '\\frac{\\sqrt{r+3}}{y-2}';
+const evidence = process.env.FORMULAWEAVE_EVIDENCE;
+if (evidence) await mkdir(evidence, { recursive: true });
+
+function installChannel() {
+  const channel = new EventTarget();
+  channel.requests = [];
+  channel.postMessage = item => channel.requests.push(structuredClone(item));
+  window.chrome ??= {};
+  Object.defineProperty(window.chrome, 'webview', { value: channel });
+  const denied = () => { throw Error('Unexpected clipboard use'); };
+  Object.defineProperty(navigator, 'clipboard', { value: { readText: denied, writeText: denied } });
+  for (const name of ['copy', 'cut', 'paste']) window.addEventListener(name, event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    denied();
+  }, true);
+}
+
+async function check(browser, width, height, fromCaret = false) {
+  const context = await browser.newContext({
+    locale: 'ru-RU', offline: true, serviceWorkers: 'block', permissions: [], viewport: { width, height },
+  });
+  const errors = [];
+  try {
+    await context.addInitScript(installChannel);
+    await context.addInitScript({ path: fileURLToPath(import.meta.resolve('axe-core/axe.min.js')) });
+    await context.route('**/*', route => {
+      const file = resources.get(route.request().url());
+      if (file && route.request().method() === 'GET') return route.fulfill({ path: file });
+      errors.push('Unexpected request');
+      return route.abort();
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('requestfailed', request => errors.push(request.failure().errorText));
+    page.on('console', message => {
+      if (['error', 'warning'].includes(message.type())) errors.push(message.text());
+    });
+    await page.goto(origin + 'index.html');
+    await page.evaluate(() => document.fonts.ready);
+    const read = page.locator('#word-selection');
+    const apply = page.locator('#word-insert');
+    const source = page.locator('#source');
+    const notice = page.locator('#notification');
+    let index = 0;
+
+    async function reply(action, fields) {
+      await page.waitForFunction(n => window.chrome.webview.requests.length > n, index);
+      const request = await page.evaluate(({ n, result }) => {
+        const channel = window.chrome.webview;
+        const message = channel.requests[n];
+        channel.dispatchEvent(new MessageEvent('message', { data: { id: message.id, ...result } }));
+        return message;
+      }, { n: index, result: { ok: true, token: 'test-' + (++index), ...fields } });
+      assert.equal(request.action, action);
+      assert.equal(typeof request.id, 'string');
+      await page.waitForFunction(() => !document.getElementById('word-selection').disabled);
+      assert.equal(await page.evaluate(() => window.chrome.webview.requests.length), index);
+      return request;
+    }
+
+    async function refresh(fields) {
+      await read.click();
+      await reply('selection', fields);
+    }
+
+    if (fromCaret) {
+      await reply('selection', { kind: 'caret' });
+      await source.fill('x');
+      await apply.click();
+      await reply('insert', { kind: 'equation', omml: omml('x') });
+      await page.locator('#examples').click();
+      await page.getByRole('button', { name: 'Дробь с корнем', exact: true }).click();
+      assert.equal(await source.inputValue(), original);
+      await apply.click();
+      assert.equal(await apply.innerText(), 'Подтвердить замену');
+      assert.equal(await page.evaluate(() => window.chrome.webview.requests.length), index);
+      await page.locator('#undo').click();
+      assert.equal(await source.inputValue(), 'x');
+      await source.fill('z');
+      await apply.click();
+      const request = await reply('insert', { kind: 'equation', omml: omml('z') });
+      assert.equal(request.omml, omml('z'));
+      assert.equal(request.token, 'test-2');
+      await source.fill('w');
+      await apply.click();
+      await reply('insert', { kind: 'equation', omml: omml('z') });
+      assert.ok(await apply.isDisabled());
+      assert.equal(await source.inputValue(), 'w');
+      assert.match(await notice.innerText(), /проверьте документ/);
+      assert.deepEqual(errors, []);
+      console.log('Word editor: fresh insertion, example confirmation, linked edit, stale result rejected.');
+      return;
+    }
+
+    const first = await reply('selection', { kind: 'equation', omml: omml(original) });
+    assert.deepEqual(Object.keys(first).sort(), ['action', 'id']);
+    assert.equal(await source.inputValue(), original);
+    assert.equal(await apply.innerText(), 'Заменить формулу');
+    assert.ok(await apply.isEnabled());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const violations = await page.evaluate(async () => (await axe.run(document, { preload: false,
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+    })).violations.map(v => v.id));
+    assert.deepEqual(violations, []);
+    if (evidence) await page.screenshot({ path: resolve(evidence, 'word-' + width + '.png'), fullPage: true });
+
+    await page.locator('#original').click();
+    assert.equal(await source.inputValue(), omml(original));
+    await page.locator('#format').selectOption('latex');
+    await source.fill('\\frac{x}{}');
+    assert.ok(await apply.isDisabled());
+    await source.fill(edited);
+    await apply.click();
+    assert.ok(await apply.isDisabled());
+    const edit = await reply('insert', { kind: 'equation', omml: omml(edited) });
+    assert.equal(edit.omml, omml(edited));
+    assert.equal(edit.token, 'test-1');
+    assert.equal(edit.replaceText, undefined);
+    assert.equal(await source.inputValue(), edited);
+    assert.match(await notice.innerText(), /Замена/);
+
+    await refresh({ kind: 'unsupported', reason: 'Курсор стоит на границе формулы.' });
+    assert.match(await notice.innerText(), /границе/);
+    assert.ok(await apply.isDisabled());
+    await refresh({ kind: 'equation', omml: '<bad' });
+    assert.ok(await apply.isDisabled());
+    assert.equal(await source.inputValue(), edited);
+    await refresh({ kind: 'text', text: '\\input{file}' });
+    assert.match(await notice.innerText(), /Черновик сохранён/);
+    assert.equal(await source.inputValue(), edited);
+    assert.ok(await apply.isDisabled());
+    await source.fill('q');
+    await apply.click();
+    assert.equal(await apply.innerText(), 'Подтвердить замену');
+    await source.fill('r');
+    assert.equal(await apply.innerText(), 'Заменить текст');
+    await apply.click();
+    await apply.click();
+    const text = await reply('insert', { ok: false, error: 'Документ или выделение изменилось.' });
+    assert.equal(text.replaceText, true);
+    assert.equal(text.omml, omml('r'));
+    assert.ok(await apply.isDisabled());
+    assert.equal(await source.inputValue(), 'r');
+    assert.match(await notice.innerText(), /изменилось/);
+
+    await refresh({ kind: 'caret' });
+    assert.equal(await apply.innerText(), 'Вставить в Word');
+    await apply.click();
+    const inserted = await reply('insert', { kind: 'equation', omml: omml('r') });
+    assert.equal(inserted.omml, omml('r'));
+    assert.equal(inserted.replaceText, undefined);
+    assert.equal(await apply.innerText(), 'Заменить формулу');
+
+    await read.click();
+    await source.fill('s');
+    await reply('selection', { kind: 'equation', omml: omml(original) });
+    assert.equal(await source.inputValue(), 's');
+    assert.ok(await apply.isDisabled());
+    assert.match(await notice.innerText(), /Черновик изменился/);
+    await refresh({ kind: 'equation', omml: omml(original) });
+    assert.equal(await source.inputValue(), original);
+    await page.locator('#undo').click();
+    assert.equal(await source.inputValue(), 's');
+    await apply.click();
+    assert.equal(await apply.innerText(), 'Подтвердить замену');
+    assert.equal(await page.evaluate(() => window.chrome.webview.requests.length), index);
+    assert.deepEqual(errors, []);
+    console.log('Word editor ' + width + 'x' + height + ': import, export, confirmation, stale responses, undo and axe OK.');
+  } finally {
+    await context.close();
+  }
+}
+
+const browser = await chromium.launch({ headless: true });
+try {
+  await check(browser, 1140, 800);
+  await check(browser, 640, 480);
+  await check(browser, 1140, 800, true);
+} finally {
+  await browser.close();
+}
