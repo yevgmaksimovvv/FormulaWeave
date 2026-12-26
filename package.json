@@ -7,10 +7,20 @@
     "node": ">=22"
   },
   "scripts": {
+    "build": "node scripts/build.mjs",
     "test": "node --test",
+    "test:editor": "node --test \"tests/ui/*.test.js\"",
+    "test:ui": "node tests/ui/browser.mjs",
     "test:core": "node --test \"tests/core/*.test.js\""
   },
   "dependencies": {
-    "@xmldom/xmldom": "0.9.12"
+    "@fontsource-variable/golos-text": "6.0.0",
+    "@xmldom/xmldom": "0.9.12",
+    "mathlive": "0.111.4"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.0"
   }
 }

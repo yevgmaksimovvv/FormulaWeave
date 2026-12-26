@@ -1,0 +1,202 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseFormula, serializeFormula } from '../../src/core/index.js';
+import { makeDraft, prepareCopy, exportDraft, project, formats } from '../../src/ui/model.js';
+import { createSession } from '../../src/ui/session.js';
+import { describe } from '../../src/ui/description.js';
+
+const latex=String.raw`\frac{\sqrt{x+1}}{y-2}`;
+const sample=makeDraft(latex);
+const sampleTree=sample.tree;
+
+test('автоопределение пяти форматов сохраняет исходную запись и дерево',()=>{
+  for(const format of Object.keys(formats)) {
+    const source='  '+serializeFormula(sampleTree,format).text+'\n';
+    const draft=makeDraft(source);
+    assert.equal(draft.format,format);
+    assert.deepEqual(draft.tree,sampleTree);
+    assert.equal(draft.source,source);
+    assert.equal(draft.ready,true);
+    for(const to of Object.keys(formats)) {
+      const shown=project(draft,to);
+      assert.deepEqual(parseFormula(shown.text,to).tree,sampleTree);
+      assert.equal(project(draft,'auto').text,source);
+    }
+  }
+});
+
+test('простой обмен даёт встроенное уравнение для Word и обёрнутый LaTeX для Docs',()=>{
+  const word=prepareCopy(sample,'word'), docs=prepareCopy(sample,'docs');
+  assert.equal(docs.text,`\\(${latex}\\)`);
+  assert.deepEqual(docs.warnings,[]);
+  assert.deepEqual(word.warnings,[]);
+  const xml=prepareCopy(sample,'mathml').text;
+  assert.match(xml,/^<math [^>]+ display="block">/);
+  assert.equal(word.text,xml.replace('display="block"','display="inline"'));
+  assert.deepEqual(parseFormula(word.text).tree,sampleTree);
+  const supplied=prepareCopy(sample,'word',tree=>({target:'word',...serializeFormula(tree,'mathml')}));
+  assert.equal(supplied.text,word.text);
+  const embedded=makeDraft('\\text{display="block"}','latex');
+  const before=prepareCopy(embedded,'mathml').text, after=prepareCopy(embedded,'word').text;
+  assert.equal(before,after.replace('display="inline"','display="block"'));
+});
+
+test('цель получает только копию проверенного дерева и сохраняет предупреждение импорта',()=>{
+  const imported=makeDraft('формула из документа','latex',{tree:sampleTree,warnings:['Проверьте начертание.']});
+  const result=prepareCopy(imported,'docs',(tree,target)=>{
+    assert.deepEqual(tree,sampleTree);
+    tree.numerator.body.children[0].value='z';
+    return {text:'test',target,warnings:['Проверьте начертание.','Проверьте цвет.']};
+  });
+  assert.equal(imported.tree.numerator.body.children[0].value,'x');
+  assert.deepEqual(result.warnings,['Проверьте начертание.','Проверьте цвет.']);
+  assert.throws(()=>prepareCopy(imported,'word',()=>({text:'x',target:'docs',warnings:[]})),/результат/);
+  assert.throws(()=>prepareCopy(imported,'html'),/цель/);
+});
+
+test('визуальное представление строится заново, незнакомые команды остаются текстом',()=>{
+  const draft=makeDraft('\\unknown{a}','latex');
+  assert.ok(draft.warnings.some(w=>w.includes('Неизвестная')));
+  assert.equal(draft.source,'\\unknown{a}');
+  assert.doesNotMatch(draft.preview,/\\unknown/);
+  const markup=makeDraft('<math><mi extra="property">x</mi></math>');
+  assert.equal(markup.preview,'x');
+  assert.ok(markup.warnings.length);
+  assert.doesNotMatch(prepareCopy(markup,'mathml').text,/extra|property/);
+  const color=makeDraft('\\textcolor[HTML]{A32754}{q}');
+  assert.equal(color.preview,'\\textcolor{#A32754}{q}');
+  assert.ok(project(color,'ascii').warnings.some(w=>w.includes('цвет')));
+  assert.ok(prepareCopy(color,'docs').warnings.length);
+  assert.match(prepareCopy(color,'mathml').text,/mathcolor="#A32754"/);
+});
+
+test('разметка, управляющие команды, DTD и повреждённый XML не попадают в поле',()=>{
+  for(const source of [
+    '<html><body>x</body></html>','<img src=x>','<math><mglyph src="abc"/></math>',
+    '<math><script>1</script></math>','<!DOCTYPE math><math/>','<?data x?><math/>','<math><mi>&bad;</mi></math>',
+    '\\href{https://example.invalid}{x}','\\includegraphics{image}','\\htmlStyle{a}{b}',
+    '\\input{test}','\\def\\m{a}','\\newcommand{\\a}{a}','\\write18{1}','\\class{demo}{q}',
+    '\\unicode{65}','x'.repeat(131073),'\u0000',
+  ]) assert.throws(()=>makeDraft(source),/[А-Яа-я]/);
+  assert.throws(()=>makeDraft('q','auto',{tree:{type:'script src=x'}}),/Неизвестный/);
+});
+
+test('матрица отличает намеренно пустую ячейку от незаполненного аргумента',()=>{
+  const matrix=makeDraft('\\begin{pmatrix}1&\\\\3&4\\end{pmatrix}');
+  assert.equal(matrix.kind,'notice');
+  assert.ok(matrix.ready);
+  assert.ok(prepareCopy(matrix,'latex').warnings.some(w=>w.includes('пустые ячейки')));
+  assert.equal(makeDraft('matrix(0,?;1,2)','ascii').kind,'ready');
+  assert.equal(makeDraft('matrix(,;,)','ascii').kind,'notice');
+  const slots=makeDraft('\\frac{\\sqrt{\\placeholder{}}}{\\placeholder{}}','mathlive');
+  assert.equal(slots.slots,2);
+  assert.equal(slots.preview,slots.source);
+  assert.ok(!slots.ready);
+  for(const [source,part] of [
+    ['\\frac{}{y}','числител'],['\\frac{x}{}\\ne0','знаменател'],['\\sqrt{}','корнем'],
+    ['\\sqrt[3]{}','корнем'],['\\frac{\\sqrt{}}{\\placeholder{}}','корнем'],
+    ['\\frac{\\placeholder{}}{}','знаменател'],['\\frac{x}{\\,}','знаменател'],
+    ['\\begin{matrix}1&\\\\\\frac{a}{}&4\\end{matrix}','знаменател'],
+    ['(x)/()','знаменател'],['()/(y)','числител'],['sqrt()','корнем'],
+    ['x^{}','верхний индекс'],['x_{}','нижний индекс'],
+    ['<math><mfrac><mi>x</mi><mrow/></mfrac></math>','знаменател'],
+  ]) {
+    const item=makeDraft(source);
+    assert.match(item.error,new RegExp(part),source);
+    assert.equal(item.ready,false);
+    assert.throws(()=>prepareCopy(item,'docs'),new RegExp(part));
+    assert.throws(()=>exportDraft(item,'omml'),new RegExp(part));
+  }
+});
+
+test('переключение, правка производной записи, возврат к цветному оригиналу и Undo',()=>{
+  const session=createSession();
+  const original='  \\textcolor[HTML]{A32754}{q}  ';
+  session.setDraft(original,'auto',{context:'object-7'});
+  const version=session.revision;
+  session.selectFormat('ascii');
+  assert.equal(session.revision,version);
+  assert.equal(session.current.draft.source,original);
+  session.edit('q+1');
+  assert.ok(session.current.saved);
+  assert.equal(session.current.draft.context,'object-7');
+  session.restore();
+  assert.equal(session.current.draft.source,original);
+  assert.equal(session.current.draft.tree.color,'#A32754');
+  session.undo();
+  assert.equal(session.current.draft.source,'q+1');
+  session.redo();
+  session.setDraft(latex,'latex');
+  assert.equal(session.current.draft.context,null);
+  session.undo();
+  assert.equal(session.current.draft.context,'object-7');
+  assert.equal(session.current.draft.source,original);
+});
+
+test('неудачный импорт атомарен, ошибка ручного ввода видна и обратима',()=>{
+  const session=createSession();
+  session.setDraft(latex);
+  const before=session.current, revision=session.revision;
+  assert.throws(()=>session.setDraft('<math><mi></math>'));
+  assert.equal(session.current,before);
+  assert.equal(session.revision,revision);
+  session.edit('\\frac{');
+  assert.equal(session.current.draft.source,'\\frac{');
+  assert.equal(session.current.draft.tree,null);
+  assert.ok(!session.current.draft.ready);
+  session.undo();
+  assert.deepEqual(session.current.draft.tree,sampleTree);
+  session.redo();
+  assert.ok(session.current.draft.error);
+  session.edit('a+b');
+  assert.equal(session.canRedo,false);
+  session.clear();
+  assert.equal(session.current.draft.kind,'empty');
+  session.undo();
+  assert.equal(session.current.draft.source,'a+b');
+});
+
+test('переходы между панелями используют снимки, правка дерева не меняет чужие объекты',()=>{
+  const session=createSession();
+  session.setDraft('данные','latex',{context:'doc-1',tree:sampleTree});
+  const styled={type:'style',variant:'bold',body:structuredClone(sampleTree),color:null};
+  session.setTree(styled);
+  styled.variant='italic';
+  assert.equal(session.current.draft.tree.variant,'bold');
+  const result=exportDraft(session.current.draft,'omml');
+  result.tree.variant='normal';
+  assert.equal(session.current.draft.tree.variant,'bold');
+  assert.equal(session.current.draft.context,'doc-1');
+  session.undo();
+  assert.equal(session.current.draft.source,'данные');
+});
+
+test('описание различает границы вложенных полей и строки матрицы',()=>{
+  assert.match(describe(sampleTree),/Числитель.*Под корнем.*икс плюс 1.*Конец корня.*Конец числителя.*Знаменатель.*игрек минус 2.*Конец знаменателя/);
+  assert.match(describe(makeDraft('matrix(x_1,y^2;3,)','ascii').tree),
+    /Начало матрицы.*Нижний индекс.*Конец нижнего индекса.*Верхний индекс.*Строка 2.*Столбец 2. пусто.*Конец матрицы/);
+});
+test('для уравнения Word открывается короткая проекция LaTeX с исходным OMML',()=>{
+  const xml='  '+serializeFormula(sampleTree,'omml').text+'  ';
+  const session=createSession();
+  session.setDraft(xml,'omml',{context:'word-selection',viewFormat:'latex'});
+  const draft=session.current.draft;
+  assert.equal(draft.source,xml);
+  assert.equal(draft.format,'omml');
+  assert.equal(session.current.view,'latex');
+  assert.equal(project(draft,session.current.view).text,latex);
+  const revision=session.revision;
+  session.selectFormat('omml');
+  assert.equal(project(draft,session.current.view).text,xml);
+  session.selectFormat('latex');
+  assert.equal(revision,session.revision);
+  session.edit('z',true);
+  assert.equal(session.current.draft.context,'word-selection');
+  session.undo();
+  assert.equal(session.current.view,'latex');
+  assert.equal(session.current.draft.source,xml);
+  session.setDraft(xml,'auto');
+  assert.equal(session.current.view,'latex');
+  assert.throws(()=>session.setDraft(xml,'omml',{viewFormat:'html'}));
+  assert.equal(session.current.draft.source,xml);
+});

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Редактор формул · FormulaWeave</title>
+  <link rel="stylesheet" href="mathlive-fonts.css">
+  <link rel="stylesheet" href="app.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap bar">
+      <div class="brand"><i data-icon="mark"></i>FormulaWeave</div>
+      <nav id="navigation" aria-label="Разделы редактора" hidden></nav>
+      <div class="meta">
+        <span class="local" title="Ввод остаётся на этом устройстве"><i data-icon="shield"></i>Локально</span>
+        <span class="divider"></span>
+        <button id="shortcuts" title="Сочетания клавиш" aria-label="Клавиши и сочетания для редактора" aria-haspopup="dialog"><i data-icon="keyboard"></i><span>Клавиши</span></button>
+        <button id="guide" title="Как пользоваться редактором" aria-label="Как пользоваться редактором" aria-haspopup="dialog"><i data-icon="help"></i></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap" id="workspace">
+    <div id="editorPanel">
+    <div class="titlebar">
+      <h1>Редактор формул</h1>
+      <div class="actions">
+        <div class="history">
+          <button id="undo" aria-label="Отменить" title="Отменить (Ctrl + Z)" disabled><i data-icon="undo"></i></button>
+          <button id="redo" aria-label="Повторить" title="Повторить (Ctrl + Y)" disabled><i data-icon="redo"></i></button>
+          <span class="divider"></span>
+          <button id="clear" aria-label="Очистить" title="Очистить формулу" disabled><i data-icon="clear"></i><span>Очистить</span></button>
+        </div>
+        <div id="extensionActions" hidden></div>
+        <div class="export">
+          <button id="copy" title="Копировать формулу (Ctrl + C)" disabled><i data-icon="copy"></i><span>Копировать</span></button>
+          <label class="picker target">
+            <select id="target" aria-label="Цель копирования" title="Цель копирования"></select>
+            <i data-icon="menu"></i>
+          </label>
+        </div>
+      </div>
+    </div>
+    <div class="paper">
+      <section id="tools" aria-label="Палитра">
+        <div class="tool-head">
+          <div class="tabs" role="tablist" aria-label="Инструменты">
+            <button role="tab" id="templates" aria-selected="true" aria-controls="palette">Шаблоны</button>
+            <button role="tab" id="symbols" aria-selected="false" aria-controls="palette" tabindex="-1">Символы</button>
+            <button role="tab" id="functions" aria-selected="false" aria-controls="palette" tabindex="-1">Функции</button>
+          </div>
+        </div>
+        <div id="palette" role="tabpanel" aria-labelledby="templates"></div>
+        <div class="tool-actions">
+          <button id="structure" aria-haspopup="dialog" title="Структура формулы (Alt + 4)" aria-label="Структура формулы"><i data-icon="outline"></i><span>Структура</span></button>
+          <button id="examples" aria-haspopup="dialog" title="Примеры формул" aria-label="Примеры формул"><i data-icon="book"></i><span>Примеры</span></button>
+        </div>
+      </section>
+      <section class="canvas" aria-label="Визуальный ввод">
+        <div class="stage">
+          <div id="field"></div>
+          <span id="formulaDescription" hidden></span>
+          <span id="positionNotice" class="sr-only" role="status"></span>
+          <div class="empty" aria-hidden="true">Введите формулу<span> или выберите шаблон</span></div>
+        </div>
+        <div class="controls">
+          <div class="hint" id="hint"></div>
+          <div class="zoom">
+            <button id="zoomOut" aria-label="Уменьшить" title="Уменьшить"><i data-icon="minus"></i></button>
+            <button id="zoomReset" aria-label="100% — сбросить масштаб" title="Сбросить масштаб">100%</button>
+            <button id="zoomIn" aria-label="Увеличить" title="Увеличить"><i data-icon="plus"></i></button>
+            <span class="divider"></span>
+            <button id="expand" aria-label="Развернуть редактор" title="Развернуть редактор" aria-pressed="false"><i data-icon="expand"></i></button>
+          </div>
+        </div>
+      </section>
+      <section class="quick" aria-labelledby="sourceLabel">
+        <div class="source-head">
+          <label for="source" id="sourceLabel"><i data-icon="code"></i>Быстрый ввод</label>
+          <label class="picker format">
+            <select id="format" aria-label="Формат ввода"></select>
+            <i data-icon="menu"></i>
+          </label>
+          <button id="original" hidden></button>
+          <div id="status" role="status"></div>
+        </div>
+        <div class="source-line">
+          <textarea id="source" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="warning" placeholder="Например, \frac{x+1}{2}"></textarea>
+          <kbd aria-hidden="true" class="key-tip">Alt + 2</kbd>
+        </div>
+        <div id="sourceOptions" hidden>
+          <button id="reinterpret" hidden></button>
+          <button id="restore" hidden>Вернуть исходник</button>
+        </div>
+        <div id="warning" role="alert" hidden></div>
+      </section>
+    </div>
+    </div>
+  </main>
+  <div id="notification" role="status" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialogTitle">
+    <header>
+      <h2 id="dialogTitle"></h2>
+      <button id="close" aria-label="Закрыть" title="Закрыть (Esc)"><i data-icon="close"></i></button>
+    </header>
+    <div id="dialogBody"></div>
+  </dialog>
+</body>
+</html>

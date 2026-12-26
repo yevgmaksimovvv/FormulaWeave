@@ -1,0 +1,141 @@
+import { makeDraft, prepareCopy, targets } from './model.js';
+
+const key='formulaweave.copy-target';
+const isTarget = target => Object.hasOwn(targets,target);
+const storedTarget = () => {
+  try {
+    const value=localStorage.getItem(key);
+    if(isTarget(value)) return value;
+  } catch { /* A sandbox may block storage. Preferences remain usable this session. */ }
+  return 'word';
+};
+
+export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual}) {
+  const selector=document.getElementById('target');
+  const copyButton=document.getElementById('copy');
+  const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
+  let provider=null, reader=null;
+  selector.value=storedTarget();
+  function setTarget(target) {
+    if(!isTarget(target)) throw Error('Выберите цель копирования.');
+    selector.value=target;
+    try { localStorage.setItem(key,target); } catch { /* Storage is optional. */ }
+    refresh();
+  }
+  selector.onchange=()=>setTarget(selector.value);
+
+  function wholeSelection() {
+    const ranges=field.selection.ranges;
+    return ranges.length===1 && Math.min(...ranges[0])===0 && Math.max(...ranges[0])===field.lastOffset;
+  }
+  function forCopy(allowSelection) {
+    const {draft}=session.current;
+    if(!draft.ready) throw Error(draft.error || 'Сначала введите формулу.');
+    const partial=allowSelection && !field.selectionIsCollapsed && !wholeSelection();
+    const item=partial ? makeDraft(field.getValue(field.selection,'latex'),'mathlive') : draft;
+    if(!item.ready) throw Error('Выделите фрагмент целиком, вместе с его аргументами.');
+    return { ...prepareCopy(item,selector.value,provider), partial };
+  }
+  function success(result) {
+    const what=result.partial?'Фрагмент':'Формула';
+    const copied=result.partial?'скопирован':'скопирована';
+    const hint=result.hint?' · '+result.hint:'';
+    notify(`${what} ${copied} · ${targets[result.target]}${hint}`,'success');
+  }
+  async function write(result,revision) {
+    if(session.revision!==revision) {
+      notify('Формула изменилась. Скопируйте её заново.','warning');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(result.text);
+      success(result);
+    } catch {
+      if(session.revision!==revision) return;
+      dialogs.copyDialog({
+        title:'Копирование · '+targets[result.target], text:result.text, warnings:result.warnings,
+        message:'Браузер не разрешил автоматическое копирование. Нажмите Ctrl + C, чтобы скопировать выделенный текст.',
+      });
+    }
+  }
+  function copy(event) {
+    try {
+      syncVisual();
+      const result=forCopy(true);
+      const revision=session.revision;
+      if(result.warnings.length) {
+        dialogs.copyDialog({
+          title:'Проверьте перед копированием',warnings:result.warnings,text:result.text,
+          message:'Запись для '+targets[result.target]+'. Исходник останется в редакторе.',
+          confirm:()=>write(result,revision),
+        });
+      } else if(event?.clipboardData) {
+        event.clipboardData.clearData();
+        event.clipboardData.setData('text/plain',result.text);
+        success(result);
+      } else {
+        write(result,revision);
+      }
+    } catch(error) {
+      notify(error.message,'error');
+    }
+  }
+
+  function paste(data) {
+    try {
+      if(!data) throw Error('Не удалось прочитать формулу. Вставьте запись в строку ввода.');
+      const incoming=reader?.(data);
+      const source=incoming?.source??data.getData('text/plain');
+      if(!source?.trim() && !incoming?.tree) {
+        throw Error('В буфере нет текстовой записи формулы. Изображения и файлы не поддерживаются.');
+      }
+      const {draft}=session.current;
+      const item=makeDraft(source,incoming?.format??'auto',{
+        tree:incoming?.tree, warnings:incoming?.warnings, context:draft.context,
+      });
+      if(!item.ready) throw Error(item.error || 'Не удалось прочитать формулу.');
+      if(!draft.source || wholeSelection()) {
+        load(item);
+      } else {
+        // A fragment must pass through MathLive. Do not silently flatten a native
+        // equation with additional metadata, or insert a lossy preview.
+        if (incoming?.tree || item.warnings.length || item.previewWarnings.length || !item.preview) {
+          throw Error('Для вставки без потерь выделите всю текущую формулу или очистите поле.');
+        }
+        insert(item.preview);
+      }
+    } catch(error) {
+      notify(error.message,'error');
+    }
+  }
+
+  function intercept(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  for(const node of [field,sink].filter(Boolean)) {
+    node.addEventListener('copy',event=>{
+      intercept(event);
+      copy(event);
+    },true);
+    node.addEventListener('paste',event=>{
+      intercept(event);
+      paste(event.clipboardData);
+    },true);
+    node.addEventListener('drop',event=>{
+      intercept(event);
+      paste(event.dataTransfer);
+    },true);
+    node.addEventListener('dragover',intercept,true);
+    node.addEventListener('beforeinput',event=>{
+      if(/^(?:insertFromPaste|insertFromDrop)/.test(event.inputType)) intercept(event);
+    },true);
+  }
+  copyButton.onclick=()=>copy();
+  return {
+    copy, forCopy,
+    getTarget:()=>selector.value, setTarget,
+    setPasteReader(fn) {reader=fn;},
+    setCopyProvider(fn) {provider=fn; refresh();},
+  };
+}
