@@ -106,8 +106,9 @@ npm run test:library:ui
 | `onChange(listener)` | Вызывает обработчик с копией черновика при изменениях и возвращает функцию отписки. |
 | `undo()`, `redo()`, `focus()` | Шаг истории назад, вперёд или переход к полю. |
 | `addPanel({id, label})` | Добавляет раздел в навигацию и возвращает элемент для его содержимого. `openPanel(id)` открывает раздел, `openPanel()` возвращает к редактору. `getPanel()` сообщает активный идентификатор. |
+| `onPanelChange(listener)` | Вызывает обработчик с идентификаторами нового и предыдущего разделов после переключения и возвращает функцию отписки. При повторном открытии той же вкладки событие не возникает. |
 | `addAction({id, label, title, primary, onClick})` | Возвращает кнопку. Для обновления используйте её `textContent` и `disabled`. |
-| `notify(message, kind = 'info')` | Показывает сообщение. Поддерживаются `info`, `success`, `warning` и `error`. |
+| `notify(message, kind = 'info', options = {})` | Показывает сообщение. Поддерживаются `info`, `success`, `warning` и `error`. Для подсказок, актуальных только в текущем разделе, передайте `{untilPanelChange: true}`. |
 | `getTarget()`, `setTarget(target)` | Читают и меняют цель. Допустимы `word`, `docs`, `latex`, `unicodemath`, `ascii`, `mathml` и `omml`. |
 | `setPasteReader(reader)` | Регистрирует синхронный обработчик `reader(clipboardData)`. Результат — `{source, format, tree, warnings}`, `null` для обычного текста или ошибка для отказа. |
 | `setCopyProvider(provider)` | Регистрирует синхронную подготовку `provider(tree, target)`. Результат — `{text, format, target, warnings, hint}` или `null` для стандартной обработки. Необязательный `hint` показывается после копирования. Предупреждения требуют явного подтверждения. |

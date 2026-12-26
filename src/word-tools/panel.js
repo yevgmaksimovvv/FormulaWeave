@@ -171,10 +171,6 @@ export function installWordTools(editor, word) {
     if (visible === shown) return;
     shown = visible;
     if (!active()) return invalidate(true);
-    // An informational message about the old editor selection no longer
-    // describes this panel. Leave errors and warnings available.
-    const notice = document.getElementById('notification');
-    if (notice?.matches('.info, .success')) editor.notify('');
     if (uncertain) state(interrupted, { error: true });
     else refresh(false);
   }
@@ -211,8 +207,7 @@ export function installWordTools(editor, word) {
   layout.observe(panel);
   const formulae = new MutationObserver(fit);
   formulae.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
-  const visibility = new MutationObserver(show);
-  visibility.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+  const stopWatching = editor.onPanelChange(show);
   const pageVisibility = () => {
     if (!shown) return;
     if (document.hidden) invalidate(true);
@@ -223,7 +218,7 @@ export function installWordTools(editor, word) {
     if (closed) return;
     closed = true;
     revision++;
-    visibility.disconnect();
+    stopWatching();
     layout.disconnect();
     narrow.removeEventListener('change', placeApply);
     formulae.disconnect();

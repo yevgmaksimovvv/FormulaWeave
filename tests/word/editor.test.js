@@ -66,6 +66,48 @@ function open(editor = new Editor()) {
   return { editor, webview, controller, apply: editor.buttons.get('word-insert'), read: editor.buttons.get('word-selection') };
 }
 
+test('Выход из редактора и возврат отзывают запоздалый ответ и прежнее подтверждение', async () => {
+  const view = new Editor();
+  let active = 'editor', change;
+  view.getPanel = () => active;
+  view.onPanelChange = fn => {
+    change = fn;
+    return () => { change = null; };
+  };
+  view.openPanel = name => {
+    if (active === name) return;
+    const previous = active;
+    active = name;
+    change?.(active, previous);
+  };
+  const { webview, controller, apply, read } = open(view);
+  view.openPanel('library');
+  view.openPanel('editor');
+  webview.select('equation', { omml: omml('k') });
+  await controller.ready;
+  assert.equal(view.loads, 0);
+  assert.equal(view.focused, false);
+  assert.ok(apply.disabled);
+  const requested = read.click();
+  webview.select('equation', { omml: omml('z') });
+  await requested;
+  assert.equal(view.loads, 1);
+  view.setDraft('q', 'latex');
+  await apply.click();
+  assert.equal(apply.textContent, 'Подтвердить замену');
+  view.openPanel('docx');
+  await apply.click();
+  assert.equal(webview.sent.length, 2);
+  view.openPanel('editor');
+  assert.equal(apply.textContent, 'Заменить формулу');
+  await apply.click();
+  assert.equal(apply.textContent, 'Подтвердить замену');
+  assert.equal(webview.sent.length, 2);
+  assert.equal(view.getDraft().source, 'q');
+  controller.dispose();
+  assert.equal(change, null);
+});
+
 test('Поздний первый ответ не меняет выбранную панель или уже начатый черновик', async () => {
   for (const id of ['docx', 'library', 'word-tools']) {
     const { editor, controller, webview, apply, read } = open();

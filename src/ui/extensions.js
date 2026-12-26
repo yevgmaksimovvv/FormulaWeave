@@ -47,7 +47,7 @@ function createNotifications(navigation,workspace) {
   status.before(frame);
   frame.append(status,close);
   const bar=document.querySelector('.bar'), meta=document.querySelector('.meta');
-  let timer, pending, previousFocus;
+  let timer, pending, previousFocus, panelOnly=false;
   function place() {
     if(status.hidden) return;
     const root=document.documentElement;
@@ -143,7 +143,8 @@ function createNotifications(navigation,workspace) {
   const observer=new ResizeObserver(schedule);
   for(const node of [bar,navigation,workspace]) observer.observe(node);
   new MutationObserver(schedule).observe(status,{attributeFilter:['hidden'],childList:true});
-  function notify(message,kind='info') {
+  function notify(message,kind='info',{untilPanelChange=false}={}) {
+    panelOnly=untilPanelChange;
     clearTimeout(timer);
     status.className=kind;
     status.textContent=message;
@@ -154,24 +155,33 @@ function createNotifications(navigation,workspace) {
       timer=setTimeout(dismiss,kind==='success'?2600:7500);
     }
   }
-  return {notify,schedule};
+  return {notify,schedule,panelChanged() {if(panelOnly) dismiss();}};
 }
 
 export function createShell() {
   const navigation=document.getElementById('navigation');
   const workspace=document.getElementById('workspace');
   const actions=document.getElementById('extensionActions');
-  const {notify,schedule}=createNotifications(navigation,workspace);
-  const panels=new Map();
+  const {notify,schedule,panelChanged}=createNotifications(navigation,workspace);
+  const panels=new Map(), listeners=new Set();
+  function onPanelChange(fn) {
+    listeners.add(fn);
+    return ()=>listeners.delete(fn);
+  }
   let active='editor';
   function openPanel(id='editor') {
     if(!panels.has(id)) throw Error('Этот раздел редактора недоступен.');
+    const previous=active;
     active=id;
     document.body.classList.remove('expanded');
     for(const [key,{panel,button}] of panels) {
       panel.hidden=key!==id;
       if(key===id) button.setAttribute('aria-current','page');
       else button.removeAttribute('aria-current');
+    }
+    if(previous!==id) {
+      panelChanged();
+      for(const listener of listeners) listener(id,previous);
     }
     if(id==='editor') window.dispatchEvent(new Event('resize'));
     schedule();
@@ -217,5 +227,5 @@ export function createShell() {
   }
   attach('editor','Редактор',document.getElementById('editorPanel'));
   openPanel();
-  return {notify,addPanel,addAction,openPanel,getPanel:()=>active};
+  return {notify,addPanel,addAction,openPanel,onPanelChange,getPanel:()=>active};
 }
