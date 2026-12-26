@@ -21,17 +21,45 @@ const attributes = {
 const a = (node, key) => node.getAttribute(key);
 const operator = node => node?.type === 'symbol' && node.kind === 'operator';
 
+// Оформление токена не меняет его роль. Снимаем оболочки только для
+// распознавания. При сборке выражения сохраняем исходные узлы аргументов.
+function plain(node) {
+  while (node?.type === 'style') node = node.body;
+  return node;
+}
+
+function operatorHead(node, warn) {
+  const head = plain(node);
+  if (node === head) return head;
+  // В дереве нельзя окрасить только знак суммы. Стиль уже имеющихся пределов
+  // относится к ним, но не должен переходить на следующий за знаком аргумент.
+  warn('Отдельное оформление знака оператора MathML опущено. Проверьте его цвет и начертание.');
+  const wrappers = [];
+  for (let part = node; part !== head; part = part.body) wrappers.push(part);
+  const retain = bound => bound && wrappers.reduceRight((item, face) => style(item, face.variant, face.color), bound);
+  return { ...head, sub: retain(head.sub), sup: retain(head.sup) };
+}
+
 // Идём от аргумента к имени. Например, у суммы перед sin⁡(v) телом служит
 // вызов целиком, хотя имя, знак применения и скобки лежат на одном уровне.
-function bindArguments(items) {
+function bindArguments(items, properties, warn) {
   const reversed = [];
   for (let i = items.length - 1; i >= 0; i--) {
     const node = items[i], next = reversed.at(-1);
-    if (operator(next) && next.value === '⁡') {
+    const head = plain(node), mark = plain(next);
+    const role = properties.get(mark);
+    if (operator(mark) && mark.value === '⁡' && !role?.separator && role?.fence !== 'true') {
+      if (reversed.length < 2 || operator(plain(reversed.at(-2)))) {
+        warn('После знака применения функции MathML нет однозначного выражения. Проверьте границы аргумента.');
+        reversed.push(node);
+        continue;
+      }
+      if (next !== mark) warn('Отдельное оформление знака применения функции MathML опущено.');
       reversed.pop();
-      reversed.push(fn(node, reversed.pop() ?? row([])));
-    } else if (node.type === 'nary' && empty(node.body) && next && !operator(next)) {
-      reversed.push({ ...node, body: reversed.pop() });
+      const body = reversed.pop();
+      reversed.push(head.type === 'nary' && empty(head.body) ? { ...operatorHead(node, warn), body } : fn(node, body));
+    } else if (head.type === 'nary' && empty(head.body) && next && !operator(mark)) {
+      reversed.push({ ...operatorHead(node, warn), body: reversed.pop() });
     } else reversed.push(node);
   }
   return row(reversed.reverse());
@@ -39,7 +67,7 @@ function bindArguments(items) {
 
 // У скобок в отдельных mo нет собственного mrow. Закрываем пары стеком до
 // связывания аргументов. Длинный плоский ряд не увеличивает глубину вызовов.
-function mathSequence(nodes, elements, warn) {
+function mathSequence(nodes, properties, warn) {
   const stack = [{ items: [] }];
   const unpaired = () => {
     const frame = stack.pop();
@@ -47,38 +75,46 @@ function mathSequence(nodes, elements, warn) {
     warn('Непарная скобка MathML сохранена как отдельный знак.');
   };
   for (const [i, node] of nodes.entries()) {
-    const mark = operator(node) ? node.value : null;
-    const explicit = a(elements[i], 'fence');
-    if (mark === null || explicit === 'false' || a(elements[i], 'separator') === 'true') {
+    const token = plain(node);
+    const mark = operator(token) ? token.value : null;
+    const role = properties.get(token);
+    const explicit = role?.fence;
+    if (mark === null || explicit === 'false' || role?.separator) {
       stack.at(-1).items.push(node);
       continue;
     }
     const mayClose = closing.has(mark) || mark === '' && explicit === 'true';
     const mayOpen = pairs.has(mark) || mark === '' && explicit === 'true';
     if (mayClose && !mayOpen) {
-      while (stack.length > 1 && ['|', '‖'].includes(stack.at(-1).open.value)) unpaired();
+      while (stack.length > 1 && ['|', '‖'].includes(stack.at(-1).left)) unpaired();
     }
-    const frame = stack.at(-1), left = frame.open?.value;
+    const frame = stack.at(-1), left = frame.left;
     const interval = ['(', '['].includes(left) && [')', ']'].includes(mark)
-      && frame.items.some(item => operator(item) && [',', ';'].includes(item.value));
+      && frame.items.some(item => operator(plain(item)) && [',', ';'].includes(plain(item).value));
     const outer = frame.explicit && explicit === 'true' && i === nodes.length - 1;
     if (frame.open && mayClose && (pairs.get(left) === mark || interval || outer)) {
       stack.pop();
-      stack.at(-1).items.push(fence(left, bindArguments(frame.items), mark));
+      if (node !== token || frame.open.type === 'style') {
+        warn('Отдельное оформление скобок MathML опущено.');
+      }
+      stack.at(-1).items.push(fence(left, bindArguments(frame.items, properties, warn), mark));
     } else if (mayOpen) {
       checkDepth(stack.length + 1);
-      stack.push({ open: node, items: [], explicit: explicit === 'true' });
+      stack.push({ open: node, left: mark, items: [], explicit: explicit === 'true' });
     } else {
       if (mayClose) warn('Непарная скобка MathML сохранена как отдельный знак.');
       frame.items.push(node);
     }
   }
   while (stack.length > 1) unpaired();
-  return bindArguments(stack[0].items);
+  return bindArguments(stack[0].items, properties, warn);
 }
 
 export function readMathML(element, warn) {
   const namespace = element.namespaceURI;
+  // Атрибуты принадлежат конкретному mo даже внутри mstyle или mrow.
+  // Они нужны только на время разбора и не попадают в публичное дерево.
+  const properties = new WeakMap();
   if (namespace && namespace !== mathML) throw new Error('Для MathML задано неверное пространство имён.');
   if (element.localName !== 'math') throw new Error('Ожидался корневой элемент math.');
   function check(node) {
@@ -95,7 +131,8 @@ export function readMathML(element, warn) {
   }
   function seq(node) {
     const elements = args(node);
-    return mathSequence(elements.map(read), elements, warn);
+    if (elements.length === 1 && ['mstyle', 'mrow'].includes(node.localName)) return read(elements[0]);
+    return mathSequence(elements.map(read), properties, warn);
   }
   function table(node) {
     const rows = args(node).map(line => {
@@ -112,21 +149,24 @@ export function readMathML(element, warn) {
     const [position, hasSub, hasSup] = scriptTags[node.localName];
     const [base, first, second] = args(node, hasSub && hasSup ? 3 : 2).map(read);
     const sub = hasSub ? first : null, sup = hasSup ? second ?? first : null;
-    if (base.type === 'nary' && empty(base.body)) {
+    const raw = plain(base);
+    if (raw.type === 'nary' && empty(raw.body)) {
       // msub + msup и munder + mover могут по очереди заполнять разные пределы.
       // Вложенные подписи одного вида нельзя заменять последней из них.
-      if ((!base.sub && !base.sup || base.position === position) && !(sub && base.sub || sup && base.sup)) {
-        return { ...base, sub: sub ?? base.sub, sup: sup ?? base.sup, position };
+      if ((!raw.sub && !raw.sup || raw.position === position) && !(sub && raw.sub || sup && raw.sup)) {
+        const head = operatorHead(base, warn);
+        return { ...head, sub: sub ?? head.sub, sup: sup ?? head.sup, position };
       }
       warn('У оператора несколько уровней пределов. Они оставлены отдельными индексами.');
       return script(base, sub, sup, position);
     }
     if (position === 'limits' && !(sub && sup)) {
       const key = sub ? 'accentunder' : 'accent';
-      const mark = first.value;
-      if (first.kind === 'operator' && (a(node, key) === 'true'
+      const token = plain(first), mark = token.value;
+      if (operator(token) && !properties.get(token)?.separator && (a(node, key) === 'true'
         || (a(node, key) !== 'false' && (markFor.has(mark) || /^\p{M}$/u.test(mark))))) {
-        const wide = a(children(node)[1], 'stretchy') === 'true';
+        if (first !== token) warn('Отдельное оформление знака акцента MathML опущено.');
+        const wide = properties.get(token)?.stretchy;
         const value = sub && mark === '_' ? '̲' : wide ? mark : markFor.get(mark) ?? mark;
         return accent(base, value, sub ? 'under' : 'over');
       }
@@ -171,8 +211,19 @@ export function readMathML(element, warn) {
       case 'mn': return symbol(content(node), 'number');
       case 'mo': {
         const value = content(node);
-        return isNary(value) || a(node, 'largeop') === 'true'
+        const bound = a(node, 'fence'), separator = a(node, 'separator') === 'true';
+        const large = isNary(value) || a(node, 'largeop') === 'true';
+        if (separator && bound === 'true') {
+          warn('Знак MathML отмечен и скобкой, и разделителем. Он прочитан как разделитель.');
+        }
+        const literal = separator || bound === 'true';
+        if (literal && (large || value === '⁡')) {
+          warn('Знак оператора MathML отмечен скобкой или разделителем. Применение к аргументу не выполнено.');
+        }
+        const result = large && !literal
           ? nary(value, null, null, row([])) : symbol(value, 'operator');
+        properties.set(result, { fence: bound, separator, stretchy: a(node, 'stretchy') === 'true' });
+        return result;
       }
       case 'mtext': return text(content(node));
       case 'mspace': {
