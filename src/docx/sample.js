@@ -1,5 +1,8 @@
-import { pack } from './archive.js';
-import { CONTENT, MIME, OFFICE, REL } from './package.js';
+import { parseFormula, serializeFormula } from '../core/index.js';
+import { inspectTree } from '../ui/model.js';
+import { check, pack, unpack } from './archive.js';
+import { inventory } from './inventory.js';
+import { CONTENT, MIME, OFFICE, REL, readPackage } from './package.js';
 import { escapeText, M, W } from './xml.js';
 
 const text = value => `<w:r><w:t xml:space="preserve">${escapeText(value)}</w:t></w:r>`;
@@ -16,7 +19,7 @@ function numbered(number, expression) {
   return `<w:p><m:oMath>${expression}</m:oMath>${text('    (')}${label}${text(')')}</w:p>`;
 }
 
-export function demoDocx() {
+function makeDocument(body) {
   const types = `<Types xmlns="${CONTENT}">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Override PartName="/word/document.xml" ContentType="${MIME}document.main+xml"/>
@@ -25,7 +28,31 @@ export function demoDocx() {
 <Relationship Id="rId1" Type="${OFFICE}officeDocument" Target="word/document.xml"/>
 </Relationships>`;
   const document = `<w:document xmlns:w="${W}" xmlns:m="${M}"><w:body>
-${heading}
+${body}
+<w:sectPr/></w:body></w:document>`;
+  const encode = value => new TextEncoder().encode(value);
+  return pack(new Map([
+    ['[Content_Types].xml', encode(types)], ['_rels/.rels', encode(relations)],
+    ['word/document.xml', encode(document)],
+  ]));
+}
+
+export function formulaDocx(tree) {
+  const output = serializeFormula(tree, 'omml');
+  check(!output.warnings.length, output.warnings.join(' '));
+  const { missing } = inspectTree(tree, true);
+  check(!missing.length, missing[0]);
+  const result = makeDocument(`<w:p>${output.text}</w:p>`);
+  const { objects } = inventory(readPackage(unpack(result)));
+  check(objects.length === 1 && objects[0].kind === 'formula', 'Не удалось сохранить отдельную формулу.');
+  const parsed = parseFormula(objects[0].omml, 'omml');
+  check(!parsed.warnings.length && serializeFormula(parsed.tree, 'omml').text === output.text,
+    'При повторном открытии изменилась формула. Сохранение отменено.');
+  return result;
+}
+
+export function demoDocx() {
+  return makeDocument(`${heading}
 <w:p>${text('За период T барабан делает один оборот. Найдём частоту, угловую скорость и путь за секунду.')}</w:p>
 ${numbered(1, run('ν=') + ratio(run('1'), run('T')))}
 ${numbered(2, run('ω=') + ratio(run('2π'), run('T')))}
@@ -39,11 +66,5 @@ ${numbered(4, run('P=') + ratio(run('A'), run('T')))}
 ${heading}
 <w:p>${text('Температуру T измеряют в кельвинах. Обозначение в этом разделе сохраняется.')}</w:p>
 ${numbered(5, run('β=') + ratio(run('1'), run('T')))}
-${numbered(6, sub('δ', 'T') + run('=') + ratio(run('T−') + sub('T', '0'), sub('T', '0')))}
-<w:sectPr/></w:body></w:document>`;
-  const encode = value => new TextEncoder().encode(value);
-  return pack(new Map([
-    ['[Content_Types].xml', encode(types)], ['_rels/.rels', encode(relations)],
-    ['word/document.xml', encode(document)],
-  ]));
+${numbered(6, sub('δ', 'T') + run('=') + ratio(run('T−') + sub('T', '0'), sub('T', '0')))}`);
 }

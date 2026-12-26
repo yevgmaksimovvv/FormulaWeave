@@ -1,0 +1,466 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+import { strToU8, unzipSync } from 'fflate';
+import { parseFormula } from '../../src/core/index.js';
+import { demoDocx, openDocx } from '../../src/docx/index.js';
+import { basic, formula, fraction, main, p, run, sample, xmlText } from './fixtures.js';
+
+const evidence = process.env.FORMULAWEAVE_DOCX_EVIDENCE;
+const dist = resolve('dist');
+const origin = 'https://formulaweave.invalid';
+const report = { checks: [], accessibility: [], widths: [] };
+const requested = [];
+const errors = [];
+const browser = await chromium.launch({ headless: true });
+
+function installMocks(host) {
+  for (const type of ['copy', 'cut', 'paste']) window.addEventListener(type, event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  Object.defineProperty(navigator, 'clipboard', { value: {} });
+  if (!host) return;
+  const mock = window.fileTest = { mode: 'new', prompts: [], writes: 0, closed: 0, aborted: 0, bytes: [] };
+  window.showSaveFilePicker = async options => {
+    mock.prompts.push(options);
+    if (mock.mode === 'cancel') throw new DOMException('Cancel', 'AbortError');
+    const name = mock.mode === 'extension' ? 'wrong.txt' : options.suggestedName;
+    let calls = 0;
+    let file = new File(mock.mode === 'existing' ? ['existing'] : [], name);
+    return {
+      async getFile() {
+        if (mock.mode === 'changed' && ++calls > 1) return new File(['changed'], name);
+        return file;
+      },
+      async createWritable() {
+        mock.writes++;
+        let pending;
+        return {
+          async write(bytes) {
+            if (mock.mode === 'error') throw new DOMException('Write failed', 'NotAllowedError');
+            pending = bytes;
+          },
+          async close() {
+            mock.closed++;
+            mock.bytes = Array.from(pending);
+            file = new File([pending], name);
+          },
+          async abort() { mock.aborted++; },
+        };
+      },
+    };
+  };
+}
+
+async function start(width = 1366, height = 860, dpr = 1, host = false) {
+  const ctx = await browser.newContext({
+    viewport: { width, height }, deviceScaleFactor: dpr, locale: 'ru-RU', offline: true,
+    permissions: [], serviceWorkers: 'block', acceptDownloads: true,
+  });
+  await ctx.addInitScript(installMocks, host);
+  await ctx.addInitScript({ path: fileURLToPath(import.meta.resolve('axe-core/axe.min.js')) });
+  await ctx.route('**/*', route => {
+    const url = new URL(route.request().url());
+    const local = host ? url.origin === origin : url.protocol === 'file:';
+    const path = local && (host ? resolve(dist, decodeURIComponent(url.pathname.slice(1))) : fileURLToPath(url));
+    if (!path || !path.startsWith(dist + sep)) {
+      errors.push('Неожиданный запрос ' + url.href);
+      return route.abort();
+    }
+    requested.push(path.slice(dist.length + 1));
+    return host ? route.fulfill({ path }) : route.continue();
+  });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('requestfailed', req => errors.push(req.url() + ' ' + req.failure()?.errorText));
+  page.on('console', message => {
+    if (['error', 'warning'].includes(message.type())) errors.push(message.text());
+  });
+  if (host) page.on('download', () => errors.push('В панели Word началась автоматическая загрузка.'));
+  await page.goto(host ? origin + '/index.html' : pathToFileURL(resolve(dist, 'index.html')).href);
+  await page.locator('#editor').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const dw = id => page.locator('#dw-' + id);
+  const name = key => page.locator(`#dw-filters [name="${key}"]`);
+  const click = id => dw(id).click();
+  const nav = id => page.locator(`#navigation [aria-controls="${id === 'editor' ? 'editorPanel' : id}"]`).click();
+  const upload = (buffer, filename = 'Проверка.docx') => dw('file').setInputFiles({
+    name: filename, mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer: Buffer.from(buffer),
+  });
+  async function snapshot(id, axe = true) {
+    await page.mouse.move(1, 1);
+    await page.evaluate(() => document.fonts.ready);
+    if (axe) {
+      const results = await page.evaluate(async () => {
+        const run = await window.axe.run(document, { preload: false, runOnly: { type: 'tag',
+          values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } });
+        return {
+          violations: run.violations.map(v => [v.id, v.nodes.map(n => [n.target, n.failureSummary])]),
+          incomplete: run.incomplete.map(v => v.id), passed: run.passes.length,
+        };
+      });
+      report.accessibility.push({ id, ...results });
+      assert.deepEqual(results.violations, [], 'axe ' + id);
+    }
+    if (evidence) {
+      await page.screenshot({ path: resolve(evidence, id + '.png'), fullPage: true });
+      await writeFile(resolve(evidence, id + '.txt'), await page.locator('body').ariaSnapshot());
+    }
+  }
+  async function download(id = 'save') {
+    const [item] = await Promise.all([page.waitForEvent('download'), click(id)]);
+    assert.match(item.suggestedFilename(), /\.docx$/i);
+    const chunks = [];
+    for await (const chunk of await item.createReadStream()) chunks.push(chunk);
+    return { bytes: Buffer.concat(chunks), name: item.suggestedFilename() };
+  }
+  const done = async label => {
+    await ctx.close();
+    assert.deepEqual(errors, []);
+    report.checks.push(label);
+    console.log(label + ' OK');
+  };
+  await nav('docx');
+  return { page, dw, name, click, nav, upload, download, snapshot, done };
+}
+
+async function batch() {
+  const { page, dw, click, name, snapshot, download, done } = await start();
+  await snapshot('start');
+  await dw('demo').focus();
+  await page.keyboard.press('Enter');
+  await dw('document').waitFor();
+  assert.equal(await dw('count').innerText(), 'Найдено 4 из 6 формул');
+  assert.equal(await dw('apply').isDisabled(), true);
+  assert.deepEqual(await name('sectionId').locator('option').allTextContents(),
+    ['Все разделы', 'Расчёт · с абзаца 1', 'Расчёт · с абзаца 9']);
+  await dw('all').focus();
+  await page.keyboard.press('Space');
+  assert.equal(await dw('apply').innerText(), 'Применить 4 замены');
+  assert.equal(await dw('save').isDisabled(), true);
+  assert.equal(await page.locator('.dw-row .dw-removed').count(), 4);
+  assert.equal(await page.locator('.dw-row .dw-added').count(), 4);
+  const description = await page.locator('.dw-row math').nth(1).getAttribute('aria-label');
+  assert.match(description, /После.*Знаменатель\. тау\. Конец знаменателя/);
+  // axe leaves some one-letter MathML tokens for manual contrast review.
+  // Calculate the rendered foreground/background ratios for both highlights.
+  report.contrast = await page.locator('.dw-removed, .dw-added').evaluateAll(nodes => {
+    function luminance(rgb) {
+      const [r, g, b] = rgb.match(/\d+/g).slice(0, 3).map(n => {
+        const c = Number(n) / 255;
+        return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+      });
+      return .2126 * r + .7152 * g + .0722 * b;
+    }
+    return nodes.map(node => {
+      const style = getComputedStyle(node);
+      const fg = luminance(style.color);
+      const bg = luminance(style.backgroundColor);
+      return (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05);
+    });
+  });
+  assert.ok(report.contrast.length === 8 && report.contrast.every(ratio => ratio >= 4.5));
+  const snapshotTree = await dw('rows').ariaSnapshot();
+  assert.match(snapshotTree, /Формула \(1\).*Абзац 3/);
+  await snapshot('four-of-six');
+  const first = page.locator('.dw-check input').first();
+  await first.uncheck();
+  assert.equal(await dw('all').evaluate(input => input.indeterminate), true);
+  assert.equal(await dw('apply').innerText(), 'Применить 3 замены');
+  await first.check();
+  await dw('apply').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement.id === 'dw-save');
+  await snapshot('after');
+  await page.keyboard.press('Control+z');
+  assert.equal(await dw('save').isEnabled(), true);
+  const initial = await download();
+  assert.deepEqual(unzipSync(initial.bytes), unzipSync(demoDocx()));
+  await dw('redo').focus();
+  await page.keyboard.press('Control+y');
+  assert.match(await dw('count').innerText(), /4/);
+  const result = await download();
+  assert.equal(result.name, 'Период и температура — копия.docx');
+  const expected = unzipSync(demoDocx());
+  const old = xmlText(demoDocx());
+  const split = old.indexOf('Температуру');
+  expected[main] = strToU8(old.slice(0, split).replaceAll('<m:den>' + run('T'), '<m:den>' + run('τ')) + old.slice(split));
+  assert.deepEqual(unzipSync(result.bytes), expected);
+  const reopened = openDocx(result.bytes);
+  assert.deepEqual(reopened.search({ role: 'denominator', symbol: 'τ' }).map(h => h.number), ['1', '2', '3', '4']);
+  assert.deepEqual(reopened.search({ role: 'denominator', symbol: 'T' }).map(h => h.number), ['5']);
+  await done('Четыре из шести, клавиатура и проверка копии');
+}
+
+async function individual() {
+  const { page, dw, click, nav, download, snapshot, done } = await start(1120, 780);
+  await click('demo');
+  await page.locator('.dw-edit').first().click();
+  const source = page.locator('#source');
+  assert.equal(await source.inputValue(), String.raw`\nu=\frac{1}{T}`);
+  const latex = String.raw`\frac{\sqrt{x+1}}{y-3}`;
+  await source.fill(latex);
+  await click('return');
+  await dw('dialog').waitFor();
+  assert.equal(await dw('dialog').locator('math').count(), 2);
+  await snapshot('compare');
+  await page.keyboard.press('Escape');
+  await source.waitFor();
+  assert.equal(await source.inputValue(), latex);
+  await click('return');
+  await click('confirm');
+  await dw('dialog').waitFor({ state: 'hidden' });
+  assert.equal(await dw('rows').locator('.dw-row').count(), 1);
+  const result = openDocx((await download()).bytes);
+  const expression = result.search({ number: 1 })[0];
+  assert.deepEqual(parseFormula(expression.omml).tree, parseFormula(latex, 'latex').tree);
+  assert.equal(result.search({ field: 'SEQ' }).length, 6);
+  await click('undo');
+  await page.locator('.dw-edit').first().click();
+  await source.fill('a+b');
+  await nav('docx');
+  await click('all');
+  await click('apply');
+  await nav('editor');
+  await click('return');
+  assert.match(await dw('alert').innerText(), /изменилась/);
+  assert.equal(await dw('dialog').isVisible(), false);
+  assert.equal(openDocx((await download()).bytes).search({ symbol: 'τ' }).length, 4);
+  await done('Одна формула, возврат, устаревшие правки');
+}
+
+async function structure() {
+  const { page, dw, click, upload, name, snapshot, download, done } = await start(1060, 740);
+  const doc = sample(basic, { related: [['header', 'hdr', basic, 'top.xml']], strict: true });
+  await upload(doc);
+  await dw('document').waitFor();
+  await page.locator('[data-mode=fragment]').click();
+  await name('find').fill('x+1');
+  await name('role').selectOption('numerator');
+  await page.locator('#dw-advanced summary').click();
+  await name('shape').selectOption('fraction');
+  await name('place').selectOption('header');
+  assert.equal(await page.locator('.dw-row').count(), 1);
+  assert.match(await dw('rows').innerText(), /Верхний колонтитул/);
+  await page.locator('.dw-detail summary').click();
+  await snapshot('strict-fragment');
+  await page.locator('.dw-fragment').click();
+  const source = page.locator('#source');
+  assert.equal(await source.inputValue(), 'x+1');
+  await source.fill('z+2');
+  await click('return');
+  await click('confirm');
+  const result = (await download()).bytes;
+  const opened = openDocx(result);
+  assert.equal(opened.search({ story: 'header', fragment: 'z+2' }).length, 1);
+  assert.equal(opened.search({ story: 'header', symbol: 'y', role: 'denominator' }).length, 1);
+  assert.equal(xmlText(result), xmlText(doc));
+  await done('Фрагмент по структуре в колонтитуле Strict');
+}
+
+async function selection() {
+  const { page, dw, name, click, upload, download, snapshot, done } = await start(930, 730);
+  const math = formula(fraction(run('1'), run('x+x')));
+  const extra = p(formula(run('xx+𝑥')));
+  await upload(sample(p(math) + extra + basic.repeat(13)));
+  await dw('document').waitFor();
+  await name('find').fill('x');
+  await name('replace').fill('r');
+  await page.locator('#dw-advanced summary').click();
+  await name('similar').check();
+  await name('includeSkipped').check();
+  assert.equal(await page.locator('.dw-row').count(), 12);
+  await page.locator('#dw-page button').last().click();
+  assert.equal(await page.locator('.dw-row').count(), 3);
+  await click('all');
+  assert.equal(await dw('apply').innerText(), 'Применить 15 замен');
+  await click('all');
+  await page.locator('#dw-page button').first().click();
+  await name('role').selectOption('denominator');
+  await page.locator('.dw-detail input').nth(1).check();
+  assert.equal(await dw('apply').innerText(), 'Применить 1 замену');
+  await snapshot('one-match');
+  await click('apply');
+  const copy = await download();
+  assert.ok(xmlText(copy.bytes).includes('x+r'));
+  assert.ok(xmlText(copy.bytes).includes('xx+𝑥'));
+  await done('Постраничный поиск и одно из двух одинаковых вхождений');
+}
+
+async function failures() {
+  const { page, dw, click, name, upload, snapshot, done } = await start(980, 710);
+  await upload(Buffer.from('bad archive'));
+  await dw('alert').waitFor();
+  assert.match(await dw('alert').innerText(), /ZIP/);
+  await click('demo');
+  await click('all');
+  await name('replace').fill('xy');
+  assert.equal(await dw('apply').isDisabled(), true);
+  await name('replace').fill('τ');
+  await click('apply');
+  await click('example');
+  await dw('dialog').waitFor();
+  await click('cancel');
+  assert.equal(await dw('undo').isEnabled(), true);
+  const secured = sample(basic, { related: [['settings', 'settings', '<w:trackRevisions/>']] });
+  await upload(secured, '<b>текст</b>.docx');
+  await click('confirm');
+  await dw('reason').waitFor();
+  assert.equal(await dw('name').locator('b').count(), 0);
+  assert.match(await dw('reason').innerText(), /исправлений/);
+  await name('find').fill('x');
+  assert.equal(await dw('all').isDisabled(), true);
+  assert.equal(await dw('save').isDisabled(), true);
+  await snapshot('read-only');
+  await upload(Buffer.from('corrupt'));
+  await dw('alert').waitFor();
+  assert.match(await dw('reason').innerText(), /исправлений/);
+  await done('Повреждение, блокировка, сохранность текущего документа');
+}
+
+async function filters() {
+  const { page, dw, name, click, upload, download, done } = await start(970, 710);
+  await upload(demoDocx(), 'Пользовательский пример.docx');
+  await dw('document').waitFor();
+  assert.equal(await name('find').inputValue(), '');
+  assert.equal(await name('replace').inputValue(), '');
+  assert.equal(await page.locator('.dw-row').count(), 6);
+  await name('find').fill('T');
+  await name('replace').fill('τ');
+  await name('role').selectOption('denominator');
+  assert.equal(await page.locator('.dw-row').count(), 5);
+  await name('within').check();
+  assert.equal(await page.locator('.dw-row').count(), 6);
+  await name('within').uncheck();
+  await name('sectionId').selectOption({ index: 1 });
+  assert.equal(await page.locator('.dw-row').count(), 4);
+  await page.locator('#dw-advanced summary').click();
+  await name('place').selectOption('table');
+  await name('number').fill('4');
+  assert.equal(await page.locator('.dw-row').count(), 1);
+  await click('all');
+  await click('apply');
+  const result = openDocx((await download()).bytes);
+  assert.deepEqual(result.search({ symbol: 'τ' }).map(hit => hit.number), ['4']);
+  await click('continue');
+  await page.locator('#dw-advanced summary').click();
+  await name('kind').selectOption('field');
+  assert.equal(await page.locator('.dw-row').count(), 7);
+  await name('find').fill('REF');
+  assert.equal(await page.locator('.dw-row').count(), 1);
+  assert.equal(await dw('apply').isVisible(), false);
+  await done('Свой DOCX без предустановок, роль, таблица, SEQ и REF');
+}
+
+async function longFormula() {
+  const { page, dw, upload, done } = await start(320, 640);
+  await upload(sample(p(formula(run('x+'.repeat(64) + 'y')))), 'Протяжённое название '.repeat(5) + '.docx');
+  await dw('document').waitFor();
+  await page.locator('.dw-math[tabindex="0"]').waitFor();
+  await page.locator('.dw-math').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector('.dw-math').scrollLeft > 0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await done('Длинная формула доступна с клавиатуры без расширения страницы');
+}
+
+async function single() {
+  const { page, dw, nav, click, download, snapshot, done } = await start(400, 800);
+  await nav('editor');
+  const tex = String.raw`\frac{\sqrt{y+4}}{t-3}`;
+  await page.locator('#source').fill(tex);
+  await nav('docx');
+  await click('single');
+  await snapshot('standalone');
+  const { bytes, name } = await download('confirm');
+  assert.equal(name, 'Формула.docx');
+  const result = openDocx(bytes);
+  assert.equal(result.objects.length, 1);
+  assert.deepEqual(parseFormula(result.objects[0].omml).tree, parseFormula(tex).tree);
+  assert.equal(await dw('document').isVisible(), false);
+  await done('Отдельное уравнение редактора');
+}
+
+async function hostPicker() {
+  const { page, dw, click, done } = await start(360, 780, 2, true);
+  await click('demo');
+  await click('all');
+  await click('apply');
+  for (const mode of ['cancel', 'existing', 'changed', 'extension', 'error', 'new']) {
+    await page.evaluate(mode => { window.fileTest.mode = mode; }, mode);
+    await click('save');
+    await page.waitForFunction(() => !document.getElementById('dw-save').disabled);
+    const state = await page.evaluate(() => window.fileTest);
+    assert.ok(state.prompts.at(-1).excludeAcceptAllOption);
+    assert.match(state.prompts.at(-1).suggestedName, /копия\.docx$/);
+    if (mode === 'cancel') assert.equal(await dw('alert').isVisible(), false);
+    else if (mode !== 'new') assert.equal(await dw('alert').isVisible(), true);
+    if (mode === 'new') {
+      assert.equal(state.closed, 1);
+      assert.equal(state.aborted, 1);
+      assert.equal(openDocx(Uint8Array.from(state.bytes)).search({ symbol: 'τ' }).length, 4);
+    } else assert.equal(state.closed, 0);
+    if (['cancel', 'existing', 'changed', 'extension'].includes(mode)) assert.equal(state.writes, 0);
+  }
+  await page.evaluate(() => { window.showSaveFilePicker = undefined; });
+  await click('save');
+  await dw('alert').waitFor();
+  assert.match(await dw('alert').innerText(), /недоступно/);
+  await done('Модель диалога WebView2, отмена и запрет перезаписи');
+}
+
+async function responsive(dpr) {
+  const { page, dw, click, snapshot, done } = await start(320, 640, dpr);
+  await click('demo');
+  await click('all');
+  for (const width of dpr === 2 ? [320, 420, 640] : [320, 360, 390, 540, 541, 680, 760, 761, 880, 960, 1024, 1280, 1440]) {
+    const height = width < 761 ? 700 : 800;
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const stats = await page.evaluate(() => ({
+      width: document.documentElement.scrollWidth,
+      overflow: [...document.querySelectorAll('#docx button,#docx input,#docx select,#docx .dw-math')].filter(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.width && (rect.left < -1 || rect.right > innerWidth + 1);
+      }).map(el => el.id || el.className),
+    }));
+    assert.equal(stats.width, width, 'Горизонтальная прокрутка при ширине ' + width);
+    assert.deepEqual(stats.overflow, [], 'Положение элементов при ширине ' + width);
+    report.widths.push({ width, height, dpr });
+    if ([320, 640, 760, 960, 1440].includes(width)) await snapshot(`size-${width}-${dpr}`);
+  }
+  if (dpr === 2) {
+    await click('fold');
+    assert.equal(await dw('fold').getAttribute('aria-expanded'), 'false');
+    await click('apply');
+    await snapshot('compact-after');
+  }
+  await done('Ширины экрана при DPR ' + dpr);
+}
+
+try {
+  if (evidence) await mkdir(evidence);
+  assert.deepEqual(await readFile(resolve(dist, 'licenses/fflate.txt')), await readFile(resolve('node_modules/fflate/LICENSE')));
+  await batch();
+  await individual();
+  await structure();
+  await selection();
+  await failures();
+  await filters();
+  await longFormula();
+  await single();
+  await hostPicker();
+  await responsive(1);
+  await responsive(2);
+  assert.ok(requested.includes('app.js'));
+  assert.deepEqual(errors, []);
+  console.log(`axe — ${report.accessibility.length} проверок. Внешних запросов нет.`);
+} finally {
+  await browser.close();
+  if (evidence) await writeFile(resolve(evidence, 'report.json'), JSON.stringify({ ...report, errors }, null, 2));
+}

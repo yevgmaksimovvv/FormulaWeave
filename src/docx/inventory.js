@@ -51,7 +51,7 @@ function closeParagraph(p, previous) {
   if (numbers.length === formulas.length) formulas.forEach(({ item }, i) => { item.number = numbers[i]; });
   for (const { item, offset } of p.entries) {
     const excerpt = compact(p.text.slice(Math.max(0, offset - 85), offset + 110));
-    item.context = (previous && !p.prose ? previous + ' · ' : '') + excerpt;
+    item.context = previous && !p.prose && item.kind === 'formula' ? previous : excerpt;
   }
   return p.prose && !formulas.length ? compact(p.text).slice(-100) : previous;
 }
@@ -89,7 +89,7 @@ function readStory(model, part, index, state) {
     const entry = { item, doc, math, node, offset: ctx.p?.text.length ?? 0 };
     state.records.set(id, entry);
     ctx.p?.entries.push(entry);
-    if (math && ctx.p) ctx.p.text += ' ⟨' + math.text + '⟩ ';
+    if (math && ctx.p) ctx.p.text += ' [формула] ';
     if (math && !ctx.p && story !== 'standalone') item.readOnly ||= 'Формула вне абзаца Word.';
     return entry;
   }

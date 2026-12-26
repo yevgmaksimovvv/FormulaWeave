@@ -1,3 +1,4 @@
+import { inspectTree } from '../ui/model.js';
 import { check, limits } from './archive.js';
 import { attr, isMath, isWord, M, MS, on, parseXml, serialize, W, WS, walk } from './xml.js';
 
@@ -137,6 +138,8 @@ export function replacementContent(source, core, namespace) {
   const candidate = analyze(parsed, parsed.root);
   check(!candidate.reason && candidate.text.trim(), candidate.reason || 'Формула замены пуста.');
   const { tree, warnings } = core.parseFormula(source, 'omml');
+  const { missing } = inspectTree(tree, true);
+  check(!missing.length, missing[0]);
   const output = core.serializeFormula(tree, 'omml');
   check(!warnings.length && !output.warnings.length, 'Редактор сообщил о возможных потерях при замене.');
   const safe = parseXml(output.text);

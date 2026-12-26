@@ -11,11 +11,14 @@
     "test": "node --test",
     "test:editor": "node --test \"tests/ui/*.test.js\"",
     "test:ui": "node tests/ui/browser.mjs",
+    "test:docx": "node --test \"tests/docx/*.test.js\"",
+    "test:docx-ui": "node tests/docx/browser.mjs",
     "test:core": "node --test \"tests/core/*.test.js\""
   },
   "dependencies": {
     "@fontsource-variable/golos-text": "6.0.0",
     "@xmldom/xmldom": "0.9.12",
+    "fflate": "0.8.4",
     "mathlive": "0.111.4"
   },
   "devDependencies": {

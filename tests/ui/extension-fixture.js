@@ -1,6 +1,8 @@
 // This entry is bundled in test memory only. Production builds start at src/app.js.
-import { editor } from '../../src/app.js';
+import { createEditor } from '../../src/ui/editor.js';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
+
+const editor=createEditor();
 
 const formula=String.raw`\frac{\sqrt{x+1}}{y-2}`;
 const tree=parseFormula(formula).tree;

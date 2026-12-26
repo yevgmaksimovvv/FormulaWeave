@@ -1,0 +1,150 @@
+import { formulaDocx } from './index.js';
+import { el } from './panel-view.js';
+import { comparison, expression, position, title } from './results.js';
+import { saveDocx } from './save.js';
+
+export function createDialog($) {
+  const dialog = $('dialog');
+  $('cancel').onclick = $('cancel-x').onclick = () => dialog.close();
+  return function ask({ heading, action, content, accept, cancel, warnings = [] }) {
+    const body = $('dialog-body');
+    const error = $('dialog-error');
+    const confirm = $('confirm');
+    body.replaceChildren(...content);
+    for (const warning of new Set(warnings)) body.append(el('p', 'dw-warning', warning));
+    $('dialog-title').textContent = heading;
+    error.hidden = true;
+    confirm.textContent = action;
+    let busy = false;
+    function setBusy(value) {
+      busy = value;
+      confirm.disabled = $('cancel').disabled = $('cancel-x').disabled = value;
+    }
+    dialog.oncancel = event => { if (busy) event.preventDefault(); };
+    dialog.onclose = () => {
+      if (dialog.returnValue !== 'confirmed') cancel?.();
+      body.replaceChildren();
+      confirm.onclick = dialog.onclose = null;
+    };
+    confirm.onclick = async () => {
+      setBusy(true);
+      try {
+        await accept();
+        dialog.close('confirmed');
+      } catch (problem) {
+        if (problem.name === 'AbortError') return;
+        error.textContent = problem instanceof DOMException ? 'Не удалось сохранить файл. Выберите доступную папку.' : problem.message;
+        error.hidden = false;
+      } finally {
+        setBusy(false);
+      }
+    };
+    dialog.returnValue = '';
+    dialog.showModal();
+    $('cancel').focus();
+  };
+}
+
+export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) {
+  let binding = null, returnAction, serial = 0;
+  const stale = 'Цель изменилась. Откройте формулу из документа заново.';
+  function sync(draft) {
+    $('single').hidden = !draft.ready;
+    if (!returnAction) return;
+    returnAction.hidden = !binding || binding.context !== draft.context;
+    returnAction.disabled = !draft.ready;
+    returnAction.textContent = !binding?.writable || binding.initial === draft.revision
+      ? 'К документу' : 'Проверить замену';
+  }
+  editor.onChange(sync);
+  sync(editor.getDraft());
+
+  function verify(target, draft) {
+    const doc = current();
+    if (binding !== target || doc !== target.doc || doc.revision !== target.revision || draft.context !== target.context)
+      throw Error(stale);
+  }
+  function returnToDocument() {
+    editor.openPanel('docx');
+    try {
+      const draft = editor.getDraft();
+      const target = binding;
+      if (!target || target.expired) throw Error(stale);
+      verify(target, draft);
+      const { doc, hit, scope } = target;
+      if (!target.writable || JSON.stringify(draft.tree) === target.original) {
+        $('rows').querySelector(`[data-id="${hit.objectId}"] .dw-edit`)?.focus();
+        if (!target.writable) editor.notify('Это копия для просмотра. Исходная формула защищена.', 'warning');
+        return;
+      }
+      const output = editor.exportFormula('omml');
+      const plan = doc.plan([{ target: hit, scope, omml: output.text }]);
+      const fragment = scope === 'fragment';
+      const compare = el('div', 'dw-comparison');
+      compare.append(...comparison(plan.changes[0]));
+      const notes = [...draft.warnings, ...output.warnings, ...plan.warnings];
+      if (pending()) notes.push('Применится только эта правка. Отметки в списке поиска будут сняты.');
+      ask({
+        heading: fragment ? 'Замена фрагмента' : 'Замена формулы',
+        action: fragment ? 'Заменить фрагмент' : 'Заменить формулу',
+        content: [el('p', '', `${title(hit)} · ${position(hit)}`), compare, el('p', 'dw-context', hit.context)],
+        warnings: notes,
+        accept() {
+          const latest = editor.getDraft();
+          verify(target, latest);
+          if (latest.revision !== draft.revision) throw Error('Черновик изменился. Сравните формулы ещё раз.');
+          onApply(plan);
+          binding = null;
+          sync(latest);
+        },
+        cancel() { editor.openPanel(); editor.focus(); },
+      });
+    } catch (error) { fail(error); }
+  }
+  function edit(hit, scope) {
+    const doc = current();
+    const context = 'docx-' + (++serial);
+    const writable = scope === 'fragment' ? hit.canReplaceFragment : hit.canReplaceFormula;
+    try {
+      editor.setDraft(scope === 'fragment' ? hit.fragmentOmml : hit.omml, 'omml', { context });
+      const draft = editor.getDraft();
+      binding = { doc, hit, context, scope, revision: doc.revision, writable,
+        initial: draft.revision, original: JSON.stringify(draft.tree) };
+      if (!returnAction) returnAction = editor.addAction({
+        id: 'dw-return', label: 'К документу', onClick: returnToDocument,
+      });
+      sync(draft);
+      editor.openPanel();
+      editor.focus();
+      if (!writable) editor.notify('Открыта копия для просмотра. ' + hit.readOnly, 'warning');
+    } catch (error) { fail(error); }
+  }
+
+  $('single').onclick = () => {
+    try {
+      const draft = editor.getDraft();
+      const output = editor.exportFormula('omml');
+      ask({
+        heading: 'Формула из редактора',
+        action: 'Сохранить DOCX',
+        content: [expression({ omml: output.text }, 'Формула'),
+          el('p', '', 'В новом файле будет одно редактируемое уравнение Word.')],
+        warnings: [...draft.warnings, ...output.warnings],
+        async accept() {
+          const result = await saveDocx('Формула.docx', () => {
+            if (editor.getDraft().revision !== draft.revision) throw Error('Формула изменилась. Проверьте её заново.');
+            return formulaDocx(output.tree);
+          });
+          editor.notify(result, 'success');
+        },
+      });
+    } catch (error) { fail(error); }
+  };
+  return {
+    edit,
+    expire() {
+      if (binding) binding = { context: binding.context, expired: true };
+      sync(editor.getDraft());
+    },
+  };
+}
