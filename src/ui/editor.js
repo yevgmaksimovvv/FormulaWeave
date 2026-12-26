@@ -44,6 +44,7 @@ export function createEditor() {
   const listeners=new Set();
   const draftKeys=new WeakMap();
   let painting=false, lastValue='', description='', visualWarning='', hintState='';
+  let pendingShortcut=false;
   populateOptions(format,{auto:'Авто',...formats});
   populateOptions($('target'),targets);
 
@@ -94,6 +95,34 @@ export function createEditor() {
     }
   }
 
+  // MathLive's parser and typing mode are independent. Changing the mode
+  // across a selection reinterprets its text, so keep the range out of it.
+  function mathTyping() {
+    if(field.mode==='math') return;
+    const selection=field.selectionIsCollapsed ? null : field.selection;
+    if(selection) field.position=0;
+    field.mode='math';
+    if(selection) field.selection=selection;
+  }
+
+  function replaceExpression(value) {
+    const options={mode:'math',format:'latex',silenceNotifications:true,
+      selectionMode:value.includes('\\placeholder{')?'placeholder':'after'};
+    if(pendingShortcut && value) {
+      // Unlike setValue(), insert clears the previous keystroke sequence.
+      // Keep old styling out of the replacement.
+      field.insert(value,{...options,insertionMode:'replaceAll',style:{}});
+    } else {
+      // setValue keeps an unchanged preview intact on appearance updates.
+      // insert('') is a no-op at a collapsed caret, so end a pending shortcut
+      // on clear with a navigation command instead.
+      field.setValue(value,options);
+      if(pendingShortcut) field.executeCommand('moveToMathfieldEnd');
+    }
+    pendingShortcut=false;
+    mathTyping();
+  }
+
   function showPreview() {
     const {draft,selection}=session.current;
     painting=true;
@@ -103,14 +132,14 @@ export function createEditor() {
       // (including XML, pasted text and unsupported commands) stays in the model.
       field.disabled=false;
       const preview=editableText(draft.appearance?.base ?? draft);
-      field.setValue(toField(preview??''),{format:'latex',silenceNotifications:true});
+      replaceExpression(toField(preview??''));
       if (field.errors.length) throw Error();
       if(selection && selection.ranges.every(r=>r.every(offset=>offset>=0 && offset<=field.lastOffset))) {
         field.selection=selection;
       }
       field.disabled=preview===null;
     } catch {
-      field.setValue('',{silenceNotifications:true});
+      replaceExpression('');
       field.disabled=true;
       visualWarning='Эта формула не отображается в визуальном поле. Правьте её в строке ввода.';
     } finally {
@@ -257,6 +286,7 @@ export function createEditor() {
     const value=field.value;
     if(lastValue===value) return;
     lastValue=value;
+    pendingShortcut=true;
     visualWarning='';
     session.edit(value,true);
     session.select(field.selection);
@@ -268,7 +298,8 @@ export function createEditor() {
     if(['power','index','sum','integral','limit'].includes(template)) {
       latex=latex.replace('#0','\\mleft.#0\\mright.');
     }
-    field.insert(toField(latex),{format:'latex',focus:true,selectionMode:'placeholder'});
+    mathTyping();
+    field.insert(toField(latex),{mode:'math',format:'latex',focus:true,selectionMode:'placeholder'});
     syncVisual();
   }
   function travel(action) {
@@ -295,6 +326,21 @@ export function createEditor() {
   attachControls({field,source,focus,focusTabs,undo,redo,copy:transfer.copy,
     notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
   source.addEventListener('focus',showWarning);
+  // A native dialog can return focus to the textarea but collapse its range
+  // to zero. Restore just that range, only for the same draft and view.
+  source.addEventListener('blur',()=>{
+    const modal=document.querySelector('dialog[open]');
+    if(!modal) return;
+    const {value,selectionStart,selectionEnd,selectionDirection}=source;
+    const revision=session.revision;
+    function restoreRange() {
+      if(!modal.open && session.revision===revision && source.value===value) {
+        source.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+      }
+    }
+    source.addEventListener('focus',restoreRange,{once:true});
+    modal.addEventListener('close',()=>source.removeEventListener('focus',restoreRange),{once:true});
+  });
   source.addEventListener('input',()=>{
     session.edit(source.value);
     update();
