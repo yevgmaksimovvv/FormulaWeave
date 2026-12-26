@@ -174,10 +174,10 @@ export function prepareFormulaCopy(tree, target, core) {
     text = primeShorthand(text, core);
     docsWarnings(text, warnings);
     text = checkedText('\\(' + text.trim() + '\\)');
-    hint = 'Вставьте сочетанием Ctrl+V и проверьте, можно ли править формулу в Google Документах.';
+    hint = 'Вставьте через Ctrl+V.';
   } else if (target === 'word') {
     text = inlineMathML(text, warnings);
-    hint = 'Для прямой вставки OMML используйте надстройку Word.';
+    hint = 'Для OMML используйте надстройку Word.';
   }
   return Object.freeze({ target, format, text, warnings: Object.freeze([...warnings]), ...(hint ? { hint } : {}) });
 }

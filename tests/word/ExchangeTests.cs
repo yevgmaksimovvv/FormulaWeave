@@ -99,6 +99,7 @@ namespace FormulaWeave.Tests
 
         private static void DocsActions()
         {
+            DocsWriteSafety();
             var addin = new AddIn();
             var ribbon = XElement.Parse(addin.GetCustomUI("Microsoft.Word.Document"));
             XNamespace ui = ribbon.Name.Namespace;
@@ -218,6 +219,51 @@ namespace FormulaWeave.Tests
             p.Exchange.Receive(response);
             Check(p.App.ActiveDocument.Writes == 1 && p.App.UndoRecord.Starts == 1 && p.App.UndoRecord.Ends == 1 &&
                 p.Clipboard.Writes == 0, "validated paste, single undo step");
+        }
+
+        private static void DocsWriteSafety()
+        {
+            // Та же формула и те же знаки. Отличается только цвет. Вставка
+            // по Ctrl+V должна проверять его так же, как кнопка редактора.
+            const string color = "<w:rPr><w:color w:val=\"245BBC\"/></w:rPr>";
+            string colored = Fraction("j").Replace("<m:r>", "<m:r>" + color);
+            foreach (string failure in new[] { "wrong-color", "after", "select", "capture", "silent-noop", "before" })
+            {
+                var flow = new ExchangeCase(true);
+                var doc = flow.App.ActiveDocument;
+                string original = doc.Package;
+                Check(flow.Exchange.Begin(true), "style change pending");
+                doc.Failure = failure;
+                flow.Exchange.Receive(flow.Response(colored));
+                Check(flow.Exchange.Advice != null && doc.Package == original && doc.HistoryDepth == 1,
+                    "Docs paste preserves original style and history");
+                Check(doc.Undos == (failure == "silent-noop" || failure == "before" ? 0 : 1),
+                    "Docs paste rolls back only its own change");
+                Check(doc.Undo(1) && doc.Package == null, "older undo still works after Docs paste failure");
+            }
+
+            var app = Selected();
+            var word = new WordSession(app);
+            var capture = word.CaptureDocs(true, null);
+            int calls = 0;
+            Reject(delegate
+            {
+                word.InsertDocs(capture, EquationXml.Package(colored), delegate
+                {
+                    if (++calls == 1) return true;
+                    // Другая правка между открытием записи отмены и InsertXML.
+                    app.ActiveDocument.Record();
+                    app.ActiveDocument.Text = "Test" + app.ActiveDocument.Text.Substring(4);
+                    return false;
+                });
+            }, "stale after StartCustomRecord");
+            Check(calls == 2 && app.ActiveDocument.Writes == 0 && app.ActiveDocument.Undos == 0 &&
+                app.ActiveDocument.HistoryDepth == 2 && app.ActiveDocument.Text.StartsWith("Test") &&
+                app.UndoRecord.Starts == 1 && app.UndoRecord.Ends == 1, "no rollback before our own write");
+            app.ActiveDocument.Range(0, 2).Select();
+            app.ActiveDocument.FailNextCapture = true;
+            Check(word.CaptureDocs(false, null).Kind == "unsupported" && app.ActiveDocument.FailNextCapture,
+                "ordinary selection skipped before XML capture");
         }
 
         // Канал только для тестов. Обе стороны работают с синтетическими

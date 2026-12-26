@@ -2,7 +2,8 @@
 param(
     [string] $CacheDir = (Join-Path $PSScriptRoot '..\..\word\.cache'),
     [switch] $Offline,
-    [switch] $Live
+    [switch] $Live,
+    [string] $ReleasePackage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,3 +41,6 @@ $clipboardTests = Join-Path $output 'ClipPayloadTests.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать тесты чтения контейнеров.' }
 & $clipboardTests
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка при чтении контейнера браузера.' }
+if ($ReleasePackage) {
+    & (Join-Path $PSScriptRoot 'CheckRelease.ps1') -Package $ReleasePackage -TestRoot $output -CacheDir $CacheDir
+}

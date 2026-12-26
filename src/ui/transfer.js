@@ -14,7 +14,7 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
   const selector=document.getElementById('target');
   const copyButton=document.getElementById('copy');
   const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
-  let provider=null, reader=null;
+  let provider=null, reader=null, operation=0;
   selector.value=storedTarget();
   function setTarget(target) {
     if(!isTarget(target)) throw Error('Выберите цель копирования.');
@@ -44,16 +44,17 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     const hint=result.hint?' · '+result.hint:'';
     notify(`${what} ${copied} · ${targets[result.target]}${hint}`,'success');
   }
-  async function write(result,revision) {
+  async function write(result,revision,request) {
+    if(request!==operation) return;
     if(session.revision!==revision) {
       notify('Формула изменилась. Скопируйте её заново.','warning');
       return;
     }
     try {
       await navigator.clipboard.writeText(result.text);
-      success(result);
+      if(request===operation && session.revision===revision) success(result);
     } catch {
-      if(session.revision!==revision) return;
+      if(request!==operation || session.revision!==revision) return;
       dialogs.copyDialog({
         title:'Копирование · '+targets[result.target], text:result.text, warnings:result.warnings,
         message:'Браузер не разрешил автоматическое копирование. Нажмите Ctrl + C, чтобы скопировать выделенный текст.',
@@ -61,23 +62,25 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     }
   }
   function copy(event) {
+    const request=++operation;
+    // Успех прошлой команды не должен оставаться над сообщением об отказе.
+    notify('');
     try {
       syncVisual();
       const result=forCopy(true);
       const revision=session.revision;
       if(result.warnings.length) {
-        notify('');
         dialogs.copyDialog({
           title:'Проверьте перед копированием',warnings:result.warnings,text:result.text,
           message:'Запись для '+targets[result.target]+'. Исходник останется в редакторе.',
-          confirm:()=>write(result,revision),
+          confirm:()=>write(result,revision,request),
         });
       } else if(event?.clipboardData) {
         event.clipboardData.clearData();
         event.clipboardData.setData('text/plain',result.text);
         success(result);
       } else {
-        write(result,revision);
+        write(result,revision,request);
       }
     } catch(error) {
       notify(error.message,'error');
@@ -85,6 +88,7 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
   }
 
   function paste(data) {
+    operation++;
     try {
       if(!data) throw Error('Не удалось прочитать формулу. Вставьте запись в строку ввода.');
       const incoming=reader?.(data);

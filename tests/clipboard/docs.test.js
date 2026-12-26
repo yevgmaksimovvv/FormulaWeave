@@ -1,10 +1,10 @@
+import { fraction } from './samples.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decodeEquation } from '../../src/clipboard/docs.js';
 import { DOCS_MIME, readClipboardData, readDocsEquation, readFormulaPaste } from '../../src/clipboard/index.js';
 
 // Рукописные минимальные входы для проверки границ разбора.
-const fraction = String.raw`{"data":"{\"resolved\":{\"dsl_spacers\":\"\\u001a\\u0019m\\u001d4\\u001b\\u001e\",\"dsl_styleslices\":[{\"stsl_type\":\"equation_function\",\"stsl_styles\":[null,{\"eqfs_c\":\"\\\\frac\"}]}]}}"}`;
 const plain = String.raw`{"data":"{\"resolved\":{\"dsl_spacers\":\"\\u001aj+8\\u001e\",\"dsl_styleslices\":[{\"stsl_type\":\"equation_function\",\"stsl_styles\":[]}]}}"}`;
 const text = String.raw`{"data":"{\"resolved\":{\"dsl_spacers\":\"abc\"}}"}`;
 const core = {

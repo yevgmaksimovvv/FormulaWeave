@@ -353,8 +353,16 @@ namespace FormulaWeave.Tests
         {
             try
             {
-                if (args.Length == 1 && args[0] == "--exchange")
+                if (args.Length == 1 && (args[0] == "--exchange" || args[0] == "--exchange-release"))
                 {
+                    if (args[0] == "--exchange-release")
+                    {
+                        Ribbon();
+                        string type;
+                        using (var stream = DocsWebView.Open("GET", DocsWebView.Script, out type))
+                            Check(DocsWebView.Available && stream != null && !stream.CanWrite && stream.Length > 0 &&
+                                type.StartsWith("text/javascript"), "release script unavailable");
+                    }
                     WireExchange();
                     return 0;
                 }

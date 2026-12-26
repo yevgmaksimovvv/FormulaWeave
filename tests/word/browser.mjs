@@ -12,6 +12,7 @@ const origin = 'https://formulaweave.invalid/';
 const resources = new Map((await readdir(web, { recursive: true }))
   .filter(name => /^(?:index\.html|.*\.(?:css|js|woff2|svg|ico|png))$/u.test(name))
   .map(name => [origin + name.split(sep).join('/'), resolve(web, name)]));
+assert.ok(!resources.has(origin + 'word-exchange.js'), 'The dedicated converter must not be served to the editor');
 const omml = source => convertFormula(source, 'latex', 'omml').text;
 const original = '\\frac{\\sqrt{x+1}}{y-2}';
 const edited = '\\frac{\\sqrt{r+3}}{y-2}';

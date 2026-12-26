@@ -234,7 +234,7 @@ namespace FormulaWeave.Word
                     dynamic inserted = doc.Range(target.Start, end);
                     if ((int)inserted.OMaths.Count != 1) throw new InvalidOperationException();
                     inserted.OMaths[1].Range.Select();
-                    result = Capture();
+                    result = Capture(current != null, true, target);
                     if (result.Kind != "equation" || result.Start != target.Start || result.End != end ||
                         !Object.ReferenceEquals(target.Document, result.Document) ||
                         !Object.ReferenceEquals(target.Window, result.Window) ||
