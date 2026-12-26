@@ -17,13 +17,14 @@ namespace FormulaWeave.Word
     internal sealed class Target
     {
         internal readonly object Document, Window;
-        internal readonly int SelectionStart, SelectionEnd, Start, End, Length;
-        internal readonly string Kind, Value, Stamp, Appearance;
+        internal readonly int SelectionStart, SelectionEnd, Start, End, Length, SelectionType;
+        internal readonly string Kind, Value, Stamp, Appearance, Formatting;
         internal readonly bool Saved;
         internal readonly string Token = Guid.NewGuid().ToString("N");
 
         internal Target(object document, object window, int selectionStart, int selectionEnd,
-            int start, int end, int length, string kind, string value, string stamp, string appearance, bool saved)
+            int start, int end, int length, string kind, string value, string stamp, string appearance, bool saved,
+            int selectionType = 0, string formatting = null)
         {
             Document = document;
             Window = window;
@@ -36,6 +37,8 @@ namespace FormulaWeave.Word
             Value = value;
             Stamp = stamp;
             Appearance = appearance;
+            SelectionType = selectionType;
+            Formatting = formatting;
             Saved = saved;
         }
 
@@ -50,7 +53,8 @@ namespace FormulaWeave.Word
                 Object.ReferenceEquals(Document, other.Document) && Object.ReferenceEquals(Window, other.Window) &&
                 SelectionStart == other.SelectionStart && SelectionEnd == other.SelectionEnd &&
                 Start == other.Start && End == other.End && Length == other.Length &&
-                Stamp == other.Stamp && Appearance == other.Appearance && Saved == other.Saved && Value == other.Value;
+                SelectionType == other.SelectionType && Stamp == other.Stamp && Appearance == other.Appearance &&
+                Formatting == other.Formatting && Saved == other.Saved && Value == other.Value;
         }
     }
 
@@ -62,6 +66,7 @@ namespace FormulaWeave.Word
 
     internal sealed class WordSession : IWordSession, IDocsSession
     {
+        private const string UndoName = "FormulaWeave";
         private readonly dynamic app;
 
         internal WordSession(object application) { app = application; }
@@ -72,13 +77,11 @@ namespace FormulaWeave.Word
                 return Convert.ToBase64String(hash.ComputeHash(Encoding.Unicode.GetBytes(text ?? "")));
         }
 
-        private static string Appearance(dynamic range, string kind)
+        private static string Appearance(dynamic range)
         {
-            if (kind == "equation") return null; // Captured OMML includes run properties.
             dynamic font = range.Font;
             string value = String.Join("\u001F", new object[] { font.Name, font.Size, font.Color, font.Bold,
                 font.Italic, font.Underline, range.HighlightColorIndex });
-            if (kind == "text") value += "\u001E" + EquationXml.SelectionFormatting((string)range.WordOpenXML);
             return Digest(value);
         }
 
@@ -158,7 +161,51 @@ namespace FormulaWeave.Word
             // Never retain or transmit the main story. Keep its digest separate
             // from Saved so a dirty flag alone cannot trigger an unrelated Undo.
             return new Target(doc, window, start, end, from, to, length, kind, value, Digest((string)doc.Content.Text),
-                Appearance((object)range, kind), (bool)doc.Saved);
+                Appearance((object)range), (bool)doc.Saved, type,
+                kind == "text" ? Digest(EquationXml.SelectionFormatting((string)range.WordOpenXML)) : null);
+        }
+
+        private bool Active(Target target)
+        {
+            return (int)app.Documents.Count != 0 &&
+                Object.ReferenceEquals((object)app.ActiveDocument, target.Document) &&
+                Object.ReferenceEquals((object)app.ActiveWindow, target.Window);
+        }
+
+        private static bool OwnRecord(dynamic record)
+        {
+            return (bool)record.IsRecordingCustomRecord && (int)record.CustomRecordLevel == 1 &&
+                (string)record.CustomRecordName == UndoName;
+        }
+
+        // Между StartCustomRecord и InsertXML Word может обработать другое
+        // событие. Не читаем здесь WordOpenXML, поскольку его получение
+        // в Word способно закрыть только что открытую запись.
+        private bool ReadyToInsert(Target target, object destination, object record)
+        {
+            if (!Active(target)) return false;
+            dynamic doc = target.Document, window = target.Window, writeRange = destination;
+            dynamic selection = window.Selection;
+            if ((int)selection.Type != target.SelectionType || (int)selection.StoryType != 1 ||
+                (bool)doc.ReadOnly || (int)doc.ProtectionType != -1 || (bool)doc.TrackRevisions ||
+                (bool)doc.Saved != target.Saved || (int)doc.Content.End != target.Length) return false;
+            dynamic current = selection.Range;
+            if ((int)current.Start != target.SelectionStart || (int)current.End != target.SelectionEnd) return false;
+            dynamic equations = current.OMaths;
+            if (target.Kind == "equation")
+            {
+                if ((int)equations.Count != 1) return false;
+                current = equations[1].Range;
+            }
+            else if ((int)equations.Count != 0 || target.Kind == "text" && (string)current.Text != target.Value)
+                return false;
+            if ((int)current.Start != target.Start || (int)current.End != target.End ||
+                !SafeRange((object)current) || Appearance((object)current) != target.Appearance ||
+                Digest((string)doc.Content.Text) != target.Stamp) return false;
+            if (!Active(target) || (int)writeRange.Start != target.Start || (int)writeRange.End != target.End) return false;
+            dynamic latest = window.Selection.Range;
+            return (int)latest.Start == target.SelectionStart && (int)latest.End == target.SelectionEnd &&
+                OwnRecord(record);
         }
 
         // Check the original coordinates without relying on selection, which
@@ -218,13 +265,14 @@ namespace FormulaWeave.Word
             dynamic doc = target.Document;
             dynamic range = doc.Range(target.Start, target.End);
             bool attempted = false;
-            undo.StartCustomRecord("FormulaWeave");
+            undo.StartCustomRecord(UndoName);
             try
             {
                 Target result;
                 try
                 {
-                    if (current != null && !current()) throw new UserError(Bridge.Changed);
+                    if (!ReadyToInsert(target, (object)range, (object)undo) || current != null && !current())
+                        throw new UserError(Bridge.Changed);
                     attempted = true;
                     range.InsertXML(package);
                     // InsertXML collapses its range. Recompute the inserted span,
@@ -241,7 +289,10 @@ namespace FormulaWeave.Word
                         EquationXml.ContentKey(result.Value) != expected)
                         throw new InvalidOperationException();
                 }
-                finally { undo.EndCustomRecord(); }
+                finally
+                {
+                    if (OwnRecord((object)undo)) undo.EndCustomRecord();
+                }
                 return result;
             }
             catch (Exception cause)

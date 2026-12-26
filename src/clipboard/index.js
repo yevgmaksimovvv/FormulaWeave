@@ -1,4 +1,4 @@
-import { ClipboardError, DOCS_MIME, readDocsTree } from './docs.js';
+import { ClipboardError, DOCS_MIME, plainDocsText, readDocsTree } from './docs.js';
 import { docsLatex } from './vocabulary.js';
 import * as localCore from '../core/index.js';
 
@@ -8,7 +8,7 @@ const formats = new Map([
   ['docs', 'latex'], ['word', 'mathml'], ['latex', 'latex'], ['unicodemath', 'unicodemath'],
   ['ascii', 'ascii'], ['mathml', 'mathml'], ['omml', 'omml'],
 ]);
-const docsFailure = 'Не удалось прочитать формулу Google Документов. Откройте копию DOCX.';
+const docsFailure = 'Не удалось прочитать формулу Google Документов. Вставьте исходник LaTeX.';
 const importHint = 'Из Google Документов переносится структура формулы. При необходимости сверьте оформление.';
 
 function checkedText(text) {
@@ -93,9 +93,9 @@ function groupParentheses(tree, original, core) {
   } catch { return original; }
 }
 
-function primeShorthand(text, core) {
-  if (!text.includes('^{\\prime}')) return text;
-  const shorter = text.replaceAll('^{\\prime}', "'");
+function docsShorthand(text, core) {
+  const shorter = text.replaceAll('^{\\prime}', "'").replace(/\\colon(?![A-Za-z]) ?/g, ':');
+  if (shorter === text) return text;
   try {
     const before = core.parseFormula(text, 'latex'), after = core.parseFormula(shorter, 'latex');
     if (!before.warnings.length && !after.warnings.length &&
@@ -115,7 +115,7 @@ function docsWarnings(text, warnings) {
     const name = match[1];
     const start = commands.lastIndex;
     if (name === 'begin' || name === 'end') {
-      warnings.add('Матрица или многострочное выражение в Google Документах может остаться обычным текстом. Используйте DOCX.');
+      warnings.add('Матрица может потерять сетку при конвертации DOCX в Google Документы. Для обратной правки выберите LaTeX и вставьте исходник текстом или передайте оригинал DOCX без преобразования.');
     } else if (['mathbf', 'boldsymbol', 'bm'].includes(name)) {
       warnings.add('Google Документы могут потерять жирное начертание символов.');
     } else if (name === 'mathrm' || name === 'textcolor') {
@@ -134,7 +134,7 @@ function docsWarnings(text, warnings) {
     } else if (name === 'text') {
       const end = text.indexOf('}', start);
       const body = text.slice(start + 1, end);
-      if (text[start] !== '{' || end < 0 || !body.trim() || !/^[\p{L}0-9 ]+$/u.test(body)) unknown = true;
+      if (text[start] !== '{' || end < 0 || !plainDocsText(body)) unknown = true;
       else commands.lastIndex = end + 1;
     } else if (name === 'lim') {
       // Наблюдавшийся предел имеет два непустых аргумента по сторонам стрелки.
@@ -169,9 +169,9 @@ export function prepareFormulaCopy(tree, target, core) {
   let text = checkedText(result.text), hint;
   if (target === 'docs') {
     if (/[\r\n\u0085\u2028\u2029]/.test(text)) {
-      throw new ClipboardError('Для Google Документов нужна однострочная формула. Используйте DOCX.');
+      throw new ClipboardError('Для Google Документов нужна однострочная формула. Выберите LaTeX для вставки текстом.');
     }
-    text = primeShorthand(text, core);
+    text = docsShorthand(text, core);
     docsWarnings(text, warnings);
     text = checkedText('\\(' + text.trim() + '\\)');
     hint = 'Вставьте через Ctrl+V.';

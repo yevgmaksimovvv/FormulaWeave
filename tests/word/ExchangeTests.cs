@@ -99,6 +99,9 @@ namespace FormulaWeave.Tests
 
         private static void DocsActions()
         {
+            CheckCommandFailures();
+            CheckCopyBoundary();
+            CheckUndoReentry();
             DocsWriteSafety();
             var addin = new AddIn();
             var ribbon = XElement.Parse(addin.GetCustomUI("Microsoft.Word.Document"));
@@ -161,7 +164,8 @@ namespace FormulaWeave.Tests
             Check(c.Exchange.Begin(false), "matrix copy");
             c.Exchange.Receive(c.Response("matrix", "decline"));
             Check(c.Clipboard.Writes == 1 && c.Exchange.Status == DocsExchange.NotCopied &&
-                c.Exchange.Advice.Contains("Матрица"), "matrix warning, original clipboard retained");
+                c.Exchange.Advice.Contains("Матрица") && c.Exchange.Advice.Contains("LaTeX") &&
+                c.Exchange.Advice.Contains("без преобразования"), "matrix warning, original clipboard retained");
             Check(c.Exchange.Begin(false), "binomial copy");
             c.Exchange.Receive(c.Response("binomial", "decline"));
             Check(c.Clipboard.Writes == 1 && c.Exchange.Status == DocsExchange.NotCopied &&
@@ -183,7 +187,11 @@ namespace FormulaWeave.Tests
             }
             c.FailSend = true;
             Check(!c.Exchange.Begin(false) && !c.Exchange.Waiting, "dispatch failure leaves default");
-            c.FailSend = false;
+            Check(c.Exchange.Begin(true) && c.Clipboard.Reads == 0, "native copy must update clipboard before paste");
+            c.Clipboard.Sequence++;
+            Check(!c.Exchange.Begin(true), "new native clipboard after failed channel");
+            c = new ExchangeCase(true);
+            doc = c.App.ActiveDocument;
             foreach (var span in new[] { doc.Range(0, 2), doc.Range(doc.EquationStart + 1, doc.EquationEnd),
                 doc.Range(doc.EquationStart + 1, doc.EquationStart + 1), doc.Range(0, doc.EquationEnd) })
             {
@@ -219,6 +227,161 @@ namespace FormulaWeave.Tests
             p.Exchange.Receive(response);
             Check(p.App.ActiveDocument.Writes == 1 && p.App.UndoRecord.Starts == 1 && p.App.UndoRecord.Ends == 1 &&
                 p.Clipboard.Writes == 0, "validated paste, single undo step");
+        }
+
+        private static void CheckCommandFailures()
+        {
+            foreach (bool equation in new[] { true, false })
+            foreach (bool transport in new[] { true, false })
+            {
+                var test = new ExchangeCase(equation);
+                var doc = test.App.ActiveDocument;
+                string original = doc.Package;
+                test.FailSend = transport;
+                test.Clipboard.ChangeOnRead = !transport;
+                Check(test.Exchange.Begin(true), "recognized paste cannot become a native Word paste");
+                Check(!test.Exchange.Waiting && test.Exchange.Status == DocsExchange.NotPasted &&
+                    !String.IsNullOrEmpty(test.Exchange.Advice), "refusal explains why paste stopped");
+                Check(doc.Package == original && doc.Writes == 0 && doc.Undos == 0 && test.App.UndoRecord.Starts == 0,
+                    "failed dispatch or clipboard race preserves Word selection");
+            }
+        }
+
+        private static void CheckCopyBoundary()
+        {
+            foreach (string previous in new[] { Input, null, WordText })
+            {
+                var test = new ExchangeCase(true);
+                test.Clipboard.Payload = previous;
+                Check(test.Exchange.Begin(false), "new copy");
+                string reply = test.Response(Latex);
+                Check(test.Exchange.Begin(true) && test.Clipboard.Reads == 0 && test.Exchange.Waiting &&
+                    test.Exchange.Advice != null, "paste waits without reading or superseding pending copy");
+                test.Exchange.Receive(reply);
+                Check(test.Clipboard.Writes == 1 && test.Clipboard.Value == Latex &&
+                    test.App.ActiveDocument.Writes == 0 && test.Exchange.Advice == null, "copy completes once after early paste");
+                test.Clipboard.Payload = null;
+                Check(!test.Exchange.Begin(true), "normal paste after successful copy");
+
+                test = new ExchangeCase(true);
+                test.Clipboard.Payload = previous;
+                Check(test.Exchange.Begin(false), "copy before refusal");
+                test.Exchange.Receive(test.Response("matrix", "decline"));
+                Check(test.Exchange.Begin(true) && test.Clipboard.Reads == 0 &&
+                    !test.Exchange.Waiting && test.Exchange.Advice != null, "old clipboard still guarded after refusal");
+                test.Clipboard.Sequence++;
+                test.Clipboard.Payload = null;
+                Check(!test.Exchange.Begin(true) && test.Exchange.Advice == null, "new external text passes");
+            }
+
+            var stopped = new ExchangeCase(true);
+            Check(stopped.Exchange.Begin(false), "pending before explicit mode off");
+            string late = stopped.Response(Latex);
+            stopped.Exchange.Stop();
+            Check(!stopped.Exchange.GuardingCopy && !stopped.Exchange.Begin(true) && !stopped.Exchange.Begin(false) &&
+                stopped.Clipboard.Reads == 0, "immediate default after explicit mode off");
+            stopped.Exchange.Receive(late);
+            Check(stopped.Clipboard.Writes == 0, "reply after explicit mode off ignored");
+
+            var blocked = new ExchangeCase(true);
+            Check(blocked.Exchange.Begin(false), "pending before failed clipboard write");
+            blocked.Clipboard.Blocked = true;
+            blocked.Exchange.Receive(blocked.Response(Latex));
+            Check(blocked.Exchange.Begin(true) && blocked.Clipboard.Reads == 0, "failed write cannot expose prior text");
+            blocked.Clipboard.Blocked = false;
+            blocked.App.ActiveDocument.Range(1, 3).Select();
+            Check(!blocked.Exchange.Begin(false) && !blocked.Exchange.GuardingCopy, "ordinary copy remains available");
+            blocked.Clipboard.Payload = null;
+            Check(!blocked.Exchange.Begin(true), "ordinary paste after ordinary copy");
+
+            var timeout = new ExchangeCase(true);
+            Check(timeout.Exchange.Begin(false), "pending before channel failure");
+            timeout.Exchange.Disconnect("Нет связи.");
+            Check(!timeout.Exchange.Ready && timeout.Exchange.Begin(true) && timeout.Clipboard.Reads == 0 &&
+                timeout.Exchange.Advice != null, "timeout protects original clipboard");
+            Check(!timeout.Exchange.Begin(false) && !timeout.Exchange.Begin(true), "new ordinary copy after timeout");
+
+            var external = new ExchangeCase(true);
+            Check(external.Exchange.Begin(false), "pending before external copy");
+            string oldReply = external.Response(Latex);
+            external.Clipboard.Sequence++;
+            Check(external.Exchange.Begin(true) && external.Clipboard.Reads == 1 && external.Exchange.Waiting,
+                "new external equation must be available");
+            external.Exchange.Receive(oldReply);
+            Check(external.Clipboard.Writes == 0 && external.Exchange.Waiting, "previous copy does not shadow a new paste");
+            external.Exchange.Receive(external.Response(Fraction("r")));
+            Check(external.App.ActiveDocument.Writes == 1, "new external equation accepted");
+
+            var retry = new ExchangeCase(true);
+            Check(retry.Exchange.Begin(false), "copy before retry");
+            retry.Exchange.Receive(retry.Response("style", "decline"));
+            Check(retry.Exchange.Begin(false), "second valid copy supersedes failure");
+            retry.Exchange.Receive(retry.Response(Latex));
+            Check(!retry.Exchange.GuardingCopy && retry.Clipboard.Writes == 1 && retry.Exchange.Advice == null, "retry success");
+        }
+
+        private static void CheckUndoReentry()
+        {
+            foreach (bool selected in new[] { true, false })
+            foreach (Action<ExchangeCase> change in new Action<ExchangeCase>[] {
+                f => f.App.ActiveDocument.Range(1, 1).Select(),
+                f => f.App.ActiveDocument = new FakeDocument(),
+                f => f.App.ActiveWindow = new FakeWindow(f.App.ActiveDocument),
+                f => f.App.ActiveDocument.Text = "Lead" + f.App.ActiveDocument.Text.Substring(4),
+                f => f.App.ActiveDocument.Text += "a",
+                f => f.App.ActiveDocument.ReadOnly = true,
+                f => f.App.ActiveDocument.ProtectionType = 1,
+                f => f.App.ActiveDocument.TrackRevisions = true,
+                f => f.App.ActiveDocument.Font.Bold = -1,
+                f => f.App.ActiveWindow.Selection.StoryType = 2,
+                f => f.App.ActiveWindow.Selection.Type = 3,
+                f => f.App.ActiveDocument.Special.Count = 1,
+                f => f.App.ActiveDocument.Saved = true,
+                f => f.Exchange.Begin(false),
+                f => f.Exchange.Stop()
+            })
+            {
+                var test = new ExchangeCase(selected);
+                var doc = test.App.ActiveDocument;
+                uint version = test.Clipboard.Sequence;
+                Check(test.Exchange.Begin(true), "paste before reentry");
+                test.App.UndoRecord.OnStart = delegate { change(test); };
+                test.Exchange.Receive(test.Response(Fraction("w")));
+                Check(test.Clipboard.Sequence == version && test.App.UndoRecord.Starts == 1 &&
+                    test.App.UndoRecord.Ends == 1, "reentry while clipboard unchanged");
+                Check(doc.Writes == 0 && test.App.ActiveDocument.Writes == 0 && doc.Undos == 0 &&
+                    test.App.ActiveDocument.Undos == 0, "no write or undo after reentry");
+            }
+
+            var normal = new ExchangeCase(true);
+            int xmlReads = 0;
+            normal.App.ActiveDocument.OnReadXml = delegate
+            {
+                if (normal.App.UndoRecord.IsRecordingCustomRecord && normal.App.ActiveDocument.Writes == 0)
+                {
+                    xmlReads++;
+                    normal.App.UndoRecord.IsRecordingCustomRecord = false;
+                }
+            };
+            Check(normal.Exchange.Begin(true), "normal paste");
+            normal.Exchange.Receive(normal.Response(Fraction("z")));
+            Check(xmlReads == 0 && normal.App.ActiveDocument.Writes == 1 && normal.App.UndoRecord.Ends == 1,
+                "avoid WordOpenXML after starting custom undo but before writing");
+
+            var reset = new ExchangeCase(true);
+            reset.App.UndoRecord.OnStart = delegate { reset.App.UndoRecord.IsRecordingCustomRecord = false; };
+            Check(reset.Exchange.Begin(true), "paste before lost undo record");
+            reset.Exchange.Receive(reset.Response(Fraction("z")));
+            Check(reset.App.ActiveDocument.Writes == 0 && reset.App.ActiveDocument.Undos == 0 &&
+                reset.App.UndoRecord.Ends == 0, "lost undo record cannot commit or undo");
+
+            var other = new ExchangeCase(true);
+            other.App.UndoRecord.OnStart = delegate { other.App.UndoRecord.CustomRecordName = "Other"; };
+            Check(other.Exchange.Begin(true), "paste before a competing record");
+            other.Exchange.Receive(other.Response(Fraction("p")));
+            Check(other.App.ActiveDocument.Writes == 0 && other.App.ActiveDocument.Undos == 0 &&
+                other.App.UndoRecord.Ends == 0 && other.App.UndoRecord.IsRecordingCustomRecord,
+                "leave a different active undo record alone");
         }
 
         private static void DocsWriteSafety()
@@ -301,6 +464,22 @@ namespace FormulaWeave.Tests
             Check((int)f.Commands[0][0] == 1 && (string)f.Commands[0][1] == "\\frac", "known command");
             Check(DocsSlice.Read(Plain, out structured).Commands.Count == 0 && !structured, "simple expression");
             Check(DocsSlice.Read(WordText, out structured) == null && !structured, "normal selection");
+            foreach (string duplicate in new[] {
+                Input.Replace(@"{""data""", @"{""meta"":1,""meta"":2,""data"""),
+                Input.Replace(@"{""data""", @"{""meta"":1,""m\u0065ta"":2,""data"""),
+                Input.Replace(@"{""data""", @"{""extra"":[{""id"":0,""id"":1}],""data"""),
+                Input.Replace(@"{\""resolved\""" , @"{\""meta\"":1,\""meta\"":2,\""resolved\""")
+            })
+            {
+                bool rejected = false;
+                try { DocsSlice.Read(duplicate, out structured); }
+                catch (InvalidDataException) { rejected = true; }
+                Check(rejected && structured, "duplicate metadata on an otherwise valid equation");
+                var test = new ExchangeCase(true);
+                test.Clipboard.Payload = duplicate;
+                Check(test.Exchange.Begin(true) && !test.Exchange.Waiting && test.Exchange.Advice != null &&
+                    test.App.ActiveDocument.Writes == 0, "ambiguous object cannot fall through as plain text");
+            }
             int sample = 0;
             foreach (var invalid in new[] {
                 Input.Replace("frac", "unknown"), Input.Replace("frac", "sqrt"), Input.Replace("frac", "log"),
@@ -364,6 +543,21 @@ namespace FormulaWeave.Tests
             Check(SingleCommand("\\binomab", "\u0019r\u001ds\u001b").Reconstruction.Contains("скобки"), "binomial reconstructed");
             Check(SingleCommand("\\boldsymbol", "\u0019u\u001b").Reconstruction.Contains("жирное"), "bold reconstructed");
             Check(SingleCommand("\\cos", "\u001f(q)+7<j,8>m+g'(k)").Commands.Count == 1, "literal punctuation");
+            Check(SingleCommand("\\text", "\u0019км/ч\u001b").Commands.Count == 1, "unit text with slash");
+            Check(SingleCommand("\\frac", "\u00194.75\u001dk/w\u001b").Commands.Count == 1, "decimal and literal slash");
+            Check(DocsSlice.Validate("\u001ak:3=v:8+4.75q/r+8*z\u001e", new Dictionary<int, string>()).Commands.Count == 0,
+                "decimal, proportions, slash and star are literal");
+            bool damagedBase = false;
+            try { DocsSlice.Validate("\u001a(k-3\u0019)\u001d7\u001b\u001e",
+                new Dictionary<int, string> { { 5, "\\superscript" } }); }
+            catch (InvalidDataException) { damagedBase = true; }
+            Check(damagedBase, "superscript on a closing parenthesis");
+            Check(DocsSlice.Validate("\u001a\u0019\u0019k-3\u001b\u001d7\u001b\u001e",
+                new Dictionary<int, string> { { 1, "\\superscript" }, { 2, "\\rbracelr" } }).Commands.Count == 2,
+                "whole fused parenthesized base");
+            foreach (string invalid in new[] { "n//t", "http://example", "m*", "1.3.8", "q.r" })
+                InvalidSlots("\\sqrt", "\u0019" + invalid + "\u001b");
+            InvalidSlots("\\text", "\u0019m//s\u001b");
             InvalidSlots("\\text", "\u0019{q}\u001b");
             InvalidSlots("\\text", "\u0019\\input\u001b");
             InvalidSlots("\\limab", "\u0019a\u001db\u001dc\u001b");
@@ -375,6 +569,7 @@ namespace FormulaWeave.Tests
                 @"\Gamma\Rightarrow\Pi", @"\frac{\partial h}{\partial w}", @"\lim_{k\to8}h", @"\cos\left(w\right)",
                 @"\prod_{q=9}^{m}\left[v+q\right]", @"\int_{3}^{6}v\,dv", @"\oint_{P}y\,ds", @"\left\{t\right\}",
                 @"\left|q+1\right|", @"\text{час}", @"\hat{b}", @"v'(n)", @"0<v", @"\ddot{q}", @"\overline{j}",
+                @"\left(k-3\right)^{7}", @"k:3=v:8", @"4.75q/r+8*z", @"\text{км/ч}",
             }) Check(DocsVocabulary.SafeLatex("\\(" + text + "\\)"), "known expression");
             foreach (string text in new[] {
                 @"\PI", @"\Input{a}", @"\GammaZ", @"\lim_{z}", @"\lim_{\to4}", @"\lim_{z\to}",

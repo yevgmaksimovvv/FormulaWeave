@@ -83,16 +83,7 @@ namespace FormulaWeave.Word
                 if ((int)((dynamic)application).Documents.Count == 0) { Report("Сначала откройте документ"); return; }
                 var view = new DocsWebView(dispatcher);
                 converter = view;
-                var session = new DocsExchange(new WordSession(application), new DocsClipboard(dispatcher.Handle),
-                    delegate(string message)
-                    {
-                        try { view.Post(message); }
-                        catch
-                        {
-                            if (converter == view) EndDocs(Failed);
-                            throw;
-                        }
-                    });
+                var session = new DocsExchange(new WordSession(application), new DocsClipboard(dispatcher.Handle), view.Post);
                 exchange = session;
                 var timer = new Timer { Interval = 20000 };
                 deadline = timer;
@@ -126,18 +117,24 @@ namespace FormulaWeave.Word
             DismissDocsNotice();
             if (exchange != null) exchange.Stop();
             exchange = null;
+            CloseDocsChannel();
+            Report(reason);
+        }
+
+        private void CloseDocsChannel()
+        {
             if (deadline != null) deadline.Dispose();
             deadline = null;
             if (converter != null) converter.Dispose();
             converter = null;
-            Report(reason);
         }
 
         private void DisconnectDocs(string reason)
         {
             var session = exchange;
             session.Disconnect(reason);
-            EndDocs(session.Status);
+            CloseDocsChannel();
+            if (!session.GuardingCopy) exchange = null;
             ShowDocsResult(session);
         }
 
@@ -180,19 +177,28 @@ namespace FormulaWeave.Word
         {
             cancelDefault = false;
             var session = exchange;
-            if (session == null || !session.Ready || dispatcher == null || dispatcher.InvokeRequired ||
+            if (session == null || (!session.Ready && !session.GuardingCopy) || dispatcher == null || dispatcher.InvokeRequired ||
                 control == null || !Marshal.IsComObject(control)) return;
             try
             {
                 // Возвращаем ответ Word сразу после отправки запроса. Для
                 // неподходящего выделения или буфера остаётся штатная команда.
+                int previous = session.Generation;
                 cancelDefault = session.Begin(paste);
                 if (exchange != session) return;
-                deadline.Stop();
-                if (session.Waiting)
+                if (!session.Ready)
                 {
-                    deadline.Interval = 8000;
-                    deadline.Start();
+                    CloseDocsChannel();
+                    if (!session.GuardingCopy) exchange = null;
+                }
+                else if (session.Generation != previous)
+                {
+                    deadline.Stop();
+                    if (session.Waiting)
+                    {
+                        deadline.Interval = 8000;
+                        deadline.Start();
+                    }
                 }
                 ShowDocsResult(session);
             }

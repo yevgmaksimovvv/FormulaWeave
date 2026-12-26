@@ -103,6 +103,46 @@ test('Биномиальный коэффициент и жирный симво
   assert.match(prepareFormulaCopy(bold, 'docs', core).warnings.join(' '), /жирное/);
 });
 
+test('Десятичная точка, пропорции, деление и умножение остаются буквально набранными', () => {
+  const tree = read('\x1a4.75q/r+8*z\x1e');
+  assert.deepEqual(tree.children.map(node => node.value), ['4.75', 'q', '/', 'r', '+', '8', '*', 'z']);
+  assert.equal(tree.children[0].kind, 'number');
+  assert.equal(tree.children[2].kind, 'operator');
+  assert.doesNotMatch(core.serializeFormula(tree, 'omml').text, /<m:f>/);
+  assert.equal(prepareFormulaCopy(tree, 'docs', core).text, '\\(4.75q/r+8*z\\)');
+  const ratio = read('\x1ak:3=v:8\x1e');
+  assert.equal(prepareFormulaCopy(ratio, 'docs', core).text, '\\(k:3=v:8\\)');
+  const decimal = read('\x1a\x192.75\x1dn\x1b\x1e', [[1, '\\frac']]);
+  assert.equal(decimal.numerator.value, '2.75');
+  assert.equal(read('\x1a\x19км/ч\x1b\x1e', [[1, '\\text']]).value, 'км/ч');
+  assert.equal(prepareFormulaCopy(read('\x1a\x19км/ч\x1b\x1e', [[1, '\\text']]), 'docs', core).warnings.length, 0);
+  for (const raw of ['n//t', 'http://example', 'm*', '1.3.8', 'q.r']) {
+    assert.throws(() => decodeCommands('\x1a' + raw + '\x1e', new Map()));
+  }
+});
+
+test('Степень требует целого основания. Одна закрывающая скобка не подходит', () => {
+  assert.throws(() => decodeCommands('\x1a(k-3\x19)\x1d7\x1b\x1e', new Map([[5, '\\superscript']])));
+  const full = read('\x1a\x19\x19k-3\x1b\x1d7\x1b\x1e', [[1, '\\superscript'], [2, '\\rbracelr']]);
+  assert.equal(full.base.type, 'fence');
+  assert.deepEqual(full, core.parseFormula('(k-3)^7', 'latex').tree);
+  const prepared = prepareFormulaCopy(full, 'docs', core);
+  assert.equal(prepared.text, '\\(\\left(k-3\\right)^{7}\\)');
+  assert.deepEqual(prepared.warnings, []);
+});
+
+test('Матрица с пустой ячейкой доступна как видимый исходник LaTeX без скобок автоматического преобразования', () => {
+  const source = '\\begin{pmatrix}j&&z\\\\8&6&r\\end{pmatrix}';
+  const { tree } = core.parseFormula(source, 'latex');
+  const warning = prepareFormulaCopy(tree, 'docs', core).warnings.join(' ');
+  assert.match(warning, /сетку/);
+  assert.match(warning, /LaTeX/);
+  assert.match(warning, /DOCX без преобразования/);
+  const visible = prepareFormulaCopy(tree, 'latex', core);
+  assert.equal(visible.text, source);
+  assert.deepEqual(core.parseFormula(visible.text, 'latex').tree, tree);
+});
+
 test('Предупреждения сохраняются для особых форм и неподтверждённых сочетаний разделителей', () => {
   for (const latex of ['\\left[a,b\\right)', '\\left.z\\right|', '\\left\\Vert g\\right\\Vert', '\\iint h',
     '\\text{\\%}', '\\underbrace{q}', '\\mathbb{S}', '\\mathrm{v}', '\\textcolor{red}{q}', '\\lim_{w}v',

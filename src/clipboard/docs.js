@@ -12,8 +12,13 @@ const OPEN = '\x1a', CLOSE = '\x1e', START = '\x19', END = '\x1b', SEP = '\x1d',
 
 export class ClipboardError extends Error {}
 
+export function plainDocsText(value) {
+  const parts = value.split('/');
+  return parts.length <= 2 && parts.every(part => part.trim() && /^[\p{L}0-9 ]+$/u.test(part));
+}
+
 function requireValid(value) {
-  if (!value) throw new ClipboardError('Структура формулы из Google Документов повреждена или не поддерживается. Откройте копию DOCX.');
+  if (!value) throw new ClipboardError('Структура формулы из Google Документов повреждена или не поддерживается. Вставьте исходник LaTeX.');
 }
 
 function record(value) {
@@ -64,7 +69,7 @@ function readSlice(payload) {
     return data.resolved;
   } catch {
     // В сообщении самого JSON.parse может оказаться фрагмент документа.
-    throw new ClipboardError('Не удалось прочитать данные Google Документов. Скопируйте одну формулу или откройте копию DOCX.');
+    throw new ClipboardError('Не удалось прочитать данные Google Документов. Скопируйте одну формулу или вставьте исходник LaTeX.');
   }
 }
 
@@ -93,7 +98,7 @@ function leaf(command) {
   const sign = docsSigns.get(command);
   if (sign) return symbol(sign, /^\p{L}$/u.test(sign) ? 'identifier' : 'operator');
   if (docsFunctions.has(command)) return fn(symbol(command.slice(1)));
-  throw new ClipboardError('В формуле есть незнакомый знак Google Документов. Откройте копию DOCX.');
+  throw new ClipboardError('В формуле есть незнакомый знак Google Документов. Вставьте исходник LaTeX.');
 }
 
 const arity = new Map([
@@ -143,7 +148,7 @@ function operation(command, [a, b, c], warn) {
       if (a.type === 'function' && a.name.type === 'symbol') return { ...a, name: script(a.name, sub, sup) };
       return script(a, sub, sup);
     }
-    default: throw new ClipboardError('Неизвестная конструкция Google Документов. Откройте копию DOCX.');
+    default: throw new ClipboardError('Неизвестная конструкция Google Документов. Вставьте исходник LaTeX.');
   }
 }
 
@@ -175,12 +180,12 @@ export function decodeCommands(spacers, commands, warn) {
       if (marker === START) {
         const command = commands.get(i++);
         const count = arity.get(command);
-        if (!count) throw new ClipboardError('Неизвестная конструкция Google Документов. Откройте копию DOCX.');
+        if (!count) throw new ClipboardError('Неизвестная конструкция Google Документов. Вставьте исходник LaTeX.');
         if (command === '\\text') {
           const end = spacers.indexOf(END, i);
           requireValid(end > i && depth < MAX_DEPTH);
           const value = spacers.slice(i, end);
-          requireValid(value.trim() && /^[\p{L}0-9 ]+$/u.test(value));
+          requireValid(plainDocsText(value));
           children.push({ type: 'text', value });
           i = end + 1;
           continue;
@@ -196,6 +201,10 @@ export function decodeCommands(spacers, commands, warn) {
       } else if (/[0-9]/.test(marker)) {
         const start = i++;
         while (i < spacers.length && /[0-9]/.test(spacers[i])) i++;
+        if (spacers[i] === '.' && /[0-9]/.test(spacers[i + 1])) {
+          i++;
+          while (i < spacers.length && /[0-9]/.test(spacers[i])) i++;
+        }
         children.push(symbol(spacers.slice(start, i), 'number'));
       } else {
         const ch = String.fromCodePoint(spacers.codePointAt(i));
@@ -203,16 +212,18 @@ export function decodeCommands(spacers, commands, warn) {
         if (/^\p{L}$/u.test(ch)) {
           children.push(symbol(ch));
         } else {
-          requireValid("+-−=()|',<>".includes(ch));
+          requireValid("+-−=()|',<>:/*".includes(ch));
           if (ch === '(') brackets.push(')');
           if (ch === ')') requireValid(brackets.pop() === ')');
           if (ch === '|') {
             if (brackets.at(-1) === '|') brackets.pop();
             else brackets.push('|');
           }
-          if (ch === "'" || ch === '<' || ch === '>') {
-            requireValid(children.length && !"+-−=(,<>".includes(spacers[i - 2]));
-            if (ch !== "'") requireValid(i < spacers.length && ![stop, CLOSE, END, SEP, ')', ',', '=', '>', '<'].includes(spacers[i]));
+          // Косая черта в тексте Docs остаётся знаком, без создания дроби.
+          if ("'<>:/*".includes(ch)) {
+            requireValid(children.length && !'+-−=(,<>:/*'.includes(spacers[i - 2]));
+            if (ch !== "'") requireValid(i < spacers.length && ![stop, CLOSE, END, SEP].includes(spacers[i]) &&
+              !'),=<>:/*'.includes(spacers[i]));
           }
           children.push(symbol(ch === '-' ? '−' : ch, 'operator'));
         }

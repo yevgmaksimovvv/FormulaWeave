@@ -46,10 +46,16 @@ namespace FormulaWeave.Word
 
         internal static bool PlainText(string text, int start, int end)
         {
-            bool content = false;
+            bool content = false, slash = false;
             for (int i = start; i < end; i++)
             {
                 if (text[i] == ' ') continue;
+                if (text[i] == '/' && content && !slash)
+                {
+                    slash = true;
+                    content = false;
+                    continue;
+                }
                 if (!Char.IsLetter(text, i) && !(text[i] >= '0' && text[i] <= '9')) return false;
                 if (Char.IsSurrogatePair(text, i)) i++;
                 content = true;

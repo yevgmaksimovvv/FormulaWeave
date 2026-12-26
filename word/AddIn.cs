@@ -164,7 +164,7 @@ namespace FormulaWeave.Word
                     <toggleButton id=""FormulaWeaveDocs"" label=""Обмен с Docs""
                       getPressed=""DocsEnabled"" onAction=""ToggleDocs"" imageMso=""Copy""
                       screentip=""Копировать одну формулу между Word и Google Документами""
-                      supertip=""После подключения выделите целую формулу и нажмите Ctrl+C. Для вставки из Docs поставьте курсор в тексте Word и нажмите Ctrl+V. Выключите режим для обычной работы Word."" />
+                      supertip=""Выделите целую формулу и нажмите Ctrl+C. Перед вставкой в Docs дождитесь надписи «Скопировано для Google Docs». Для обычной работы Word выключите режим."" />
                     <labelControl id=""FormulaWeaveDocsState"" getLabel=""DocsStatus"" />
                   </group>
                 </tab></tabs></ribbon>

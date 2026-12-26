@@ -9,7 +9,7 @@ using System.Xml.Linq;
 namespace FormulaWeave.Word
 {
     // Только поток JSON и фиксированные поля. Не создаём объекты CLR по типу
-    // из входных данных. Остальные ветви пропускаем целиком, не сохраняя значений.
+    // из входных данных. В остальных ветвях проверяем только ключи, без значений.
     internal static class ClipJson
     {
         private static readonly HashSet<string> Fields = new HashSet<string> {
@@ -25,6 +25,15 @@ namespace FormulaWeave.Word
 
         internal static XElement Parse(string json, bool reply = false)
         {
+            bool duplicate;
+            var result = Project(json, reply, out duplicate);
+            Require(!duplicate);
+            return result;
+        }
+
+        internal static XElement Project(string json, bool reply, out bool duplicate)
+        {
+            duplicate = false;
             int limit = reply ? 1024 * 1024 : 512 * 1024;
             Require(!String.IsNullOrEmpty(json) && json.Length <= limit);
             var quota = new XmlDictionaryReaderQuotas {
@@ -35,17 +44,22 @@ namespace FormulaWeave.Word
             {
                 Require(reader.Read() && reader.GetAttribute("type") == "object");
                 int remaining = reply ? 5 : 32768;
-                XElement root = Read(reader, reply, ref remaining);
+                XElement root = Read(reader, reply, true, ref remaining, ref duplicate);
                 Require(reader.EOF);
                 return root;
             }
         }
 
-        private static XElement Read(XmlReader reader, bool reply, ref int remaining)
+        private static XElement Read(XmlReader reader, bool reply, bool keep, ref int remaining, ref bool duplicate)
         {
             Require(--remaining >= 0 && reader.GetAttribute("__type") == null);
             string type = reader.GetAttribute("type");
-            var result = new XElement(reader.LocalName, new XAttribute("type", type));
+            if (!keep && type != "object" && type != "array")
+            {
+                reader.Skip();
+                return null;
+            }
+            var result = keep ? new XElement(reader.LocalName, new XAttribute("type", type)) : null;
             if (type == "string" || type == "null")
             {
                 result.Value = reader.ReadElementContentAsString();
@@ -63,23 +77,27 @@ namespace FormulaWeave.Word
             while (reader.NodeType == XmlNodeType.Element)
             {
                 string key = reader.LocalName;
+                bool retain = keep;
                 if (seen != null)
                 {
                     // При экранировании части имени JSON-ридер переносит ключ
                     // в атрибут item. Не допускаем второй вариант того же поля.
                     if (reader.NamespaceURI == "item") key = reader.GetAttribute("item");
-                    bool allowed = (reply ? Reply : Fields).Contains(key);
-                    if (!allowed)
+                    retain = keep && (reply ? Reply : Fields).Contains(key);
+                    if (!seen.Add(key))
                     {
-                        Require(!reply);
-                        reader.Skip();
-                        continue;
+                        // Повтор служебного поля также делает объект неоднозначным.
+                        // Можно распознать его границы для отказа, но нельзя вставить.
+                        Require(!retain);
+                        duplicate = true;
                     }
-                    Require(reader.NamespaceURI == "" && seen.Add(key));
+                    Require(!reply || retain);
+                    Require(!retain || reader.NamespaceURI == "");
                 }
                 else Require(key == "item" && reader.NamespaceURI == "" && !reply);
                 if (reply) Require(reader.GetAttribute("type") == "string");
-                result.Add(Read(reader, reply, ref remaining));
+                var child = Read(reader, reply, retain, ref remaining, ref duplicate);
+                if (retain) result.Add(child);
             }
             reader.ReadEndElement();
             return result;
@@ -121,16 +139,19 @@ namespace FormulaWeave.Word
         internal static DocsSlice Read(string payload, out bool structured)
         {
             structured = false;
-            var outer = ClipJson.Parse(payload);
-            var data = ClipJson.Parse(ClipJson.Field(outer, "data", "string").Value);
+            bool outerDuplicate, innerDuplicate;
+            var outer = ClipJson.Project(payload, false, out outerDuplicate);
+            var data = ClipJson.Project(ClipJson.Field(outer, "data", "string").Value, false, out innerDuplicate);
             var part = ClipJson.Field(data, "resolved", "object");
             string text = ClipJson.Field(part, "dsl_spacers", "string").Value;
             if (text.IndexOfAny(new[] { '\x19', '\x1a', '\x1b', '\x1d', '\x1e', '\x1f' }) < 0) return null;
             // Ровно одна формула с маркером функции, без соседнего абзаца.
             // Её текстовый вариант в Word потерял бы вложенность аргументов.
-            structured = text.Length >= 3 && text[0] == '\x1a' && text[text.Length - 1] == '\x1e' &&
+            bool single = text.Length >= 3 && text[0] == '\x1a' && text[text.Length - 1] == '\x1e' &&
                 text.LastIndexOf('\x1a') == 0 && text.IndexOf('\x1e') == text.Length - 1 &&
-                text.IndexOfAny(new[] { '\n', '\r' }) < 0 && text.IndexOfAny(new[] { '\x19', '\x1f' }) > 0;
+                text.IndexOfAny(new[] { '\n', '\r' }) < 0;
+            structured = single && (outerDuplicate || innerDuplicate || text.IndexOfAny(new[] { '\x19', '\x1f' }) > 0);
+            ClipJson.Require(!outerDuplicate && !innerDuplicate);
             ClipJson.Require(text.Length >= 3 && text.Length <= 4096 && text[0] == '\x1a' && text[text.Length - 1] == '\x1e');
             var slices = ClipJson.Field(part, "dsl_styleslices", "array").Elements();
             XElement styles = null;
@@ -201,9 +222,19 @@ namespace FormulaWeave.Word
                     bool bounds = DocsVocabulary.OptionalBounds(command);
                     for (int j = 0; j < args; j++) Sequence(j + 1 == args ? '\x1b' : '\x1d', depth + 1, bounds);
                 }
+                else if (c >= '0' && c <= '9')
+                {
+                    while (index < Spacers.Length && Spacers[index] >= '0' && Spacers[index] <= '9') index++;
+                    if (index + 1 < Spacers.Length && Spacers[index] == '.' &&
+                        Spacers[index + 1] >= '0' && Spacers[index + 1] <= '9')
+                    {
+                        index++;
+                        while (index < Spacers.Length && Spacers[index] >= '0' && Spacers[index] <= '9') index++;
+                    }
+                }
                 else
                 {
-                    ClipJson.Require(Char.IsLetter(Spacers, index) || c >= '0' && c <= '9' || "+-−=()|',<>".IndexOf(c) >= 0);
+                    ClipJson.Require(Char.IsLetter(Spacers, index) || "+-−=()|',<>:/*".IndexOf(c) >= 0);
                     if (c == '(') brackets.Push(')');
                     if (c == ')') ClipJson.Require(brackets.Count > 0 && brackets.Pop() == ')');
                     if (c == '|')
@@ -211,11 +242,11 @@ namespace FormulaWeave.Word
                         if (brackets.Count > 0 && brackets.Peek() == '|') brackets.Pop();
                         else brackets.Push('|');
                     }
-                    if (c == '\'' || c == '<' || c == '>')
+                    if ("'<>:/*".IndexOf(c) >= 0)
                     {
-                        ClipJson.Require(index > start && "+-−=(,<>".IndexOf(Spacers[index - 1]) < 0);
+                        ClipJson.Require(index > start && "+-−=(,<>:/*".IndexOf(Spacers[index - 1]) < 0);
                         if (c != '\'') ClipJson.Require(index + 1 < Spacers.Length &&
-                            "\u001e\u001b\u001d),=><".IndexOf(Spacers[index + 1]) < 0);
+                            "\u001e\u001b\u001d),=><:/*".IndexOf(Spacers[index + 1]) < 0);
                     }
                     index += Char.IsSurrogatePair(Spacers, index) ? 2 : 1;
                 }

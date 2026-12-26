@@ -43,8 +43,17 @@ namespace FormulaWeave.Tests
     {
         public int Starts, Ends;
         public bool IsRecordingCustomRecord;
-        public void StartCustomRecord(string name) { Starts++; IsRecordingCustomRecord = true; }
-        public void EndCustomRecord() { Ends++; IsRecordingCustomRecord = false; }
+        public string CustomRecordName;
+        public Action OnStart;
+        public int CustomRecordLevel { get { return IsRecordingCustomRecord ? 1 : 0; } }
+        public void StartCustomRecord(string name)
+        {
+            Starts++;
+            CustomRecordName = name;
+            IsRecordingCustomRecord = true;
+            if (OnStart != null) OnStart();
+        }
+        public void EndCustomRecord() { Ends++; IsRecordingCustomRecord = false; CustomRecordName = null; }
     }
 
     public sealed class FakeFont
@@ -60,6 +69,7 @@ namespace FormulaWeave.Tests
         private readonly Stack<Action> history = new Stack<Action>();
         public int HistoryDepth { get { return history.Count; } }
         public bool RefuseUndo, IgnoreUndo, FailNextCapture;
+        public Action OnReadXml;
         public string RunStyle = "reference";
         public FakeFont Font = new FakeFont();
         public int EquationStart = -1, EquationEnd = -1, Writes, Undos;
@@ -135,6 +145,7 @@ namespace FormulaWeave.Tests
         {
             get
             {
+                if (doc.OnReadXml != null) doc.OnReadXml();
                 if (doc.FailNextCapture)
                 {
                     doc.FailNextCapture = false;
