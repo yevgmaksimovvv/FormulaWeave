@@ -76,7 +76,8 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     render(before);
     try {
       const result = await client.selection({ explicit: !initial });
-      if (closed || result.revision !== client.state.revision) return;
+      if (closed || result.revision !== client.state.revision ||
+          (editor.getPanel && editor.getPanel() !== 'editor')) return;
       if (result.kind === 'unsupported') {
         editor.notify(result.reason, 'warning');
         return;
@@ -122,7 +123,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       }
       target = link;
     } catch (error) {
-      if (!closed) editor.notify(error.message, 'error');
+      if (!closed && (!editor.getPanel || editor.getPanel() === 'editor')) editor.notify(error.message, 'error');
     } finally {
       busy = false;
       if (!closed) render();
@@ -204,5 +205,5 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     apply.remove();
   }
 
-  return Object.freeze({ ready: refresh(true), refresh: () => refresh(false), dispose });
+  return Object.freeze({ ready: refresh(true), refresh: () => refresh(false), invalidate: client.invalidate, dispose });
 }

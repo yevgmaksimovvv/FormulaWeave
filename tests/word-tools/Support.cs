@@ -18,6 +18,21 @@ namespace FormulaWeave.Word
         {
             try
             {
+                if (args.SequenceEqual(new[] { "--bridge" }))
+                {
+                    // Only the in-memory fixture is available to this test channel.
+                    Console.InputEncoding = new UTF8Encoding(false);
+                    Console.OutputEncoding = new UTF8Encoding(false);
+                    var app = new SimApp();
+                    var sender = new object();
+                    using (var bridge = new EditorBridge(app, sender, app.ActiveDocument, app.ActiveWindow, () => true))
+                    {
+                        string message;
+                        while ((message = Console.ReadLine()) != null)
+                            Console.WriteLine(bridge.Dispatch(sender, Client.Page, Client.Page, message));
+                    }
+                    return 0;
+                }
                 if (args.Length == 0) Isolated();
                 else if (args.SequenceEqual(new[] { "--live" })) Live();
                 else return 2;

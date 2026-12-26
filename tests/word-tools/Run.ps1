@@ -19,6 +19,8 @@ $sources += @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | Fo
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка сборки проверок Word.' }
 & $program
 if ($LASTEXITCODE -ne 0) { throw 'Ошибка изолированных проверок Word.' }
+& node (Join-Path $PSScriptRoot 'native.mjs') $program
+if ($LASTEXITCODE -ne 0) { throw 'Не прошла сверка сообщений Word и поиска DOCX.' }
 if ($Live) {
     & $program '--live'
     if ($LASTEXITCODE -ne 0) { throw 'Ошибка проверки живого Word.' }

@@ -27,7 +27,7 @@ namespace FormulaWeave.Word
         internal const string TooLarge = "Документ слишком велик для групповой правки в Word. Попробуйте открыть копию DOCX.";
         internal const string Invalid = "Некорректная команда панели Word.";
         internal const string Inconsistent = "Не удалось сверить структуру документа Word. Обновите список формул.";
-        internal const string WrongWindow = "Активируйте редактор и нажмите «Получить из Word» для текущего документа.";
+        internal const string WrongWindow = "Окно Word изменилось. Нажмите «Обновить», чтобы выбрать активный документ Word. Его имя появится до начала правки.";
 
         internal static void Require(bool ok, string error)
         {

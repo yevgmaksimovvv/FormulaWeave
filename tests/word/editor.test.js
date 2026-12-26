@@ -66,6 +66,27 @@ function open(editor = new Editor()) {
   return { editor, webview, controller, apply: editor.buttons.get('word-insert'), read: editor.buttons.get('word-selection') };
 }
 
+test('Поздний первый ответ не меняет выбранную панель или уже начатый черновик', async () => {
+  for (const id of ['docx', 'library', 'word-tools']) {
+    const { editor, controller, webview, apply, read } = open();
+    let active = id;
+    editor.getPanel = () => active;
+    const before = editor.getDraft();
+    webview.select('equation', { omml: omml('x') });
+    await controller.ready;
+    assert.equal(editor.focused, false);
+    assert.deepEqual(editor.getDraft(), before);
+    assert.equal(apply.disabled, true);
+    active = 'editor';
+    const load = read.click();
+    webview.select('equation', { omml: omml('q') });
+    await load;
+    assert.equal(editor.getDraft().source, omml('q'));
+    assert.equal(editor.focused, true);
+    controller.dispose();
+  }
+});
+
 test('Только явный выбор разрешает повторное чтение. При деактивации остаётся черновик', async () => {
   const { editor, controller, webview, apply, read } = open();
   assert.deepEqual(Object.keys(webview.sent[0]).sort(), ['action', 'id']);

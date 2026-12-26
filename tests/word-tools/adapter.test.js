@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWordTools } from '../../src/word-tools/index.js';
+import * as docx from '../../src/docx/index.js';
+import { checkAdapter } from './adapter.mjs';
+
+test('Поиск и план DOCX сверяют все четыре точных знаменателя с родным предпросмотром', () => checkAdapter(docx));
 
 function snapshot(name = 'Задача.docx') {
   return {

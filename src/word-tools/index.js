@@ -101,11 +101,11 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
     }
   }
 
-  async function refresh() {
+  async function refresh({ explicit = false } = {}) {
     requireValue(!running, 'Дождитесь ответа Word.');
     reset();
     const requested = generation;
-    const reply = await send('scan', {});
+    const reply = await send('scan', explicit === true ? { refresh: true } : {});
     requireValue(requested === generation && reply?.token && Array.isArray(reply.items));
     const next = inventory(reply);
     requireValue(requested === generation);

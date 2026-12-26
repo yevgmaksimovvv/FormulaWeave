@@ -47,7 +47,7 @@ namespace FormulaWeave.Word
                 Object.ReferenceEquals(document, (object)((dynamic)window).Document) && Ready();
         }
 
-        // Only a new, explicit "Получить из Word" can switch the binding.
+        // Only an explicit refresh in the editor or tools panel can switch the binding.
         // Automatic initial selection must still match the opening window.
         private void Rebind()
         {
@@ -58,6 +58,7 @@ namespace FormulaWeave.Word
                 throw new UserError(Bridge.Changed);
             if (Object.ReferenceEquals(window, view) && Object.ReferenceEquals(document, doc)) return;
             tools.Reset();
+            editor.Reset();
             Bind(doc, view);
         }
 
@@ -77,7 +78,10 @@ namespace FormulaWeave.Word
             try
             {
                 if (!Ready()) ResetTools();
-                string response = tools.Dispatch(sender, source, activeSource, message);
+                string response = tools.Dispatch(sender, source, activeSource, message, delegate {
+                    Rebind();
+                    return tools;
+                });
                 if (response == null && !closed) response = editor.Dispatch(message);
                 return closed ? null : response;
             }

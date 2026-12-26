@@ -61,6 +61,23 @@ namespace FormulaWeave.Word
                 "Потеря активности во время чтения выделения.");
             session.Dispose();
 
+            var changed = new SimApp();
+            session = new EditorBridge(first, core, first.ActiveDocument, first.ActiveWindow, () => visible);
+            first.ActiveDocument = changed.ActiveDocument;
+            first.ActiveWindow = changed.ActiveWindow;
+            first.ActiveDocument.Name = "Смена.docx";
+            var explicitScan = new { id = "again", action = "tools.scan", refresh = true };
+            Assert(!(bool)send(new { id = "scan", action = "tools.scan" })["ok"], "Чтение без смены привязки.");
+            Assert(!(bool)send(new { id = "bad", action = "tools.scan", refresh = true, other = true })["ok"],
+                "Дополнительные данные не разрешают сменить файл.");
+            visible = false;
+            Assert(!(bool)send(explicitScan)["ok"], "Панель неактивна.");
+            visible = true;
+            Assert((string)send(explicitScan)["name"] == "Смена.docx" &&
+                (string)send(new { id = "scan", action = "tools.scan" })["name"] == "Смена.docx",
+                "Только явное обновление выбирает другой документ.");
+            session.Dispose();
+
             var probe = new ProbeSession();
             session = new EditorBridge(first, core, first.ActiveDocument, first.ActiveWindow, () => visible, probe);
             string xml = MathXml(Run("a")).Replace("<m:oMath>", "<m:oMath" + Names + ">");

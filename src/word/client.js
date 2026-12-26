@@ -71,14 +71,16 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
     publish('error', null, error.message);
   }
 
+  function invalidate() {
+    if (state.status === 'closed') return;
+    revision++;
+    token = null;
+    if (pending) fail(new Error(pending.writing ? unknown : refresh));
+    else publish('idle', null, refresh);
+  }
+
   function receive({ data }) {
-    if (data?.action === 'tools.invalidated' && data.id == null) {
-      revision++;
-      token = null;
-      if (pending) fail(new Error(pending.writing ? unknown : refresh));
-      else publish('idle', null, refresh);
-      return;
-    }
+    if (data?.action === 'tools.invalidated' && data.id == null) return invalidate();
     if (!pending || !data || data.id !== pending.id) return;
     let result;
     try {
@@ -156,5 +158,5 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
   }
 
   webview?.addEventListener('message', receive);
-  return Object.freeze({ selection, insert, dispose, get state() { return state; } });
+  return Object.freeze({ selection, insert, invalidate, dispose, get state() { return state; } });
 }

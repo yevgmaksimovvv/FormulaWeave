@@ -291,7 +291,8 @@ namespace FormulaWeave.Word
 
         // A null reply is an unrelated message for the existing editor bridge.
         // Origin and WebView identity are separate checks, including on errors.
-        internal string Dispatch(object sender, string source, string activeSource, string message)
+        internal string Dispatch(object sender, string source, string activeSource, string message,
+            Func<WordTools> rebind = null)
         {
             if (!Object.ReferenceEquals(owner, sender) || source != Page || activeSource != Page || busy)
                 return json.Serialize(new { id = "", ok = false, error = BatchRules.WrongWindow });
@@ -307,6 +308,18 @@ namespace FormulaWeave.Word
                 if (!action.StartsWith("tools.", StringComparison.Ordinal)) return null;
                 id = StringField(request, "id");
                 BatchRules.Require(message.Length <= 16384, BatchRules.Invalid);
+                // Only an explicit refresh may switch this visible editor to
+                // the active Word window. Replay a plain read on the new
+                // binding without carrying any previous token or selection.
+                if (action == "tools.scan" && request.ContainsKey("refresh"))
+                {
+                    BatchRules.Require(request.Count == 3 && Object.Equals(request["refresh"], true), BatchRules.Invalid);
+                    BatchRules.Require(active() && rebind != null, BatchRules.WrongWindow);
+                    var current = rebind();
+                    request.Remove("refresh");
+                    if (!Object.ReferenceEquals(current, this))
+                        return current.Dispatch(sender, source, activeSource, json.Serialize(request));
+                }
                 if (action != "tools.reset") CheckWindow();
                 var result = Execute(request, id, action);
                 if (action != "tools.reset") CheckWindow();
