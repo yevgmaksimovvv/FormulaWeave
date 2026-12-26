@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { unzipSync } from 'fflate';
 import * as core from '../../src/core/index.js';
+import { fraction as fractionTree, row, style, symbol } from '../../src/core/tree.js';
 import { openDocx, applyOmml, planOmml, searchOmml, formulaDocx } from '../../src/docx/index.js';
 import { basic, formula, fraction, M, MS, run, sample, xmlText } from './fixtures.js';
 
@@ -23,6 +24,24 @@ test('отдельная формула сохраняет дерево, пус�
   }
   assert.throws(() => formulaDocx({ type: 'row', children: [] }), /Введите/);
   assert.throws(() => formulaDocx(core.parseFormula(tex`\frac{x}{}`, 'latex').tree), /знаменатель|аргумент/);
+});
+
+test('экспорт DOCX проверяет структуру и оформление в каждом листе, включая знак сложения', () => {
+  const color = '#245BBC';
+  const fraction = core.parseFormula(String.raw`\frac{a+b}{c}`, 'latex').tree;
+  for (const [variant, rgb] of [['bold', null], [null, color], ['bold', color]]) {
+    const leaf = s => style(symbol(s), variant, rgb);
+    const tree = style(fraction, variant, rgb);
+    const output = openDocx(formulaDocx(tree)).objects[0].omml;
+    assert.deepEqual(core.parseFormula(output).tree,
+      fractionTree(row(['a', '+', 'b'].map(leaf)), leaf('c')));
+  }
+  const single = formulaDocx(style(style(symbol('x'), null, color), 'bold'));
+  assert.deepEqual(core.parseFormula(openDocx(single).objects[0].omml).tree, style(symbol('x'), 'bold', color));
+  for (const input of [
+    String.raw`x+\mathbf{a+b}`, String.raw`\textcolor{red}{\sum_{k=1}^n k}`,
+    String.raw`\mathbf{\begin{matrix}q&&r\\2&v&7\end{matrix}}`,
+  ]) assert.throws(() => formulaDocx(core.parseFormula(input, 'latex').tree), /структура/);
 });
 
 for (const strict of [false, true]) {

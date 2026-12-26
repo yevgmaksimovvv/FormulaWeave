@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { strToU8, unzipSync } from 'fflate';
 import { parseFormula } from '../../src/core/index.js';
+import { fraction as fractionTree, row, style, symbol } from '../../src/core/tree.js';
 import { demoDocx, openDocx } from '../../src/docx/index.js';
 import { basic, formula, fraction, main, p, run, sample, xmlText } from './fixtures.js';
 
@@ -386,6 +387,85 @@ async function single() {
   await done('Отдельное уравнение редактора');
 }
 
+async function styledDownloads() {
+  const { page, dw, nav, click, download, snapshot, done } = await start(960, 760);
+  const source = page.locator('#source');
+  const tex = String.raw;
+  const colored = s => style(symbol(s), 'bold', '#245BBC');
+  const fraction = fractionTree(row(['a', '+', 'b'].map(colored)), colored('c'));
+  const latex = tex`\textcolor[HTML]{245BBC}{\mathbf{\frac{a+b}{c}}}`;
+  const mathml = '<math xmlns="http://www.w3.org/1998/Math/MathML"><mstyle mathcolor="#245BBC" mathvariant="bold">' +
+    '<mi>x</mi><mo>+</mo><mn>2</mn></mstyle></math>';
+  for (const [format, input, expected, length] of [
+    ['latex', latex, fraction, 4],
+    ['latex', tex`\mathbf{\textcolor[HTML]{245BBC}{x}}`, colored('x'), 1],
+    ['mathml', mathml, row(['x', '+', '2'].map(colored)), 3],
+  ]) {
+    await nav('editor');
+    if (await page.locator('#clear').isEnabled()) await page.locator('#clear').click();
+    await page.locator('#format').selectOption(format);
+    await source.fill(input);
+    await nav('docx');
+    await click('single');
+    assert.equal(await dw('confirm').innerText(), 'Сохранить DOCX');
+    if (length === 4) await snapshot('styled-fraction');
+    const { bytes, name } = await download('confirm');
+    assert.equal(name, 'Формула.docx');
+    const saved = openDocx(bytes);
+    assert.equal(saved.objects.length, 1);
+    assert.deepEqual(parseFormula(saved.objects[0].omml, 'omml').tree, expected);
+    assert.equal((xmlText(bytes).match(/<w:color w:val="245BBC"\/>/g) ?? []).length, length);
+    assert.equal((xmlText(bytes).match(/<m:sty m:val="b"\/>/g) ?? []).length, length);
+  }
+
+  await click('demo');
+  await page.locator('.dw-edit').first().click();
+  await source.fill(latex);
+  await click('return');
+  assert.equal(await dw('dialog-title').innerText(), 'Замена формулы');
+  assert.equal(await dw('dialog').locator('math').count(), 2);
+  const after = dw('dialog').locator('math').last();
+  assert.deepEqual(await after.locator('mi, mo').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).color)),
+    Array(4).fill('rgb(36, 91, 188)'));
+  await snapshot('styled-replacement');
+  await click('confirm');
+  const copy = openDocx((await download()).bytes);
+  assert.deepEqual(parseFormula(copy.search({ number: 1 })[0].omml).tree, fraction);
+  assert.deepEqual(copy.objects.slice(1).map(item => item.omml), openDocx(demoDocx()).objects.slice(1).map(item => item.omml));
+  assert.equal(copy.search({ field: 'SEQ' }).length, 6);
+  await done('Скачивание DOCX с жирной цветной дробью, отдельной буквой, MathML и проверенной заменой');
+}
+
+async function exportRefusal() {
+  const { page, dw, nav, click, snapshot, done } = await start(360, 740, 1, true);
+  const source = page.locator('#source');
+  const uncertain = String.raw`\textcolor{red}{\sum_{k=1}^n k}`;
+  await nav('editor');
+  await source.fill(uncertain);
+  await nav('docx');
+  await click('single');
+  assert.match(await dw('dialog-title').innerText(), /Не удалось подготовить DOCX/);
+  assert.doesNotMatch(await dw('dialog-body').innerText(), /В новом файле будет/);
+  await snapshot('unsupported-style');
+  const original = page.getByRole('textbox', { name: 'Исходная запись' });
+  await page.getByRole('button', { name: 'Выделить исходную запись' }).click();
+  assert.equal(await original.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), uncertain);
+  await click('confirm');
+  await source.waitFor();
+  assert.equal(await source.inputValue(), uncertain);
+  await nav('docx');
+  await click('demo');
+  await page.locator('.dw-edit').first().click();
+  await source.fill(uncertain);
+  await click('return');
+  assert.equal(await dw('dialog-title').innerText(), 'Замена остановлена');
+  assert.equal(await original.inputValue(), uncertain);
+  await click('cancel');
+  assert.equal(await dw('undo').isEnabled(), false);
+  assert.equal(await page.evaluate(() => window.fileTest.prompts.length), 0);
+  await done('Отказ до выбора имени файла, исходник сохранён, небезопасная замена не применяется');
+}
+
 async function hostPicker() {
   const { page, dw, click, done } = await start(360, 780, 2, true);
   await click('demo');
@@ -684,6 +764,8 @@ async function responsive(dpr) {
 try {
   if (evidence) await mkdir(evidence);
   assert.deepEqual(await readFile(resolve(dist, 'licenses/fflate.txt')), await readFile(resolve('node_modules/fflate/LICENSE')));
+  await styledDownloads();
+  await exportRefusal();
   await notificationReflow();
   await notificationLayout();
   await sourceProtection();

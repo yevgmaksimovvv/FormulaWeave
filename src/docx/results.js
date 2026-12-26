@@ -26,6 +26,8 @@ export function comparison(change) {
   const after = expression(change.after, 'После');
   const arrow = el('span', 'dw-arrow');
   arrow.innerHTML = glyph('arrow');
+  // При явном цвете формулы подсветка разницы исказила бы предпросмотр.
+  if (before.querySelector('[mathcolor]') || after.querySelector('[mathcolor]')) return [before, arrow, after];
   const tokens = 'mi, mn, mo, mtext';
   const from = before.querySelectorAll(tokens);
   const to = after.querySelectorAll(tokens);

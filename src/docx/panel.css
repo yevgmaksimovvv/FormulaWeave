@@ -119,6 +119,11 @@
 #dw-dialog {width:min(640px,calc(100% - 24px));overflow-wrap:anywhere;max-height:calc(100dvh - 28px)}
 #dw-cancel-x {color:var(--muted);margin-right:-8px}
 #dw-dialog-body p {line-height:1.55}
+#dw-dialog-body p+p {margin-top:12px}
+#dw-dialog-body .dw-original {
+  display:block;width:100%;margin:12px 0 8px;padding:10px 12px;border:1px solid #d5daea;
+  border-radius:8px;background:#f8f9fd;font-size:15px;overflow-wrap:anywhere;white-space:pre-wrap;
+}
 #dw-dialog-body .dw-math {padding:14px 0}
 #dw-dialog-body .dw-math math {font-size:32px}
 #dw-dialog-body>.dw-math {margin-bottom:12px}

@@ -1,4 +1,5 @@
-import { formulaDocx } from './index.js';
+import { checkedOMML, formulaDocx } from './sample.js';
+import { inspectTree } from '../ui/model.js';
 import { el } from './panel-view.js';
 import { comparison, expression, position, title } from './results.js';
 import { saveDocx } from './save.js';
@@ -64,6 +65,33 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
     if (binding !== target || doc !== target.doc || doc.revision !== target.revision || draft.context !== target.context)
       throw Error(stale);
   }
+  function showSource(draft, error, replacing) {
+    const source = el('textarea', 'dw-original');
+    source.readOnly = true;
+    source.spellcheck = false;
+    source.setAttribute('aria-label', 'Исходная запись');
+    source.value = draft.source;
+    source.rows = 4;
+    source.onfocus = () => source.select();
+    const select = el('button', 'dw-fragment', 'Выделить исходную запись');
+    select.onclick = () => { source.focus(); source.select(); };
+    const hint = inspectTree(draft.tree).kinds.has('style')
+      ? 'Word хранит оформление у отдельных символов. Например, у знака суммы и скобок цвет всей группы может потеряться. Попробуйте оформить только аргументы.'
+      : 'Проверьте границы групп, составные обозначения и пустые аргументы формулы.';
+    ask({
+      heading: replacing ? 'Замена остановлена' : 'Не удалось подготовить DOCX',
+      action: 'В редактор',
+      content: [
+        el('p', 'dw-warning', error.message),
+        el('p', '', hint),
+        el('p', '', 'Чтобы перенести исходную запись как текст, выделите её и нажмите Ctrl + C.'),
+        source, select,
+      ],
+      accept() {
+        requestAnimationFrame(() => { editor.openPanel(); editor.focus(); });
+      },
+    });
+  }
   function returnToDocument() {
     editor.openPanel('docx');
     try {
@@ -78,7 +106,10 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
         return;
       }
       const output = editor.exportFormula('omml');
-      const plan = doc.plan([{ target: hit, scope, omml: output.text }]);
+      let omml;
+      try { omml = checkedOMML(output.tree); }
+      catch (error) { return showSource(draft, error, true); }
+      const plan = doc.plan([{ target: hit, scope, omml }]);
       const fragment = scope === 'fragment';
       const compare = el('div', 'dw-comparison');
       compare.append(...comparison(plan.changes[0]));
@@ -124,6 +155,9 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
     try {
       const draft = editor.getDraft();
       const output = editor.exportFormula('omml');
+      let bytes;
+      try { bytes = formulaDocx(output.tree); }
+      catch (error) { return showSource(draft, error, false); }
       ask({
         heading: 'Формула из редактора',
         action: 'Сохранить DOCX',
@@ -133,7 +167,7 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
         async accept() {
           const result = await saveDocx('Формула.docx', () => {
             if (editor.getDraft().revision !== draft.revision) throw Error('Формула изменилась. Проверьте её заново.');
-            return formulaDocx(output.tree);
+            return bytes;
           });
           editor.notify(result.message, result.verified ? 'success' : 'info');
         },

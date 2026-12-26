@@ -6,6 +6,7 @@ import { readXML } from './xml.js';
 import { readMathML, writeMathML } from './mathml.js';
 import { readOMML } from './omml-input.js';
 import { writeOMML } from './omml-output.js';
+import { sameOMMLRunStyles } from './omml-styles.js';
 
 const formats = new Set(['latex', 'mathlive', 'ascii', 'unicodemath', 'omml', 'mathml']);
 
@@ -81,8 +82,10 @@ function write(tree, format, warn) {
     // Учитываем неоднозначную запись, даже если на неё ещё нет специального
     // правила. Повторный разбор не вызывает сериализацию и не меняет исходник.
     try {
-      const parsed = read(output, format, () => {});
-      if (!sameTree(tree, parsed.tree, format === 'ascii' || format === 'unicodemath')) {
+      let readWarning = false;
+      const parsed = read(output, format, () => { readWarning = true; });
+      if (!sameTree(tree, parsed.tree, format === 'ascii' || format === 'unicodemath') &&
+          !(format === 'omml' && !readWarning && sameOMMLRunStyles(tree, parsed.tree, output))) {
         warn('При повторном разборе изменилась структура записи. Сверьте результат с исходником.');
       }
     } catch {

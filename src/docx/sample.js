@@ -37,16 +37,21 @@ ${body}
   ]));
 }
 
-export function formulaDocx(tree) {
+export function checkedOMML(tree) {
   const output = serializeFormula(tree, 'omml');
   check(!output.warnings.length, output.warnings.join(' '));
   const { missing } = inspectTree(tree, true);
   check(!missing.length, missing[0]);
-  const result = makeDocument(`<w:p>${output.text}</w:p>`);
+  return output.text;
+}
+
+export function formulaDocx(tree) {
+  const omml = checkedOMML(tree);
+  const result = makeDocument(`<w:p>${omml}</w:p>`);
   const { objects } = inventory(readPackage(unpack(result)));
   check(objects.length === 1 && objects[0].kind === 'formula', 'Не удалось сохранить отдельную формулу.');
   const parsed = parseFormula(objects[0].omml, 'omml');
-  check(!parsed.warnings.length && serializeFormula(parsed.tree, 'omml').text === output.text,
+  check(!parsed.warnings.length && checkedOMML(parsed.tree) === omml,
     'При повторном открытии изменилась формула. Сохранение отменено.');
   return result;
 }
