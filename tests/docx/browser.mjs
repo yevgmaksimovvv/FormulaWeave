@@ -554,6 +554,32 @@ async function sourceProtection() {
   await done('Скрытый стиль и исходная структура защищены, точечная правка доступна');
 }
 
+async function protectedAreas() {
+  const { page, dw, click, name, upload, download, done } = await start(1120, 740);
+  const eq = formula(fraction(run('b'), run('T')));
+  const cell = `<w:tc>${p(eq)}</w:tc>`;
+  const table = `<w:tbl><w:tr><w:trPr><w:del/></w:trPr>${cell}</w:tr><w:tr>${cell}</w:tr></w:tbl>`;
+  const hidden = p(`<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="visibility:hidden">
+    <v:textbox><w:txbxContent>${p(eq)}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`);
+  const input = sample(table + hidden + p(`<m:future>${eq}</m:future>`));
+  await upload(input);
+  await dw('document').waitFor();
+  await name('find').fill('T');
+  await name('replace').fill('Z');
+  await name('role').selectOption('denominator');
+  assert.equal(await page.locator('.dw-row').count(), 4);
+  assert.equal(await page.locator('.dw-check input:disabled').count(), 3);
+  await click('all');
+  assert.equal(await dw('apply').innerText(), 'Применить 1 замену');
+  await click('apply');
+  const saved = openDocx((await download()).bytes);
+  assert.deepEqual(saved.search({ symbol: 'Z' }).map(hit => [hit.table, hit.row]), [[1, 2]]);
+  assert.equal(saved.search({ symbol: 'T' }).filter(hit => hit.readOnly).length, 3);
+  await click('undo');
+  assert.equal(xmlText((await download()).bytes), xmlText(input));
+  await done('Исправления строк, скрытые надписи и неизвестные контейнеры не попадают в групповую замену');
+}
+
 async function notificationReflow() {
   const { page, click, snapshot, done } = await start(1140, 760);
   await click('demo');
@@ -769,6 +795,7 @@ try {
   await notificationReflow();
   await notificationLayout();
   await sourceProtection();
+  await protectedAreas();
   await unconfirmedDownload();
   await activeDraft();
   await batch();

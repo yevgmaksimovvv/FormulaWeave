@@ -37,7 +37,8 @@ for (const strict of [false, true]) {
 
 test('отдельно видны рисунки, OLE, надпись, обычные поля и поля из нескольких фрагментов', () => {
   const visual = p('<w:r><w:drawing/></w:r><w:r><w:object><w:pict/></w:object></w:r>');
-  const box = p(`<w:r><w:pict><w:txbxContent>${storyContent}</w:txbxContent></w:pict></w:r>`);
+  const box = p(`<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml"><v:textbox>` +
+    `<w:txbxContent>${storyContent}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`);
   const marker = type => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
   const instruction = value => `<w:r><w:instrText>${value}</w:instrText></w:r>`;
   const seq = p(letter + marker('begin') + instruction(' SE') + instruction('Q Formula ') +

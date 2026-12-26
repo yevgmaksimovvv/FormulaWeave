@@ -1,5 +1,6 @@
 import { check, limits } from './archive.js';
 import { analyze } from './math.js';
+import { branchForSearch, pathRestriction, revisionRestriction, textboxes } from './containers.js';
 import { rowRestriction } from './visibility.js';
 import { ambiguous, attr, isAlternative, isMath, isWord, walk, wordChild, wordProperties } from './xml.js';
 
@@ -16,13 +17,6 @@ const changed = 'Область с исправлениями или огран�
 const inField = 'Формула находится в поле Word.';
 const compact = text => text.replace(/\s+/gu, ' ').trim();
 
-function* textboxes(el) {
-  for (const child of el.children) {
-    if (isWord(child, 'txbxContent')) yield child;
-    else yield* textboxes(child);
-  }
-}
-
 function localRestriction(el) {
   if (!isWord(el) && !isMath(el)) return 'Формула находится в неизвестной разметке.';
   if (isWord(el)) {
@@ -30,7 +24,9 @@ function localRestriction(el) {
     if (isWord(el, 'sdt')) {
       const props = wordProperties(el, 'sdtPr');
       const locks = wordProperties(props[0], 'lock');
-      if (ambiguous(el, props) || ambiguous(props[0], locks)) return 'Неоднозначные свойства элемента управления Word.';
+      const contents = wordProperties(el, 'sdtContent');
+      if (ambiguous(el, props) || ambiguous(props[0], locks) || contents.length !== 1 || ambiguous(el, contents))
+        return 'Неоднозначные свойства элемента управления Word.';
       const bound = props.length && Array.from(walk(props[0])).some(node => node.localName === 'dataBinding' &&
         (isWord(node) || node.namespaceURI === 'http://schemas.microsoft.com/office/word/2012/wordml'));
       if ((locks.length && attr(locks[0]) !== 'unlocked') || bound)
@@ -87,7 +83,7 @@ function readStory(model, part, index, state) {
       ordinal: math ? ++state.ordinal : null, text: math?.text ?? '', omml: math?.omml ?? null,
       shapes: Object.freeze(math?.shapes ?? []),
       readOnly: separate[kind] || ctx.reason || (fields.length && inField) ||
-        (ranges.size && changed) || math?.reason || '',
+        (ranges.size && changed) || (math && pathRestriction(node, doc.root, ctx.box)) || math?.reason || '',
     };
     const entry = { item, doc, math, node, offset: ctx.p?.text.length ?? 0 };
     state.records.set(id, entry);
@@ -116,6 +112,8 @@ function readStory(model, part, index, state) {
     item.text = item.field + ' ' + item.value;
   }
   function visit(el, ctx) {
+    const revision = !ctx.reason && revisionRestriction(el);
+    if (revision) ctx = { ...ctx, reason: revision };
     const type = isWord(el, 'p') ? 'paragraph' : isWord(el, 'r') ? 'character' : isWord(el, 'tbl') ? 'table' : '';
     if (type && !ctx.reason) ctx = { ...ctx, reason: model.visibility(el, type) };
     if (isWord(el, 'p')) {
@@ -191,11 +189,13 @@ function readStory(model, part, index, state) {
         const embedded = Array.from(walk(el)).some(n => n.localName === 'OLEObject');
         record(embedded ? 'ole' : 'picture', el, ctx);
       }
-      else for (const box of boxes) visit(box, { ...ctx, box: true });
+      else for (const box of boxes) visit(box.content, {
+        ...ctx, box: { ...box, outer: ctx.box }, reason: ctx.reason || box.reason,
+      });
       return;
     }
     if (isAlternative(el)) {
-      const choice = el.children[0];
+      const choice = branchForSearch(el);
       if (choice) visit(choice, { ...ctx, reason: 'Есть альтернативные варианты разметки Word.' });
       return;
     }

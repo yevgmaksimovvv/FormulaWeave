@@ -1,3 +1,4 @@
+import { hasRevision } from './containers.js';
 import { ambiguous, attr, isWord, on, walk, wordProperties as children } from './xml.js';
 
 const hidden = 'Стиль Word может скрывать текст формулы.';
@@ -29,7 +30,7 @@ export function visibilityPolicy(styles) {
     const type = attr(style, 'type');
     const bases = children(style, 'basedOn');
     const links = children(style, 'link');
-    const malformed = records.has(id) || ambiguous(style, bases) || ambiguous(style, links) ||
+    const malformed = records.has(id) || hasRevision(style) || ambiguous(style, bases) || ambiguous(style, links) ||
       (bases.length && !attr(bases[0])) || (links.length && !attr(links[0]));
     const settings = Array.from(walk(style));
     records.set(id, {
