@@ -59,11 +59,11 @@ export async function checkKeyboard(open, report) {
         if (!late) await answer();
         await math.focus();
         await math.evaluate(box => {
-          window.scrollFinished = new Promise(done => box.addEventListener('scrollend', () => done(), { once: true }));
+          window.scrollFinished = false;
+          box.addEventListener('scrollend', () => { window.scrollFinished = true; }, { once: true });
         });
         await key('ArrowRight');
-        await p.waitForFunction(() => document.activeElement.scrollLeft > 0);
-        await p.evaluate(() => window.scrollFinished);
+        await p.waitForFunction(() => window.scrollFinished && document.activeElement.scrollLeft > 0);
         const left = await math.evaluate(box => {
           // Use a known position after the smooth key scroll has finished.
           box.scrollTo({ left: 77, behavior: 'instant' });
@@ -81,6 +81,19 @@ export async function checkKeyboard(open, report) {
         delays.push({ late, keptNext, reachedBack, left, after });
         await all.uncheck();
       }
+      await select();
+      await key('Shift+Tab');
+      await key('Enter');
+      await key('Shift+Tab');
+      const previous = await back.elementHandle();
+      await answer();
+      assert.ok(await focused(previous));
+      await key('Tab');
+      assert.ok(await focused(next));
+      await key('Shift+Tab');
+      await key('Enter');
+      assert.ok(await focused(next));
+      await all.uncheck();
       for (const control of [get('replace'), get('role'), get('all'), first.locator('input'), get('extra').locator('summary')]) {
         await select();
         await control.focus();
