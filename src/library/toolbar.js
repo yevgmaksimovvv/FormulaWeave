@@ -116,9 +116,8 @@ export function installToolbar(editor, format, saveDraft) {
     const message = label ? 'Цвет «' + label + '» сохранится. На экране действуют системные цвета.' : '';
     if (note.textContent !== message) note.textContent = message;
     reset.disabled = !draft.ready || !(color || variant);
-    save.disabled = !draft.ready;
   }
   editor.onChange(refresh);
   refresh();
-  return {refresh};
+  return {refresh, save};
 }

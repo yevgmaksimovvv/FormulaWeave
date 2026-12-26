@@ -75,12 +75,19 @@ export function installLibrary(editor) {
   const panel = editor.addPanel({id:'library', label:'Библиотека'});
   const ui = layout(panel);
   const format = createFormatting(editor, makeDraft);
-  const store = createStore(format.read);
+  // Only immutable records from the fully accepted snapshot can hit this
+  // preview cache. Never retain all 200 parsed drafts or their source data.
+  const firstPage = new WeakMap();
+  const store = createStore((item, index) => {
+    const {draft} = format.read(item);
+    if (index < pageSize) firstPage.set(item, draft.tree);
+  });
   const dialog = createDialog();
   const toolbar = installToolbar(editor, format, saveDraft);
   const deletions = [];
   let page = 0;
-  let busy = false;
+  let busy = '';
+  let draftReady = editor.getDraft().ready;
 
   function report(error) { editor.notify(error.message, 'error'); }
 
@@ -89,18 +96,33 @@ export function installLibrary(editor) {
     editor.focus();
   }
 
-  function render() {
+  function syncSave() {
+    const blocked = busy || ['loading','stale'].includes(store.state.mode);
+    ui.save.disabled = toolbar.save.disabled = !!blocked || !draftReady;
+    toolbar.save.title = busy || (blocked ? 'Обновите список в библиотеке.' : 'Сохранить в библиотеке');
+  }
+
+  function syncControls() {
     const {mode, items, message} = store.state;
-    const locked = busy || mode === 'loading' || mode === 'stale';
+    const locked = !!busy || mode === 'loading' || mode === 'stale';
+    syncSave();
     ui.upload.disabled = locked;
-    ui.download.disabled = !items.length || busy;
-    ui.save.disabled = locked || !editor.getDraft().ready;
-    ui.info.classList.toggle('fw-caution', mode === 'memory' || mode === 'stale');
-    ui.message.textContent = message;
+    ui.download.disabled = !items.length || !!busy;
+    ui.info.classList.toggle('fw-caution', !busy && (mode === 'memory' || mode === 'stale'));
+    ui.message.textContent = busy || message;
     ui.reload.hidden = mode !== 'stale';
+    ui.reload.disabled = !!busy;
+    ui.restore.disabled = locked;
+    ui.list.setAttribute('aria-busy', String(!!busy));
+    for (const action of ui.list.querySelectorAll('.fw-more')) action.disabled = locked;
+    return locked;
+  }
+
+  function render() {
+    const {mode, items} = store.state;
+    const locked = syncControls();
     ui.undo.hidden = !deletions.length;
     ui.removed.textContent = deletions.length ? 'Удалено «' + deletions.at(-1).item.name + '»' : '';
-    ui.restore.disabled = locked;
     const found = searchLibrary(items, ui.query.value);
     const total = Math.ceil(found.length / pageSize);
     page = Math.max(0, Math.min(page, total - 1));
@@ -108,9 +130,10 @@ export function installLibrary(editor) {
     ui.back.disabled = !page;
     ui.forward.disabled = page + 1 >= total;
     ui.number.textContent = 'Страница ' + (page + 1) + ' из ' + total;
-    ui.count.textContent = ui.query.value.trim() ? 'Найдено ' + found.length + ' из ' + items.length :
+    const awaiting = mode === 'loading' || mode === 'stale';
+    ui.count.textContent = awaiting ? '' : ui.query.value.trim() ? 'Найдено ' + found.length + ' из ' + items.length :
       items.length ? 'Мои формулы · ' + items.length : '';
-    ui.empty.hidden = !!found.length || mode === 'loading';
+    ui.empty.hidden = !!found.length || awaiting;
     if (!ui.empty.hidden) {
       if (items.length) {
         const clear = button('Очистить поиск');
@@ -134,7 +157,7 @@ export function installLibrary(editor) {
       more.setAttribute('aria-haspopup', 'dialog');
       more.onclick = () => actions(item);
       more.disabled = locked;
-      row.append(name, preview(format.read(item).draft.tree), insert, more);
+      row.append(name, preview(firstPage.get(item) ?? format.read(item).draft.tree), insert, more);
       return row;
     });
     ui.list.replaceChildren(...rows);
@@ -148,7 +171,7 @@ export function installLibrary(editor) {
 
   async function commit(expected, next, message, onChange) {
     requireWritable();
-    busy = true;
+    busy = 'Сохраняем библиотеку…';
     try {
       const {mode, message:status} = await store.commit(expected, next);
       onChange?.();
@@ -157,7 +180,7 @@ export function installLibrary(editor) {
       if (mode === 'memory') editor.notify(status, 'warning');
       else editor.notify(message, 'success');
     } finally {
-      busy = false;
+      busy = '';
       render();
     }
   }
@@ -265,18 +288,29 @@ export function installLibrary(editor) {
   }
 
   async function importFile(file) {
+    if (editor.getPanel() !== 'library') return;
+    const controller = new AbortController();
     try {
       requireWritable();
       const before = store.state;
-      busy = true;
+      // Do not open a late confirmation over a different workspace, even if
+      // the user has since returned to the library.
+      const navigation = new MutationObserver(() => controller.abort());
+      navigation.observe(panel, {attributes:true, attributeFilter:['hidden']});
+      busy = 'Проверяем файл библиотеки…';
+      syncControls();
       let incoming;
-      try { incoming = await readBackup(file, format.read); }
-      finally {
-        busy = false;
-        // A search while the file is being read may have rendered disabled
-        // controls. Refresh them on success, malformed input or read failure.
-        render();
+      try {
+        // File.arrayBuffer() itself cannot be interrupted. Release the controls
+        // immediately on navigation, and reject late data before parsing it.
+        const cancelled = new Promise(resolve => controller.signal.addEventListener('abort', resolve, {once:true}));
+        incoming = await Promise.race([readBackup(file, format.read, controller.signal), cancelled]);
+      } finally {
+        navigation.disconnect();
+        busy = '';
+        syncControls();
       }
+      if (controller.signal.aborted) return;
       if (editor.getPanel() !== 'library' || dialog.open || before !== store.state) {
         throw new Error('Откройте библиотеку и выберите файл ещё раз.');
       }
@@ -298,7 +332,7 @@ export function installLibrary(editor) {
         submit:() => commit(before, next, 'Формулы добавлены в библиотеку.'),
         after:() => ui.query.focus(),
       });
-    } catch (error) { report(error); }
+    } catch (error) { if (!controller.signal.aborted) report(error); }
   }
 
   ui.restore.onclick = async () => {
@@ -345,14 +379,19 @@ export function installLibrary(editor) {
   };
   ui.download.onclick = () => exportBackup(store.state.items, dialog, editor.notify).catch(report);
   editor.onChange(draft => {
-    ui.save.disabled = !draft.ready || busy || ['stale','loading'].includes(store.state.mode);
+    draftReady = draft.ready;
+    syncSave();
   });
   async function load() {
-    const state = await store.load();
+    if (busy) return;
+    busy = 'Открываем библиотеку…';
     render();
-    return state.mode;
+    try { return (await store.load()).mode; }
+    finally {
+      busy = '';
+      render();
+    }
   }
   ui.reload.onclick = () => load().catch(report);
-  render();
   return {ready:load()};
 }

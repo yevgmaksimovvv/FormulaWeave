@@ -5,6 +5,7 @@ import {installHost, wordAndLibrary} from './word.mjs';
 import {checkContrast} from './contrast.mjs';
 import {focusChecks} from './focus.mjs';
 import {libraryDocx} from './docx.mjs';
+import {loading, invalidProfile, concurrentLoad, interruptedImport, noScheduler} from './loading.mjs';
 import {saveCurrent, mixedSources, wordSelection, recoveryChecks} from './recovery.mjs';
 import {encodeLibrary} from '../../src/library/catalog.js';
 import {parseFormula} from '../../src/core/index.js';
@@ -369,3 +370,7 @@ for (const virtual of [false,true]) await freshProfile(profile => run(profile, s
 await freshProfile(profile => run(profile, mixedSources));
 await freshProfile(profile => run(profile, mixedSources, {virtual:true, init:wordSelection}));
 await freshProfile(profile => run(profile, recoveryChecks, {virtual:true}));
+
+for (const check of [loading, invalidProfile, concurrentLoad, interruptedImport, noScheduler]) {
+  await freshProfile(profile => run(profile, check, {virtual:check === invalidProfile}));
+}

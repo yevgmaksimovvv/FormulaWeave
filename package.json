@@ -15,6 +15,7 @@
     "test:docx-ui": "node tests/docx/browser.mjs",
     "test:library": "node --test \"tests/library/*.test.js\"",
     "test:library:ui": "node tests/library/browser.mjs",
+    "measure:library": "node tests/library/measure.mjs",
     "test:core": "node --test \"tests/core/*.test.js\""
   },
   "dependencies": {
