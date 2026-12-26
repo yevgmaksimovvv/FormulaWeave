@@ -149,8 +149,45 @@ namespace FormulaWeave.Word
                 Appearance((object)range, kind), (bool)doc.Saved);
         }
 
+        // Check the original coordinates without relying on selection, which
+        // can fail immediately after a successful InsertXML. A style-only edit
+        // leaves both main-story text and length unchanged.
+        private static bool OriginalIntact(Target target)
+        {
+            dynamic doc = target.Document;
+            if ((int)doc.Content.End != target.Length || Digest((string)doc.Content.Text) != target.Stamp) return false;
+            dynamic range = doc.Range(target.Start, target.End);
+            int count = (int)range.OMaths.Count;
+            if (target.Kind != "equation") return count == 0;
+            if (count != 1) return false;
+            dynamic math = range.OMaths[1].Range;
+            return (int)math.Start == target.Start && (int)math.End == target.End &&
+                EquationXml.Extract((string)math.WordOpenXML) == target.Value;
+        }
+
+        private UserError AfterFailure(Target target, object record, Exception cause)
+        {
+            const string unknown = "Не удалось подтвердить вставку или восстановление исходного содержимого. Проверьте документ в Word.";
+            try
+            {
+                if (!Object.ReferenceEquals((object)app.ActiveDocument, target.Document) ||
+                    !Object.ReferenceEquals((object)app.ActiveWindow, target.Window) ||
+                    (bool)((dynamic)record).IsRecordingCustomRecord)
+                    return new UserError(unknown, cause);
+                // No change means no record of our own. Do not consume the
+                // user's preceding Undo, even if Word changed its Saved flag.
+                if (OriginalIntact(target))
+                    return new UserError("Word не подтвердил вставку. Исходное содержимое осталось на месте.", cause);
+                if (!(bool)((dynamic)target.Document).Undo(1) || !OriginalIntact(target))
+                    return new UserError(unknown, cause);
+                return new UserError("Word не подтвердил вставку. Изменение отменено, исходное содержимое восстановлено.", cause);
+            }
+            catch (Exception error) { return new UserError(unknown, error); }
+        }
+
         public Target Insert(Target target, string package)
         {
+            string expected = EquationXml.ContentKey(EquationXml.Extract(package));
             dynamic undo = app.UndoRecord;
             if ((bool)undo.IsRecordingCustomRecord)
                 throw new UserError("Word уже записывает другое действие. Повторите вставку позже.");
@@ -174,7 +211,8 @@ namespace FormulaWeave.Word
                     result = Capture();
                     if (result.Kind != "equation" || result.Start != target.Start || result.End != end ||
                         !Object.ReferenceEquals(target.Document, result.Document) ||
-                        !Object.ReferenceEquals(target.Window, result.Window))
+                        !Object.ReferenceEquals(target.Window, result.Window) ||
+                        EquationXml.ContentKey(result.Value) != expected)
                         throw new InvalidOperationException();
                 }
                 finally { undo.EndCustomRecord(); }
@@ -182,16 +220,7 @@ namespace FormulaWeave.Word
             }
             catch (Exception cause)
             {
-                // A failed no-op has no record to undo. Never undo somebody else's
-                // previous edit or act on a different document.
-                if (Object.ReferenceEquals((object)app.ActiveDocument, target.Document) &&
-                    !(bool)undo.IsRecordingCustomRecord &&
-                    ((int)doc.Content.End != target.Length || Digest((string)doc.Content.Text) != target.Stamp))
-                {
-                    if (!(bool)doc.Undo(1))
-                        throw new UserError("Word не смог отменить вставку. Проверьте документ.");
-                }
-                throw new UserError("Word не подтвердил вставку формулы. Проверьте выделение и повторите.", cause);
+                throw AfterFailure(target, (object)undo, cause);
             }
         }
     }

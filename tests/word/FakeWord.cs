@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Xml.Linq;
 using FormulaWeave.Word;
@@ -55,7 +56,10 @@ namespace FormulaWeave.Tests
     public sealed class FakeDocument
     {
         public FakeWindow Window;
-        public string Text = "Head | Tail\r", Package, Failure, Before;
+        public string Text = "Head | Tail\r", Package, Failure;
+        private readonly Stack<Action> history = new Stack<Action>();
+        public int HistoryDepth { get { return history.Count; } }
+        public bool RefuseUndo, IgnoreUndo, FailNextCapture;
         public string RunStyle = "reference";
         public FakeFont Font = new FakeFont();
         public int EquationStart = -1, EquationEnd = -1, Writes, Undos;
@@ -65,13 +69,26 @@ namespace FormulaWeave.Tests
         public FakeRange Content { get { return Range(0, Text.Length); } }
         public FakeRange Range(int start, int end) { return new FakeRange(this, start, end); }
 
+        public void Record()
+        {
+            string text = Text, package = Package;
+            int begin = EquationStart, end = EquationEnd;
+            bool saved = Saved;
+            history.Push(delegate {
+                Text = text;
+                Package = package;
+                EquationStart = begin;
+                EquationEnd = end;
+                Saved = saved;
+            });
+        }
+
         public bool Undo(int steps)
         {
-            if (steps != 1 || Before == null) throw new InvalidOperationException();
             Undos++;
-            Text = Before;
-            Package = null;
-            EquationStart = EquationEnd = -1;
+            if (steps != 1 || history.Count == 0) throw new InvalidOperationException();
+            if (RefuseUndo) return false;
+            if (!IgnoreUndo) history.Pop()();
             return true;
         }
     }
@@ -118,6 +135,11 @@ namespace FormulaWeave.Tests
         {
             get
             {
+                if (doc.FailNextCapture)
+                {
+                    doc.FailNextCapture = false;
+                    throw new InvalidOperationException("private document information");
+                }
                 if (OMaths.Count == 1) return doc.Package;
                 XNamespace p = EquationXml.P, w = EquationXml.W;
                 var run = new XElement(w + "r",
@@ -132,6 +154,8 @@ namespace FormulaWeave.Tests
 
         public void Select()
         {
+            if (doc.Failure == "select") throw new InvalidOperationException();
+            if (doc.Failure == "capture") doc.FailNextCapture = true;
             doc.Window.Selection.Range = this;
             doc.Window.Selection.Type = Start == End ? 1 : 2;
         }
@@ -140,11 +164,29 @@ namespace FormulaWeave.Tests
         {
             if (doc.Failure == "before") throw new InvalidOperationException("private document information");
             if (doc.Failure == "dirty-only") { doc.Saved = false; throw new InvalidOperationException(); }
+            if (doc.Failure == "silent-noop") return;
+            if (doc.Failure == "wrong") package = package.Replace(">z+1<", ">q+1<");
+            if (doc.Failure == "wrong-color") package = package.Replace("245BBC", "FF0000");
+            if (doc.Failure == "normalized")
+            {
+                var formatted = XElement.Parse(package);
+                XNamespace m = EquationXml.M, w = EquationXml.W;
+                foreach (var run in formatted.Descendants(m + "r"))
+                {
+                    var props = run.Element(w + "rPr");
+                    if (props == null) run.AddFirst(props = new XElement(w + "rPr"));
+                    props.AddFirst(new XElement(w + "rFonts", new XAttribute(w + "ascii", "Cambria Math")));
+                    var text = run.Element(m + "t");
+                    text.Value = text.Value.Replace('−', '-');
+                }
+                package = formatted.ToString(SaveOptions.DisableFormatting);
+            }
             string xml = EquationXml.Extract(package);
             string body = "[" + String.Concat(XElement.Parse(xml).Descendants(EquationXml.M + "t").Select(t => t.Value)) + "]";
-            doc.Before = doc.Text;
+            string newText = doc.Text.Substring(0, Start) + body + doc.Text.Substring(End);
+            if (doc.Failure != "not-math" || doc.Text != newText) doc.Record();
             doc.Writes++;
-            doc.Text = doc.Text.Substring(0, Start) + body + doc.Text.Substring(End);
+            doc.Text = newText;
             if (doc.Failure != "not-math")
             {
                 doc.Package = package;
@@ -152,6 +194,7 @@ namespace FormulaWeave.Tests
                 doc.EquationEnd = Start + body.Length;
             }
             End = Start;
+            if (doc.Failure == "after") throw new InvalidOperationException("private document information");
         }
     }
 }

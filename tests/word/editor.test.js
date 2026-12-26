@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
 import { installWord } from '../../src/word/index.js';
+import { createSession } from '../../src/ui/session.js';
 import { Channel, omml } from './channel.js';
 
 class Editor {
@@ -13,6 +14,12 @@ class Editor {
   focused = false;
 
   getDraft() { return structuredClone(this.draft); }
+
+  bindDraftContext(revision, context) {
+    if (this.draft.context != null || revision !== this.draft.revision) return false;
+    this.draft.context = context;
+    return true;
+  }
 
   change(properties) {
     this.draft = { ...this.draft, ...properties, revision: this.draft.revision + 1 };
@@ -58,6 +65,54 @@ function open(editor = new Editor()) {
   const controller = installWord(editor, { webview });
   return { editor, webview, controller, apply: editor.buttons.get('word-insert'), read: editor.buttons.get('word-selection') };
 }
+
+test('привязка записанного черновика не меняет дерево, источник и шаги истории', () => {
+  const session = createSession();
+  session.edit('x');
+  const { tree, source } = session.current.draft;
+  const rev = session.revision;
+  assert.equal(session.bindDraftContext(rev - 1, 'word.old'), false);
+  assert.equal(session.bindDraftContext(rev, 'word.1'), true);
+  assert.equal(session.bindDraftContext(rev, 'word.2'), false);
+  assert.equal(session.current.draft.context, 'word.1');
+  assert.equal(session.current.draft.tree, tree);
+  assert.equal(session.current.draft.source, source);
+  assert.equal(session.revision, rev);
+  assert.equal(session.undo(), true);
+  assert.equal(session.current.draft.source, '');
+  assert.equal(session.redo(), true);
+  assert.equal(session.current.draft.context, 'word.1');
+  session.edit('x+2');
+  assert.equal(session.current.draft.context, 'word.1');
+  session.setDraft('z', 'latex');
+  assert.equal(session.current.draft.context, null);
+});
+
+test('после вставки в каретку обычная правка остаётся связанной, новый пример требует подтверждения', async () => {
+  const { editor, controller, webview, apply } = open();
+  webview.select('caret');
+  await controller.ready;
+  editor.edit('x');
+  const insert = apply.click();
+  webview.select('equation', { omml: omml('x') });
+  await insert;
+  assert.ok(editor.getDraft().context);
+  editor.edit('z');
+  const edit = apply.click();
+  assert.equal(webview.sent.length, 3);
+  webview.select('equation', { omml: omml('z') });
+  await edit;
+  editor.setDraft('a+b', 'latex', { context: null });
+  await apply.click();
+  assert.equal(webview.sent.length, 3);
+  assert.equal(apply.textContent, 'Подтвердить замену');
+  const replace = apply.click();
+  assert.equal(webview.sent.length, 4);
+  webview.select('equation', { omml: omml('a+b') });
+  await replace;
+  assert.ok(editor.getDraft().context);
+  controller.dispose();
+});
 
 test('в браузере команд нет, в Word при открытии ничего не записывается', async () => {
   const portable = new Editor();

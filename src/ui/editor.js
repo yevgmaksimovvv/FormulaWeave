@@ -289,6 +289,7 @@ export function createEditor() {
   focus();
   return Object.freeze({
     getDraft,setDraft,setTree,setViewFormat,undo,redo,focus,
+    bindDraftContext:session.bindDraftContext,
     exportFormula:format=>exportDraft(session.current.draft,format),
     onChange(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
     getTarget:transfer.getTarget,setTarget:transfer.setTarget,

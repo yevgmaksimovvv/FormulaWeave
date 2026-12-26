@@ -139,7 +139,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
 
     const warnings = new Set([...target.warnings, ...draft.warnings, ...output.warnings]);
     if (target.kind === 'text') warnings.add('Выделенный текст в Word будет заменён уравнением.');
-    if (target.kind === 'equation' && draft.context !== target.context) {
+    if (target.kind === 'equation' && (!draft.context || draft.context !== target.context)) {
       warnings.add('Черновик открыт отдельно. Будет заменено ранее выбранное уравнение Word.');
     }
     if (warnings.size && (approval?.draft !== draft.revision || approval.target !== target.revision ||
@@ -170,7 +170,12 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
         return;
       }
       // Never replace a draft with the host's normalized representation.
-      target = { kind: result.kind, revision: result.revision, context: draft.context, warnings: imported };
+      const context = draft.context ?? ('word.' + result.revision);
+      if (draft.context == null && !editor.bindDraftContext(draft.revision, context)) {
+        editor.notify('Запись принята Word. Чтобы продолжить правку, получите уравнение из Word.', 'warning');
+        return;
+      }
+      target = { kind: result.kind, revision: result.revision, context, warnings: imported };
       const message = current.kind === 'caret' ? 'Уравнение вставлено в Word.' : 'Замена в Word выполнена.';
       editor.notify([message, ...imported].join(' '), imported.length ? 'warning' : 'success');
     } catch (error) {

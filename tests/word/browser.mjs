@@ -33,7 +33,7 @@ function installChannel() {
   }, true);
 }
 
-async function check(browser, width, height) {
+async function check(browser, width, height, fromCaret = false) {
   const context = await browser.newContext({
     locale: 'ru-RU', offline: true, serviceWorkers: 'block', permissions: [], viewport: { width, height },
   });
@@ -80,6 +80,35 @@ async function check(browser, width, height) {
     async function refresh(fields) {
       await read.click();
       await reply('selection', fields);
+    }
+
+    if (fromCaret) {
+      await reply('selection', { kind: 'caret' });
+      await source.fill('x');
+      await apply.click();
+      await reply('insert', { kind: 'equation', omml: omml('x') });
+      await page.locator('#examples').click();
+      await page.getByRole('button', { name: 'Дробь с корнем', exact: true }).click();
+      assert.equal(await source.inputValue(), original);
+      await apply.click();
+      assert.equal(await apply.innerText(), 'Подтвердить замену');
+      assert.equal(await page.evaluate(() => window.chrome.webview.requests.length), index);
+      await page.locator('#undo').click();
+      assert.equal(await source.inputValue(), 'x');
+      await source.fill('z');
+      await apply.click();
+      const request = await reply('insert', { kind: 'equation', omml: omml('z') });
+      assert.equal(request.omml, omml('z'));
+      assert.equal(request.token, 'test-2');
+      await source.fill('w');
+      await apply.click();
+      await reply('insert', { kind: 'equation', omml: omml('z') });
+      assert.ok(await apply.isDisabled());
+      assert.equal(await source.inputValue(), 'w');
+      assert.match(await notice.innerText(), /проверьте документ/);
+      assert.deepEqual(errors, []);
+      console.log('Word editor: fresh insertion, example confirmation, linked edit, stale result rejected.');
+      return;
     }
 
     const first = await reply('selection', { kind: 'equation', omml: omml(original) });
@@ -165,6 +194,7 @@ const browser = await chromium.launch({ headless: true });
 try {
   await check(browser, 1140, 800);
   await check(browser, 640, 480);
+  await check(browser, 1140, 800, true);
 } finally {
   await browser.close();
 }

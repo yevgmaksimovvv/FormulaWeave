@@ -1,3 +1,5 @@
+import { sameWordEquation } from './verify.js';
+
 const entry = 'https://formulaweave.invalid/index.html';
 const unavailable = 'Связь с Word доступна только в установленной надстройке.';
 const refresh = 'Заново получите выделение из Word.';
@@ -73,6 +75,7 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
     let result;
     try {
       result = decode(data, pending.writing);
+      if (pending.writing && !sameWordEquation(pending.omml, result.omml)) throw new Error(unknown);
     } catch (error) {
       fail(error);
       return;
@@ -99,7 +102,7 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
       const timer = setTimeout(() => {
         if (pending?.id === id) fail(new Error(writing ? unknown + ' ' + refresh : 'Word не ответил вовремя. ' + refresh));
       }, timeoutMs);
-      pending = { id, writing, resolve, reject, timer };
+      pending = { id, writing, omml: payload.omml, resolve, reject, timer };
       if (!publish(writing ? 'inserting' : 'reading', null)) {
         if (pending?.id === id) fail(new Error('Не удалось показать состояние Word. Команда не отправлена.'));
         return;

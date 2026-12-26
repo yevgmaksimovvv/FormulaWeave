@@ -2,6 +2,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWordClient, wordWebView } from '../../src/word/client.js';
 import { Channel, omml } from './channel.js';
+import { sameWordEquation } from '../../src/word/verify.js';
+
+test('ответ с прежним числителем, цветом или отличающейся структурой не подтверждает замену', async () => {
+  const webview = new Channel(), client = createWordClient({ webview });
+  const x = omml('\\frac{x}{5}');
+  const colored = x.replace('<m:r>', '<m:r><w:rPr><w:color w:val="245BBC"/></w:rPr>');
+  const bold = x.replace('<m:r>', '<m:r><m:rPr><m:sty m:val="b"/></m:rPr>');
+  for (const [sent, received] of [
+    [omml('\\frac{z}{5}'), x], [colored, x], [x, colored], [bold, x],
+    [omml('\\frac{1}{23}'), omml('\\frac{12}{3}')], [omml('y^2'), omml('y_2')],
+    [omml('\\overline{x}'), omml('\\underline{x}')],
+  ]) {
+    const read = client.selection();
+    webview.select('equation', { omml: x });
+    const { revision } = await read;
+    const write = client.insert({ revision, omml: sent });
+    webview.select('equation', { omml: received });
+    await assert.rejects(write, /проверьте документ/);
+    assert.equal(client.state.status, 'error');
+    await assert.rejects(client.insert({ revision, omml: sent }), /Заново/);
+  }
+  const split = omml('x-2');
+  const natural = split.replace(/<m:r>.*<\/m:r>/,
+    '<m:r><w:rPr><w:rFonts w:ascii="Cambria Math"/></w:rPr><m:t>x-2</m:t></m:r>');
+  assert.equal(sameWordEquation(split, natural), true);
+  assert.equal(sameWordEquation(colored, colored.replace('245BBC', '245bbc')), true);
+  assert.equal(sameWordEquation(x, '<broken'), false);
+  client.dispose();
+});
 
 test('мост запускается только в главном окне локальной надстройки', () => {
   const page = { chrome: { webview: new Channel() }, location: {} };

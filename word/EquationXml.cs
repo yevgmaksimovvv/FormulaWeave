@@ -8,7 +8,7 @@ using System.Xml.Linq;
 namespace FormulaWeave.Word
 {
     // Do not pass an editor-supplied package or arbitrary Word XML to InsertXML.
-    internal static class EquationXml
+    internal static partial class EquationXml
     {
         internal const int Limit = 256 * 1024;
         internal static readonly XNamespace M = "http://schemas.openxmlformats.org/officeDocument/2006/math";

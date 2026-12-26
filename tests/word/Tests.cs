@@ -203,6 +203,105 @@ namespace FormulaWeave.Tests
             }
         }
 
+        private static Dictionary<string, object> Replace(Bridge editor, object token, string xml, bool ok)
+        {
+            return Request(editor, new { id = "replace", action = "insert", token = token, omml = xml }, ok);
+        }
+
+        private static void VerifyWrites()
+        {
+            const string color = "<w:rPr><w:color w:val=\"245BBC\"/></w:rPr>";
+            const string bold = "<m:rPr><m:sty m:val=\"b\"/></m:rPr>";
+            string plain = Fraction("x");
+            string colored = plain.Replace("<m:r>", "<m:r>" + color);
+            Check(EquationXml.ContentKey(plain) != EquationXml.ContentKey(colored), "same text, different color");
+            Check(EquationXml.ContentKey(plain) != EquationXml.ContentKey(plain.Replace("<m:r>", "<m:r>" + bold)),
+                "same text, different weight");
+            Check(EquationXml.ContentKey(colored) == EquationXml.ContentKey(colored.Replace("245BBC", "245bbc")),
+                "case-insensitive RGB");
+            string split = Wrap(Run("x") + Run("−") + Run("5"));
+            string merged = Wrap("<m:r><w:rPr><w:rFonts w:ascii=\"Cambria Math\"/></w:rPr><m:t>x-5</m:t></m:r>");
+            Check(EquationXml.ContentKey(split) == EquationXml.ContentKey(merged), "run merging and minus normalization");
+            string f = Wrap("<m:f><m:num>" + Run("1") + "</m:num><m:den>" + Run("23") + "</m:den></m:f>");
+            string g = Wrap("<m:f><m:num>" + Run("12") + "</m:num><m:den>" + Run("3") + "</m:den></m:f>");
+            Check(EquationXml.ContentKey(f) != EquationXml.ContentKey(g), "same flattened text, different arguments");
+            Check(EquationXml.ContentKey(f) != EquationXml.ContentKey(f.Replace("<m:f>",
+                "<m:f><m:fPr><m:type m:val=\"noBar\"/></m:fPr>")), "same text and arguments, different fraction");
+            string bar = Wrap("<m:bar><m:e>" + Run("u") + "</m:e></m:bar>");
+            string under = bar.Replace("<m:bar>", "<m:bar><m:barPr><m:pos m:val=\"bot\"/></m:barPr>");
+            Check(EquationXml.ContentKey(under) == EquationXml.ContentKey(bar), "Word default underbar");
+            Check(EquationXml.ContentKey(under) == EquationXml.ContentKey(under.Replace(" m:val=\"bot\"", "")),
+                "Word empty position is underbar");
+            Check(EquationXml.ContentKey(under) != EquationXml.ContentKey(under.Replace("\"bot\"", "\"top\"")),
+                "overbar is different");
+
+            foreach (string failure in new[] { "wrong-color", "silent-noop", "not-math" })
+            {
+                var word = new FakeWord();
+                var doc = word.ActiveDocument;
+                var editor = new Bridge(new WordSession(word));
+                var first = Insert(editor, Selection(editor, "caret")["token"], true);
+                string original = doc.Package, content = doc.Text;
+                doc.Failure = failure;
+                Replace(editor, first["token"], colored, false);
+                Check(doc.Text == content && doc.Package == original, "preserve equation when color did not match");
+                Check(doc.Undos == (failure == "wrong-color" ? 1 : 0), "undo only a proven style change");
+                Check(doc.HistoryDepth == 1 && doc.Undo(1) && doc.Package == null, "preserve older undo entry");
+            }
+            {
+                var word = new FakeWord();
+                var editor = new Bridge(new WordSession(word));
+                var before = Replace(editor, Selection(editor, "caret")["token"], f, true);
+                word.ActiveDocument.Failure = "silent-noop";
+                Replace(editor, before["token"], g, false);
+                Check(word.ActiveDocument.Undos == 0, "no-op with restructured arguments preserves previous undo");
+                Check(word.ActiveDocument.Undo(1) && word.ActiveDocument.Package == null, "previous action available");
+            }
+            foreach (string failure in new[] { "after", "select", "capture", "not-math", "wrong", "silent-noop", "before" })
+            foreach (string style in new[] { "", color, bold, bold + color })
+            {
+                var word = new FakeWord();
+                var doc = word.ActiveDocument;
+                var editor = new Bridge(new WordSession(word));
+                var initial = Insert(editor, Selection(editor, "caret")["token"], true);
+                string oldText = doc.Text, oldXml = doc.Package;
+                int oldStart = doc.EquationStart, oldEnd = doc.EquationEnd;
+                doc.Failure = failure;
+                bool skip = failure == "silent-noop" || failure == "before";
+                bool stale = failure == "not-math" || failure == "wrong";
+                string xml = Fraction(stale || style == "" ? "z" : "x").Replace("<m:r>", "<m:r>" + style);
+                var error = Replace(editor, initial["token"], xml, false);
+                Check(!((string)error["error"]).Contains("повторите"), "no blind retry");
+                Check(doc.Text == oldText && doc.Package == oldXml && doc.EquationStart == oldStart &&
+                    doc.EquationEnd == oldEnd, "restore native equation after " + failure);
+                Check(doc.Undos == (skip ? 0 : 1) && doc.HistoryDepth == 1, "preserve preceding undo after " + failure);
+                Check(doc.Undo(1) && doc.Text == "Head | Tail\r" && doc.Package == null, "previous action still undoable");
+            }
+            foreach (bool refused in new[] { true, false })
+            {
+                var word = new FakeWord();
+                var doc = word.ActiveDocument;
+                var editor = new Bridge(new WordSession(word));
+                var before = Insert(editor, Selection(editor, "caret")["token"], true);
+                doc.RefuseUndo = refused;
+                doc.IgnoreUndo = !refused;
+                doc.Failure = "select";
+                var failed = Insert(editor, before["token"], false, false, "z");
+                Check(doc.Undos == 1 && ((string)failed["error"]).Contains("Проверьте документ"),
+                    "undo unavailable or returned success without restoring original");
+            }
+            {
+                var word = new FakeWord();
+                var editor = new Bridge(new WordSession(word));
+                var first = Insert(editor, Selection(editor, "caret")["token"], true);
+                word.ActiveDocument.Failure = "normalized";
+                string styled = Fraction("x").Replace("<m:r>", "<m:r>" + bold + color);
+                var actual = Replace(editor, first["token"], styled, true);
+                Check(((string)actual["omml"]).Contains("Cambria Math") && ((string)actual["omml"]).Contains("245BBC"),
+                    "successful style-only edit with natural Word properties");
+            }
+        }
+
         private static void Offline()
         {
             string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test-web");
@@ -267,6 +366,7 @@ namespace FormulaWeave.Tests
                 }
                 Xml();
                 Session();
+                VerifyWrites();
                 Offline();
                 Ribbon();
                 Console.WriteLine("OK: {0} checks. No Word, registry writes or WebView startup.", checks);
