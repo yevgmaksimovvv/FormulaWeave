@@ -301,26 +301,43 @@ namespace FormulaWeave.Word
             return ordered;
         }
 
-        internal void Verify()
+        private object CheckedCharacter(object span)
         {
-            dynamic current = range;
+            dynamic current = span;
             BatchRules.Require((int)current.Start == Start && (int)current.End == End &&
-                (string)current.Text == original && BatchState.Safe(range) &&
-                BatchState.Appearance(range) == Appearance && (int)current.Characters.Count == 1 &&
-                (string)current.Characters[1].Text == original, BatchRules.Stale);
+                (string)current.Text == original && BatchState.Safe(span) &&
+                BatchState.Appearance(span) == Appearance && (int)current.Characters.Count == 1, BatchRules.Stale);
+            dynamic character = current.Characters[1];
+            BatchRules.Require((int)character.Start == Start && (int)character.End == End &&
+                (string)character.Text == original && BatchState.Safe((object)character), BatchRules.Stale);
+            return character;
         }
 
-        internal void Replace(object document, string text, Action beginWrite)
+        internal void Verify() { CheckedCharacter(range); }
+
+        private object CurrentSpan(object equation)
         {
-            Verify();
-            dynamic character = ((dynamic)range).Characters[1];
-            beginWrite();
-            character.Text = text;
-            // Reacquire the argument rather than reading an old Range, which
-            // may have collapsed or changed width after the native setter.
-            object current = ((dynamic)document).OMaths[slot.Ordinal];
+            object current = equation;
             foreach (var step in slot.Path) current = Argument(current, step);
-            BatchRules.Require(Matches((string)((dynamic)current).Range.Text, text), BatchRules.Inconsistent);
+            return ((dynamic)current).Range;
+        }
+
+        internal void Replace(object document, string text, BatchProof proof, BatchWrite write)
+        {
+            var equation = proof.Equation(slot.Ordinal);
+            object character = null;
+            write(delegate {
+                object current = equation.Check(document);
+                character = CheckedCharacter(CurrentSpan(current));
+            }, () => ((dynamic)character).Text = text);
+            // A Word Range can collapse after a setter. Resolve the same
+            // structural path again, including its newly displayed width.
+            dynamic changed = CurrentSpan((object)((dynamic)document).OMaths[slot.Ordinal]);
+            string actual = (string)changed.Text;
+            int end = (int)changed.End;
+            BatchRules.Require((int)changed.Start == Start && end > Start && Matches(actual, text) &&
+                (int)changed.Characters.Count == 1 && BatchState.Safe((object)changed), BatchRules.Inconsistent);
+            equation.Replaced(document, End, end, original, actual);
         }
     }
 }

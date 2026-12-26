@@ -104,7 +104,7 @@ namespace FormulaWeave.Word
         }
 
         private void Record(BatchState before, BatchProof proof, string title,
-            Action<Action> run, Action<BatchState> verify)
+            Action<BatchWrite> run, Action<BatchState> verify)
         {
             CheckWindow();
             var group = new WordRecord((object)((dynamic)application).UndoRecord, title);
@@ -114,15 +114,19 @@ namespace FormulaWeave.Word
                 group.RequireOwned();
                 BatchRules.Require(invocation == generation && active(), BatchRules.Stale);
             };
-            Action beginWrite = delegate {
+            BatchWrite write = delegate(Action validate, Action change) {
                 current();
                 if (!group.Attempted)
                 {
                     proof.Check();
                     current();
-                    invalidateEditor();
                 }
+                validate();
+                current();
+                if (!group.Attempted) invalidateEditor();
                 group.BeforeWrite();
+                change();
+                current();
             };
             try
             {
@@ -130,7 +134,7 @@ namespace FormulaWeave.Word
                 string hash = null;
                 group.Execute(delegate {
                     current();
-                    run(beginWrite);
+                    run(write);
                     current();
                     dynamic content = ((dynamic)document).Content;
                     length = (int)content.End;
@@ -164,8 +168,8 @@ namespace FormulaWeave.Word
             var ranges = BatchRange.Resolve(document, before, plan, ReadXml);
             var proof = Prove(before, plan, ranges);
             BatchRules.Require(proof.Signature == plan.NativeSignature, BatchRules.Stale);
-            Record(before, proof, "FormulaWeave — замена обозначений", delegate(Action beginWrite) {
-                foreach (var range in ranges) range.Replace(document, plan.Text, beginWrite);
+            Record(before, proof, "FormulaWeave — замена обозначений", delegate(BatchWrite write) {
+                foreach (var range in ranges) range.Replace(document, plan.Text, proof, write);
             }, delegate(BatchState result) {
                 BatchRules.Require(result.Source.Stamp == before.Source.Expected, BatchRules.Inconsistent);
             });
@@ -199,16 +203,15 @@ namespace FormulaWeave.Word
             string added = position < 0 ? null : (reference == null ? "FWEqu" : "FWRef") + BatchRules.Ticket();
             string bookmark = reference == null ? null : reference.Name;
             var proof = new BatchProof(document, window, before, action, equations);
-            Record(before, proof, "FormulaWeave — номера и ссылки", delegate(Action beginWrite) {
-                if (added != null) NumberBook.Add(document, position, display, added, bookmark, beginWrite);
-                before.Numbers.Update(document, position, added != null && bookmark == null, beginWrite,
-                    reference == null ? null : added, bookmark);
+            var mutation = new NumberBook.Mutation(document, before, proof, position, display, added, bookmark);
+            Record(before, proof, "FormulaWeave — номера и ссылки", delegate(BatchWrite write) {
+                mutation.Run(write);
                 BatchRules.Require(BatchRules.Hash((string)((dynamic)document).Content.Text) == expected, NumberBook.Invalid);
             }, delegate(BatchState result) {
                 BatchRules.Require(result.Numbers != null && result.Numbers.Stale == 0 &&
                     result.TextHash == expected && NumberBook.FieldStamp(document, result.Numbers) == foreign &&
                     before.Source.SameLayout(result.Source, display ? before.Selected.Paragraph : 0), NumberBook.Invalid);
-                before.Numbers.CheckSuccessor(result.Numbers, added, bookmark);
+                mutation.CheckSuccessor(result.Numbers);
             });
             return true;
         }

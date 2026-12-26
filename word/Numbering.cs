@@ -9,12 +9,21 @@ namespace FormulaWeave.Word
 {
     internal sealed class NumberMark
     {
-        internal string Name, Target, Current, Expected, Appearance;
+        internal string Name, Target, Current, Expected, Appearance, Instruction, Prefix;
         internal int Start, End, Ordinal;
         internal bool IsReference { get { return Target != null; } }
+
+        internal NumberMark Copy() { return (NumberMark)MemberwiseClone(); }
+
+        internal bool Matches(NumberMark other)
+        {
+            return Name == other.Name && Start == other.Start && End == other.End && Prefix == other.Prefix &&
+                Instruction == other.Instruction && Target == other.Target && Current == other.Current &&
+                Appearance == other.Appearance;
+        }
     }
 
-    internal sealed class NumberBook
+    internal sealed partial class NumberBook
     {
         internal const string Invalid = "Проверьте поля и закладки FormulaWeave. Номер или ссылка изменены, защищены или потеряли цель.";
         internal const string Duplicate = "В абзаце уже есть номер, поле или ещё одна формула. Выберите отдельную ненумерованную формулу.";
@@ -97,25 +106,41 @@ namespace FormulaWeave.Word
         private static NumberMark ReadMark(object document, string name, out object fieldObject)
         {
             dynamic doc = document;
-            dynamic scope = doc.Bookmarks[name].Range;
-            BatchRules.Require((int)scope.StoryType == 1 && (int)scope.Fields.Count == 1 &&
-                (int)scope.ContentControls.Count == 0 && !(bool)scope.Information[46] &&
-                (int)scope.Revisions.Count == 0 && (int)scope.Comments.Count == 0, Invalid);
+            BatchRules.Require(OwnName(name) && (bool)doc.Bookmarks.Exists(name), Invalid);
+            return ReadField(document, name, (object)doc.Bookmarks[name].Range, out fieldObject);
+        }
+
+        private static bool Accessible(object value)
+        {
+            dynamic span = value;
+            return (int)span.StoryType == 1 && (int)span.ContentControls.Count == 0 &&
+                !(bool)span.Information[46] && (int)span.Revisions.Count == 0 && (int)span.Comments.Count == 0 &&
+                (int)span.InlineShapes.Count == 0 && (int)span.OMaths.Count == 0;
+        }
+
+        private static NumberMark ReadField(object document, string name, object value, out object fieldObject)
+        {
+            dynamic doc = document, scope = value;
+            BatchRules.Require(Accessible(value) && (int)scope.Fields.Count == 1, Invalid);
             dynamic field = scope.Fields[1];
             fieldObject = field;
             dynamic code = field.Code;
             dynamic result = field.Result;
             int start = (int)code.Start - 1, end = (int)result.End + 1;
+            string instruction = (string)code.Text, digits = (string)result.Text ?? "";
+            string target = VerifyCode(name, instruction, (int)field.Type);
             BatchRules.Require(!(bool)field.Locked && (int)scope.Start == start && (int)scope.End == end &&
+                Accessible((object)code) && Accessible((object)result) &&
                 (int)code.Fields.Count == 0 && (int)result.Fields.Count == 0 &&
-                (int)result.Font.Hidden == 0 && (int)result.InlineShapes.Count == 0 &&
-                (int)code.OMaths.Count == 0 && start >= 2 && end < (int)doc.Content.End &&
+                (int)code.End == start + 1 + instruction.Length && (int)result.Start == (int)code.End + 1 &&
+                (int)result.Start + digits.Length == end - 1 && Regex.IsMatch(digits, @"\A[0-9]{0,6}\z") &&
+                (int)result.Font.Hidden == 0 && start >= 2 && end < (int)doc.Content.End &&
                 (string)doc.Range(end, end + 1).Text == ")", Invalid);
-            string target = VerifyCode(name, (string)code.Text, (int)field.Type);
             string prefix = (string)doc.Range(start - 2, start).Text;
             BatchRules.Require(prefix == " (" || (target == null && prefix == "\r("), Invalid);
             return new NumberMark {
-                Name = name, Target = target, Start = start, End = end, Current = (string)result.Text,
+                Name = name, Target = target, Start = start, End = end, Current = digits,
+                Prefix = prefix, Instruction = instruction,
                 Appearance = BatchState.Appearance((object)result)
             };
         }
@@ -126,9 +151,7 @@ namespace FormulaWeave.Word
             {
                 object field;
                 var current = ReadMark(document, prior.Name, out field);
-                BatchRules.Require(prior.Start == current.Start && prior.End == current.End &&
-                    prior.Target == current.Target && prior.Current == current.Current &&
-                    prior.Appearance == current.Appearance, Invalid);
+                BatchRules.Require(prior.Matches(current), Invalid);
             }
         }
 
@@ -220,112 +243,6 @@ namespace FormulaWeave.Word
                 future.Remove(offset, edit.Item2.Length).Insert(offset, edit.Item3);
             }
             return BatchRules.Hash(future.ToString());
-        }
-
-        internal void CheckSuccessor(NumberBook next, string added, string target)
-        {
-            BatchRules.Require(next.marks.Length == marks.Length + (added == null ? 0 : 1), Invalid);
-            foreach (var mark in marks)
-                BatchRules.Require(next.marks.Any(n => n.Name == mark.Name && n.Ordinal == mark.Ordinal &&
-                    n.Target == mark.Target), Invalid);
-            if (added != null)
-                BatchRules.Require(next.marks.Any(n => n.Name == added && n.Target == target), Invalid);
-        }
-
-        internal void Update(object document, int position, bool sequence, Action checkpoint,
-            string newReference = null, string target = null)
-        {
-            var expected = OrderedValues(position, sequence);
-            // Fields.Update would evaluate unrelated content. Reacquire by
-            // bookmark after each update, since a two-digit number shifts CPs.
-            foreach (var mark in marks.OrderBy(m => m.IsReference).ThenBy(m => m.Start))
-            {
-                string wanted = expected[mark.Target ?? mark.Name];
-                if (mark.Current == wanted) continue;
-                object field;
-                var current = ReadMark(document, mark.Name, out field);
-                BatchRules.Require(current.Target == mark.Target && current.Current == mark.Current, Invalid);
-                dynamic selected = field;
-                checkpoint();
-                selected.Update();
-                BatchRules.Require((string)selected.Result.Text == wanted, Invalid);
-            }
-            if (newReference == null) return;
-            // Word computes a newly inserted REF immediately. If its SEQ
-            // was stale, resolve the same bookmark again after updating SEQ.
-            object added;
-            var link = ReadMark(document, newReference, out added);
-            BatchRules.Require(link.Target == target && expected.ContainsKey(target), Invalid);
-            if (link.Current != expected[target])
-            {
-                checkpoint();
-                ((dynamic)added).Update();
-                BatchRules.Require((string)((dynamic)added).Result.Text == expected[target], Invalid);
-            }
-        }
-
-        internal static void Add(object document, int position, bool display, string name, string target, Action checkpoint)
-        {
-            dynamic doc = document;
-            BatchRules.Require(OwnName(name) && !(bool)doc.Bookmarks.Exists(name) &&
-                (target == null || (OwnName(target) && (bool)doc.Bookmarks.Exists(target))), Invalid);
-            if (display)
-            {
-                // Inserting even a tab in the display paragraph converts
-                // OfficeMath to inline. Create a paragraph after its own mark.
-                dynamic paragraph = doc.Range(position, position).Paragraphs[1].Range;
-                BatchRules.Require((int)paragraph.End == position + 1, Invalid);
-                checkpoint();
-                paragraph.InsertParagraphAfter();
-                int at = position + 1;
-                BatchRules.Require((string)doc.Range(position, at + 1).Text == "\r\r", Invalid);
-                dynamic blank = doc.Range(at, at);
-                checkpoint();
-                blank.InsertBefore("()");
-                dynamic label = doc.Range(at, at + 2);
-                checkpoint();
-                label.Style = -1; // wdStyleNormal, independent of the next heading
-                checkpoint();
-                label.ParagraphFormat.Reset();
-                checkpoint();
-                label.Font.Reset();
-                checkpoint();
-                label.ParagraphFormat.Alignment = 2;
-                checkpoint();
-                label.ParagraphFormat.KeepWithNext = 0;
-                checkpoint();
-                label.ParagraphFormat.KeepTogether = -1;
-                checkpoint();
-                label.ParagraphFormat.PageBreakBefore = 0;
-                checkpoint();
-                doc.Range(position, position).ParagraphFormat.KeepWithNext = -1;
-                BatchRules.Require((int)label.ListFormat.ListType == 0 && (int)label.Font.Hidden == 0 &&
-                    (int)label.Paragraphs[1].OutlineLevel == 10, Invalid);
-            }
-            else
-            {
-                dynamic point = doc.Range(position, position);
-                BatchRules.Require((int)point.Start == position && (int)point.End == position &&
-                    BatchState.Safe((object)point), BatchRules.Restricted);
-                checkpoint();
-                point.InsertXML(SuffixPackage);
-            }
-            int cp = position + 2;
-            BatchRules.Require((string)doc.Range(cp - 1, cp + 1).Text == "()" &&
-                (int)doc.Range(cp, cp).OMaths.Count == 0, Invalid);
-            string instruction = target == null ? Sequence : "REF " + target + " \\h";
-            dynamic insertion = doc.Range(cp, cp);
-            checkpoint();
-            dynamic field = doc.Fields.Add(insertion, -1, instruction, false);
-            BatchRules.Require(VerifyCode(name, (string)field.Code.Text, (int)field.Type) == target &&
-                (int)field.Code.Start - 1 == cp && !(bool)field.Locked, Invalid);
-            checkpoint();
-            field.Update();
-            int left = (int)field.Code.Start - 1, right = (int)field.Result.End + 1;
-            BatchRules.Require(left == cp && right > left, Invalid);
-            dynamic scope = doc.Range(left, right);
-            checkpoint();
-            doc.Bookmarks.Add(name, scope);
         }
     }
 }

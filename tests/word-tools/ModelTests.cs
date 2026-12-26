@@ -73,6 +73,9 @@ namespace FormulaWeave.Word
 
             TestBook();
             TestFields();
+            TestSymbols();
+            TestNumberWrites();
+            TestDisplayWrites();
             TestContext();
             TestHistory();
             TestPrintedNumbers();
