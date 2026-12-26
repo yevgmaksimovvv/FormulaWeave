@@ -4,8 +4,8 @@ using System.Windows.Forms;
 
 namespace FormulaWeave.Word
 {
-    // Показывается только при отказе после перехвата команды. Обычная вставка,
-    // копирование текста и успешный обмен не открывают дополнительных окон.
+    // Показывается при отказе или восстановлении потенциально спорного
+    // оформления. Обычный обмен не открывает дополнительных окон.
     internal sealed class DocsNotice : Form
     {
         protected override bool ShowWithoutActivation { get { return true; } }

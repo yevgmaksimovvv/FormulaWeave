@@ -64,7 +64,8 @@ test('Обычная дробь из Word передаётся одной стр
 test('При риске потерять стиль или структуру ответ не содержит текст формулы', () => {
   const channel = connected();
   for (const [source, reason] of [[omml('\\mathbf{w}'), 'style'], [omml('\\begin{matrix}m&1\\\\5&v\\end{matrix}'), 'matrix'],
-    [omml('\\hat{t}'), 'review'], ['<!DOCTYPE x><x>private</x>', 'invalid'], ['x'.repeat(131073), 'invalid']]) {
+    [omml('\\check{t}'), 'review'], [omml('\\binom{p}{q}'), 'binomial'], [omml('\\mathrm{g}'), 'style'],
+    ['<!DOCTYPE x><x>private</x>', 'invalid'], ['x'.repeat(131073), 'invalid']]) {
     channel.reply({ kind: 'copy', token, omml: source }, id);
     assert.deepEqual(channel.sent.pop(), { id, token, kind: 'decline', value: reason });
   }

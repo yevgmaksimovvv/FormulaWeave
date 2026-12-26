@@ -1,3 +1,5 @@
+import { docsFences, docsFunctions, docsMarks, docsOperators, docsSigns } from './vocabulary.js';
+
 // Этот формат доступен только на чтение. Никакие строки из него не
 // передаются в интерпретатор команд, разметку или сообщения пользователю.
 export const DOCS_MIME = 'application/x-vnd.google-docs-document-slice-clip+wrapped';
@@ -83,25 +85,54 @@ function commandsFor(spacers, styles) {
 const symbol = (value, kind = 'identifier') => ({ type: 'symbol', kind, value });
 const empty = () => ({ type: 'row', children: [] });
 const script = (base, sub, sup) => ({ type: 'script', base, sub, sup, position: 'side' });
-const letters = new Map([['\\alpha', 'α'], ['\\beta', 'β'], ['\\gamma', 'γ'], ['\\theta', 'θ']]);
+const fence = (pair, body) => ({ type: 'fence', left: pair[0], right: pair[1], body });
+const fn = name => ({ type: 'function', name, body: empty() });
+const parts = node => node.type === 'row' ? node.children : [node];
 
 function leaf(command) {
-  if (letters.has(command)) return symbol(letters.get(command));
-  if (command === '\\leq') return symbol('≤', 'operator');
-  if (command === '\\sin' || command === '\\log') {
-    return { type: 'function', name: symbol(command === '\\sin' ? 'sin' : 'log'), body: empty() };
-  }
+  const sign = docsSigns.get(command);
+  if (sign) return symbol(sign, /^\p{L}$/u.test(sign) ? 'identifier' : 'operator');
+  if (docsFunctions.has(command)) return fn(symbol(command.slice(1)));
   throw new ClipboardError('В формуле есть незнакомый знак Google Документов. Откройте копию DOCX.');
 }
 
 const arity = new Map([
   ['\\frac', 2], ['\\sqrt', 1], ['\\rootof', 2], ['\\subscript', 2],
-  ['\\superscript', 2], ['\\subsuperscript', 3], ['\\sumab', 2], ['\\intab', 2],
+  ['\\superscript', 2], ['\\subsuperscript', 3], ['\\limab', 2], ['\\mina', 1], ['\\maxa', 1],
+  ['\\binomab', 2], ['\\boldsymbol', 1], ['\\text', 1],
+  ...[...docsOperators.keys()].map(command => [command, 2]),
+  ...[...docsFences.keys(), ...docsMarks.keys()].map(command => [command, 1]),
 ]);
 
-function operation(command, [a, b, c]) {
+function operation(command, [a, b, c], warn) {
+  if (docsFences.has(command)) return fence(docsFences.get(command), a);
+  if (docsMarks.has(command)) {
+    return { type: 'accent', mark: docsMarks.get(command), position: command === '\\underline' ? 'under' : 'over', body: a };
+  }
+  // Границы тела оператора в данных отсутствуют. Оставляем соседние
+  // выражения за знаком, а отсутствующие пределы явно помечаем null.
+  if (docsOperators.has(command)) {
+    const operator = docsOperators.get(command);
+    const position = operator === '∫' || operator === '∮' ? 'side' : 'limits';
+    return { type: 'nary', operator, position, sub: a, sup: b, body: empty() };
+  }
   switch (command) {
     case '\\frac': return { type: 'fraction', numerator: a, denominator: b, bar: 'bar' };
+    case '\\binomab':
+      warn?.('По команде Google Документов восстановлен биномиальный коэффициент. Проверьте скобки и отсутствие дробной черты.');
+      return fence('()', { type: 'fraction', numerator: a, denominator: b, bar: 'noBar' });
+    case '\\boldsymbol':
+      warn?.('Восстановлено жирное начертание из Google Документов. Сверьте его с оригиналом.');
+      return { type: 'style', body: a, variant: 'bold-italic', color: null };
+    case '\\limab': {
+      const sub = { type: 'row', children: [...parts(a), symbol('→', 'operator'), ...parts(b)] };
+      return fn({ type: 'script', base: symbol('lim'), sub, sup: null, position: 'limits' });
+    }
+    case '\\mina':
+    case '\\maxa': {
+      const base = symbol(command === '\\mina' ? 'min' : 'max');
+      return fn(a ? { type: 'script', base, sub: a, sup: null, position: 'limits' } : base);
+    }
     case '\\sqrt': return { type: 'root', body: a, degree: null };
     case '\\rootof': return { type: 'root', body: b, degree: a };
     case '\\subscript':
@@ -112,23 +143,19 @@ function operation(command, [a, b, c]) {
       if (a.type === 'function' && a.name.type === 'symbol') return { ...a, name: script(a.name, sub, sup) };
       return script(a, sub, sup);
     }
-    // Следующее слагаемое в полученных данных находится вне знака суммы
-    // или интеграла. Не угадываем границу его аргумента.
-    case '\\sumab': return { type: 'nary', operator: '∑', sub: a, sup: b, body: empty(), position: 'limits' };
-    case '\\intab': return { type: 'nary', operator: '∫', sub: a, sup: b, body: empty(), position: 'side' };
     default: throw new ClipboardError('Неизвестная конструкция Google Документов. Откройте копию DOCX.');
   }
 }
 
 // Индексом служит номер кодовой единицы UTF-16. Конец массива стилей может
 // не содержать завершающие null. У каждого узла и листа должна быть команда.
-export function decodeEquation(spacers, styles) {
+export function decodeEquation(spacers, styles, warn) {
   requireValid(typeof spacers === 'string' && spacers.length <= MAX_SPACERS);
-  return decodeCommands(spacers, commandsFor(spacers, styles));
+  return decodeCommands(spacers, commandsFor(spacers, styles), warn);
 }
 
 // Надстройка передаёт только пары «позиция — команда» прошедшей отбор формулы.
-export function decodeCommands(spacers, commands) {
+export function decodeCommands(spacers, commands, warn) {
   requireValid(typeof spacers === 'string' && spacers.length <= MAX_SPACERS);
   requireValid(spacers.startsWith(OPEN) && spacers.endsWith(CLOSE));
   requireValid(commands instanceof Map && commands.size <= MAX_COMMANDS);
@@ -138,21 +165,32 @@ export function decodeCommands(spacers, commands) {
   }
   let i = 1;
 
-  function sequence(stop, depth) {
+  function sequence(stop, depth, optional = false) {
     requireValid(depth <= MAX_DEPTH);
+    if (optional && spacers[i] === stop) { i++; return null; }
     const children = [];
-    let parentheses = 0;
+    const brackets = [];
     while (i < spacers.length && spacers[i] !== stop) {
       const marker = spacers[i];
       if (marker === START) {
         const command = commands.get(i++);
         const count = arity.get(command);
         if (!count) throw new ClipboardError('Неизвестная конструкция Google Документов. Откройте копию DOCX.');
-        const args = [];
-        for (let j = 0; j < count; j++) {
-          args.push(sequence(j === count - 1 ? END : SEP, depth + 1));
+        if (command === '\\text') {
+          const end = spacers.indexOf(END, i);
+          requireValid(end > i && depth < MAX_DEPTH);
+          const value = spacers.slice(i, end);
+          requireValid(value.trim() && /^[\p{L}0-9 ]+$/u.test(value));
+          children.push({ type: 'text', value });
+          i = end + 1;
+          continue;
         }
-        children.push(operation(command, args));
+        const args = [];
+        const bounds = docsOperators.has(command) || command === '\\mina' || command === '\\maxa';
+        for (let j = 0; j < count; j++) {
+          args.push(sequence(j === count - 1 ? END : SEP, depth + 1, bounds));
+        }
+        children.push(operation(command, args, warn));
       } else if (marker === LEAF) {
         children.push(leaf(commands.get(i++)));
       } else if (/[0-9]/.test(marker)) {
@@ -165,14 +203,22 @@ export function decodeCommands(spacers, commands) {
         if (/^\p{L}$/u.test(ch)) {
           children.push(symbol(ch));
         } else {
-          requireValid('+-−=()'.includes(ch));
-          if (ch === '(') parentheses++;
-          if (ch === ')') requireValid(--parentheses >= 0);
+          requireValid("+-−=()|',<>".includes(ch));
+          if (ch === '(') brackets.push(')');
+          if (ch === ')') requireValid(brackets.pop() === ')');
+          if (ch === '|') {
+            if (brackets.at(-1) === '|') brackets.pop();
+            else brackets.push('|');
+          }
+          if (ch === "'" || ch === '<' || ch === '>') {
+            requireValid(children.length && !"+-−=(,<>".includes(spacers[i - 2]));
+            if (ch !== "'") requireValid(i < spacers.length && ![stop, CLOSE, END, SEP, ')', ',', '=', '>', '<'].includes(spacers[i]));
+          }
           children.push(symbol(ch === '-' ? '−' : ch, 'operator'));
         }
       }
     }
-    requireValid(children.length > 0 && parentheses === 0 && spacers[i] === stop);
+    requireValid(children.length > 0 && brackets.length === 0 && spacers[i] === stop);
     i++;
     return children.length === 1 ? children[0] : { type: 'row', children };
   }
@@ -182,7 +228,7 @@ export function decodeCommands(spacers, commands) {
   return tree;
 }
 
-export function readDocsTree(payload) {
+export function readDocsTree(payload, warn) {
   const part = readSlice(payload);
   requireValid(Object.hasOwn(part, 'dsl_spacers') && typeof part.dsl_spacers === 'string');
   const spacers = part.dsl_spacers;
@@ -201,5 +247,5 @@ export function readDocsTree(payload) {
     styles = slice.stsl_styles;
   }
   requireValid(styles !== undefined);
-  return decodeEquation(spacers, styles);
+  return decodeEquation(spacers, styles, warn);
 }

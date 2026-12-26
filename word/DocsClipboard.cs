@@ -55,7 +55,7 @@ namespace FormulaWeave.Word
 
         public bool Write(uint sequence, string formula, Func<bool> current)
         {
-            if (sequence == 0 || !DocsExchange.SafeLatex(formula)) return false;
+            if (sequence == 0 || !DocsVocabulary.SafeLatex(formula)) return false;
             byte[] data = new UnicodeEncoding(false, false, true).GetBytes(formula + "\0");
             IntPtr memory = GlobalAlloc(Moveable, (UIntPtr)data.Length);
             if (memory == IntPtr.Zero) return false;

@@ -18,7 +18,8 @@ function copy(source) {
   const input = core.parseFormula(source, 'omml');
   const output = prepareFormulaCopy(input.tree, 'docs', core);
   if (/\\begin\{/.test(output.text)) return { decline: 'matrix' };
-  if (/\\(?:mathbf|bm|boldsymbol|textcolor)\b/.test(output.text)) return { decline: 'style' };
+  if (/\\binom\{/.test(output.text)) return { decline: 'binomial' };
+  if (/\\(?:mathbf|bm|boldsymbol|textcolor|mathrm)\b/.test(output.text)) return { decline: 'style' };
   if (output.warnings.length || input.warnings.some(w => !auxiliary(w))) return { decline: 'review' };
   return { result: output.text };
 }

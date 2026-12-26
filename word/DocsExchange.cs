@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Web.Script.Serialization;
@@ -24,9 +23,6 @@ namespace FormulaWeave.Word
         private const string Stale = "Документ, выделение или буфер изменились. Повторите команду с нужным выделением.";
         private const string Risk = "При обычной вставке Word может потерять структуру формулы. " +
             "Скачайте копию DOCX из Google Документов и откройте её в редакторе. Для обычной вставки отключите «Обмен с Docs».";
-        private static readonly HashSet<string> LatexCommands = new HashSet<string> {
-            "frac", "sqrt", "alpha", "beta", "gamma", "theta", "leq", "sum", "int", "sin", "log"
-        };
 
         private sealed class Command
         {
@@ -34,6 +30,7 @@ namespace FormulaWeave.Word
             internal readonly Stopwatch Age = Stopwatch.StartNew();
             internal Target Target;
             internal bool Paste;
+            internal string Reconstruction;
             internal uint Sequence;
             internal int Generation;
         }
@@ -128,6 +125,7 @@ namespace FormulaWeave.Word
                     return true;
                 }
                 var command = new Command { Target = target, Paste = paste, Sequence = sequence, Generation = order };
+                if (slice != null) command.Reconstruction = slice.Reconstruction;
                 var id = command.Id;
                 var token = target.Token;
                 string message = paste ?
@@ -188,6 +186,7 @@ namespace FormulaWeave.Word
                 {
                     string risk = value == "matrix" ? "Матрица в Google Документах может остаться обычным текстом." :
                         value == "style" ? "Google Документы могут потерять жирное начертание или цвет." :
+                        value == "binomial" ? "При экспорте из Google Документов биномиальный коэффициент может стать обычной дробью." :
                         "Не удалось подтвердить точность переноса.";
                     Reject(command.Paste, command.Paste ? Risk : risk + " Откройте редактор и проверьте формулу перед копированием.");
                     return;
@@ -197,8 +196,9 @@ namespace FormulaWeave.Word
                     string package = EquationXml.Package(value);
                     session.InsertDocs(command.Target, package, () => Current(command));
                     Status = "Формула из Docs вставлена";
+                    Advice = command.Reconstruction;
                 }
-                else if (!command.Paste && kind == "copy" && SafeLatex(value))
+                else if (!command.Paste && kind == "copy" && DocsVocabulary.SafeLatex(value))
                 {
                     var current = session.CaptureDocs(false, command.Target);
                     if (!command.Target.Matches(current) || !Current(command))
@@ -229,32 +229,5 @@ namespace FormulaWeave.Word
             finally { busy = false; }
         }
 
-        internal static bool SafeLatex(string value)
-        {
-            if (String.IsNullOrEmpty(value) || value.Length < 5 || value.Length > 131072 ||
-                !value.StartsWith("\\(", StringComparison.Ordinal) || !value.EndsWith("\\)", StringComparison.Ordinal)) return false;
-            int braces = 0;
-            bool content = false;
-            for (int i = 2; i < value.Length - 2; i++)
-            {
-                char c = value[i];
-                if (c == '\\')
-                {
-                    int start = i + 1;
-                    while (i + 1 < value.Length - 2 && value[i + 1] >= 'a' && value[i + 1] <= 'z') i++;
-                    if (!LatexCommands.Contains(value.Substring(start, i - start + 1))) return false;
-                    content = true;
-                }
-                else if (c == '{') braces++;
-                else if (c == '}') { if (--braces < 0) return false; }
-                else if (Char.IsLetterOrDigit(value, i))
-                {
-                    if (Char.IsSurrogatePair(value, i)) i++;
-                    content = true;
-                }
-                else if (" +-−=*/(),[]._^:<>|".IndexOf(c) < 0) return false;
-            }
-            return content && braces == 0;
-        }
     }
 }

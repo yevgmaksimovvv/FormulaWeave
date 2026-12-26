@@ -56,7 +56,7 @@ test('Отказ без чтения упрощённого текста и бе
   const corrupt = [
     null, '', true, {}, 'null', '[]', '{}', '{"data":{}}', '{"data":"[]"}',
     '{"data":"{broken-private"}', '['.repeat(65) + ']'.repeat(65), ' '.repeat(524289),
-    plain.replace('j+8', 'j,8'), plain.replace('j+8', '\\\\u001f'),
+    plain.replace('j+8', 'j;8'), plain.replace('j+8', '\\\\u001f'),
     plain.replace('j+8', 'j\\\\u001e\\\\u001ak'), plain.replace('j+8', 'j\\\\u001e k\\\\u001al'),
     plain.replace('\\\\u001a', 'foo\\\\u001a'), plain.replace('\\\\u001e', '\\\\u001e\\\\n'),
     plain.replace('equation_function', 'other'), plain.replace('stsl_styles', 'wrong'),

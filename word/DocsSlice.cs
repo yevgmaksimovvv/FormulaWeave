@@ -105,6 +105,19 @@ namespace FormulaWeave.Word
 
         private DocsSlice(string spacers) { Spacers = spacers; }
 
+        internal string Reconstruction
+        {
+            get
+            {
+                string details = "";
+                if (labels.ContainsValue("\\binomab"))
+                    details += "Для биномиального коэффициента проверьте скобки и отсутствие дробной черты. ";
+                if (labels.ContainsValue("\\boldsymbol")) details += "Проверьте жирное начертание. ";
+                return details == "" ? null : "Оформление восстановлено по командам Google Документов. " +
+                    details + "Отменить вставку можно сочетанием Ctrl+Z.";
+            }
+        }
+
         internal static DocsSlice Read(string payload, out bool structured)
         {
             structured = false;
@@ -130,44 +143,45 @@ namespace FormulaWeave.Word
                 styles = ClipJson.Field(slice, "stsl_styles", "array");
             }
             ClipJson.Require(styles != null);
-            var formula = new DocsSlice(text);
+            var labels = new Dictionary<int, string>();
             int i = 0;
             foreach (var style in styles.Elements())
             {
                 ClipJson.Require(i < text.Length);
                 if ((string)style.Attribute("type") != "null")
                 {
-                    ClipJson.Require(formula.Commands.Count < 512 && (text[i] == '\x19' || text[i] == '\x1f'));
-                    string name = ClipJson.Field(style, "eqfs_c", "string").Value;
-                    ClipJson.Require(name.Length <= 32);
-                    formula.labels.Add(i, name);
-                    formula.Commands.Add(new object[] { i, name });
+                    ClipJson.Require(labels.Count < 512);
+                    labels.Add(i, ClipJson.Field(style, "eqfs_c", "string").Value);
                 }
                 i++;
             }
-            formula.Sequence('\x1e', 0);
+            return Validate(text, labels);
+        }
+
+        internal static DocsSlice Validate(string text, Dictionary<int, string> labels)
+        {
+            ClipJson.Require(text != null && text.Length >= 3 && text.Length <= 4096 &&
+                text[0] == '\x1a' && text[text.Length - 1] == '\x1e' && labels != null && labels.Count <= 512);
+            var formula = new DocsSlice(text);
+            foreach (var pair in labels)
+            {
+                int position = pair.Key;
+                ClipJson.Require(position >= 0 && position < text.Length && (text[position] == '\x19' || text[position] == '\x1f'));
+                ClipJson.Require(pair.Value != null && pair.Value.Length <= 32);
+                formula.labels.Add(position, pair.Value);
+                formula.Commands.Add(new object[] { position, pair.Value });
+            }
+            formula.Sequence('\x1e', 0, false);
             ClipJson.Require(formula.index == text.Length);
             return formula;
         }
 
-        private static int Arguments(string command)
-        {
-            switch (command)
-            {
-                case "\\sqrt": return 1;
-                case "\\frac": case "\\rootof": case "\\subscript": case "\\superscript":
-                case "\\sumab": case "\\intab": return 2;
-                case "\\subsuperscript": return 3;
-                case "\\alpha": case "\\beta": case "\\theta": case "\\gamma":
-                case "\\leq": case "\\sin": case "\\log": return 0;
-                default: throw new InvalidDataException();
-            }
-        }
-
-        private void Sequence(char end, int depth)
+        private void Sequence(char end, int depth, bool optional)
         {
             ClipJson.Require(depth <= 20);
-            int start = index, brackets = 0;
+            if (optional && index < Spacers.Length && Spacers[index] == end) { index++; return; }
+            int start = index;
+            var brackets = new Stack<char>();
             while (index < Spacers.Length && Spacers[index] != end)
             {
                 char c = Spacers[index];
@@ -175,19 +189,38 @@ namespace FormulaWeave.Word
                 {
                     string command;
                     ClipJson.Require(labels.TryGetValue(index++, out command));
-                    int args = Arguments(command);
+                    int args = DocsVocabulary.Arguments(command);
                     ClipJson.Require((c == '\x1f') == (args == 0));
-                    for (int j = 0; j < args; j++) Sequence(j + 1 == args ? '\x1b' : '\x1d', depth + 1);
+                    if (command == "\\text")
+                    {
+                        int finish = Spacers.IndexOf('\x1b', index);
+                        ClipJson.Require(depth < 20 && finish > index && DocsVocabulary.PlainText(Spacers, index, finish));
+                        index = finish + 1;
+                        continue;
+                    }
+                    bool bounds = DocsVocabulary.OptionalBounds(command);
+                    for (int j = 0; j < args; j++) Sequence(j + 1 == args ? '\x1b' : '\x1d', depth + 1, bounds);
                 }
                 else
                 {
-                    ClipJson.Require(Char.IsLetter(Spacers, index) || c >= '0' && c <= '9' || "+-−=()".IndexOf(c) >= 0);
-                    if (c == '(') brackets++;
-                    if (c == ')') ClipJson.Require(--brackets >= 0);
+                    ClipJson.Require(Char.IsLetter(Spacers, index) || c >= '0' && c <= '9' || "+-−=()|',<>".IndexOf(c) >= 0);
+                    if (c == '(') brackets.Push(')');
+                    if (c == ')') ClipJson.Require(brackets.Count > 0 && brackets.Pop() == ')');
+                    if (c == '|')
+                    {
+                        if (brackets.Count > 0 && brackets.Peek() == '|') brackets.Pop();
+                        else brackets.Push('|');
+                    }
+                    if (c == '\'' || c == '<' || c == '>')
+                    {
+                        ClipJson.Require(index > start && "+-−=(,<>".IndexOf(Spacers[index - 1]) < 0);
+                        if (c != '\'') ClipJson.Require(index + 1 < Spacers.Length &&
+                            "\u001e\u001b\u001d),=><".IndexOf(Spacers[index + 1]) < 0);
+                    }
                     index += Char.IsSurrogatePair(Spacers, index) ? 2 : 1;
                 }
             }
-            ClipJson.Require(index > start && brackets == 0 && index < Spacers.Length && Spacers[index] == end);
+            ClipJson.Require(index > start && brackets.Count == 0 && index < Spacers.Length && Spacers[index] == end);
             index++;
         }
     }

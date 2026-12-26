@@ -161,6 +161,10 @@ namespace FormulaWeave.Tests
             c.Exchange.Receive(c.Response("matrix", "decline"));
             Check(c.Clipboard.Writes == 1 && c.Exchange.Status == DocsExchange.NotCopied &&
                 c.Exchange.Advice.Contains("Матрица"), "matrix warning, original clipboard retained");
+            Check(c.Exchange.Begin(false), "binomial copy");
+            c.Exchange.Receive(c.Response("binomial", "decline"));
+            Check(c.Clipboard.Writes == 1 && c.Exchange.Status == DocsExchange.NotCopied &&
+                c.Exchange.Advice.Contains("биномиальный"), "lossy binomial refused");
             var timeout = new ExchangeCase(true);
             Check(timeout.Exchange.Begin(false), "request before timeout");
             string late = timeout.Response(Latex);
@@ -243,6 +247,7 @@ namespace FormulaWeave.Tests
 
         private static void DocsRead()
         {
+            Vocabulary();
             bool structured;
             var f = DocsSlice.Read(Input, out structured);
             Check(structured, "single structured object");
@@ -267,6 +272,71 @@ namespace FormulaWeave.Tests
                 catch (InvalidDataException) { failed = true; }
                 Check(failed, "malformed Docs object " + (++sample));
             }
+        }
+
+        private static DocsSlice SingleCommand(string command, string slots)
+        {
+            return DocsSlice.Validate("\u001a" + slots + "\u001e", new Dictionary<int, string> { { 1, command } });
+        }
+
+        private static void InvalidSlots(string command, string slots)
+        {
+            try { SingleCommand(command, slots); }
+            catch (InvalidDataException) { checks++; return; }
+            throw new InvalidOperationException("Accepted invalid expression");
+        }
+
+        private static void Vocabulary()
+        {
+            foreach (string command in new[] { "Pi", "xi", "Xi", "varphi", "varepsilon", "hbar", "Rightarrow",
+                "cos", "arctan", "sinh", "exp", "ln", "notin", "rightarrow", "partial", "nabla", "ldots", "vee" })
+            {
+                Check(SingleCommand("\\" + command, "\u001f").Commands.Count == 1, "leaf");
+                InvalidSlots("\\" + command, "\u0019t\u001b");
+            }
+            foreach (string command in new[] { "sqrt", "hat", "tilde", "vec", "dot", "ddot", "overline", "underline",
+                "rbracelr", "sbracelr", "bracelr", "abs", "text", "boldsymbol" })
+            {
+                Check(SingleCommand("\\" + command, "\u0019k\u001b").Commands.Count == 1, "unary");
+                InvalidSlots("\\" + command, "\u001f");
+                InvalidSlots("\\" + command, "\u0019\u001b");
+            }
+            foreach (string command in new[] { "sumab", "prodab", "intab", "ointab" })
+            {
+                foreach (string args in new[] { "\u001d", "m\u001d", "\u001d7", "r=2\u001d9" })
+                    Check(SingleCommand("\\" + command, "\u0019" + args + "\u001bk").Commands.Count == 1, "optional bounds");
+                InvalidSlots("\\" + command, "\u0019\u001b");
+            }
+            foreach (string command in new[] { "frac", "limab", "binomab", "rootof", "superscript", "subscript" })
+            {
+                Check(SingleCommand("\\" + command, "\u0019q\u001d9\u001b").Commands.Count == 1, "required bounds");
+                InvalidSlots("\\" + command, "\u0019q\u001d\u001b");
+                InvalidSlots("\\" + command, "\u0019\u001d9\u001b");
+            }
+            Check(SingleCommand("\\mina", "\u0019\u001bj").Commands.Count == 1, "minimum");
+            Check(SingleCommand("\\maxa", "\u0019\u001bk").Commands.Count == 1, "maximum");
+            Check(SingleCommand("\\binomab", "\u0019r\u001ds\u001b").Reconstruction.Contains("скобки"), "binomial reconstructed");
+            Check(SingleCommand("\\boldsymbol", "\u0019u\u001b").Reconstruction.Contains("жирное"), "bold reconstructed");
+            Check(SingleCommand("\\cos", "\u001f(q)+7<j,8>m+g'(k)").Commands.Count == 1, "literal punctuation");
+            InvalidSlots("\\text", "\u0019{q}\u001b");
+            InvalidSlots("\\text", "\u0019\\input\u001b");
+            InvalidSlots("\\limab", "\u0019a\u001db\u001dc\u001b");
+            InvalidSlots("\\PI", "\u001f");
+            InvalidSlots("\\left", "\u001f");
+            InvalidSlots("\\cos", "\u001f<");
+            InvalidSlots("\\cos", "\u001f|q");
+            foreach (string text in new[] {
+                @"\Gamma\Rightarrow\Pi", @"\frac{\partial h}{\partial w}", @"\lim_{k\to8}h", @"\cos\left(w\right)",
+                @"\prod_{q=9}^{m}\left[v+q\right]", @"\int_{3}^{6}v\,dv", @"\oint_{P}y\,ds", @"\left\{t\right\}",
+                @"\left|q+1\right|", @"\text{час}", @"\hat{b}", @"v'(n)", @"0<v", @"\ddot{q}", @"\overline{j}",
+            }) Check(DocsVocabulary.SafeLatex("\\(" + text + "\\)"), "known expression");
+            foreach (string text in new[] {
+                @"\PI", @"\Input{a}", @"\GammaZ", @"\lim_{z}", @"\lim_{\to4}", @"\lim_{z\to}",
+                @"\left(\right)", @"\frac{}{z}", @"\frac{v}{}", @"\vec{}", @"\sqrt{ }", @"z^{}", @"{}^{w}",
+                @"\left[q\right)", @"\left.f\right|", @"\left\Vert q\right\Vert", @"\left(x", @"\right)",
+                @"\{x\}", @"\binom{p}{q}", @"\mathrm{z}", @"\boldsymbol{q}", @"\text{\%}", @"\text{a\x}",
+                @"\iint_{V}z", @"\color{blue}{b}", @"\overbrace{b}", @"\newcommand{\pi}{q}", @"\text{ }",
+            }) Check(!DocsVocabulary.SafeLatex("\\(" + text + "\\)"), "unsupported expression");
         }
     }
 }

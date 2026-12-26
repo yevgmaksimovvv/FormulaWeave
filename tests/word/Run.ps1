@@ -9,6 +9,10 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $CacheDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDir)
 $word = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\word')).Path
+$clipboardCases = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..\clipboard') -File -Filter '*.test.js' | ForEach-Object { $_.FullName })
+if (!$clipboardCases.Count) { throw 'Не найдены тесты обмена формулами.' }
+& node --test @clipboardCases
+if ($LASTEXITCODE -ne 0) { throw 'Не прошла проверка обмена формулами в JavaScript.' }
 foreach ($script in Get-ChildItem -LiteralPath $word -Filter '*.ps1') {
     $tokens = $null
     $errorsFound = $null
