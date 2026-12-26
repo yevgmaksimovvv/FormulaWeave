@@ -120,7 +120,33 @@ export async function encodeLibrary(items) {
   return text;
 }
 
-export async function decodeLibrary(text, readFormula) {
+// Check whole expressions between turns. A microtask alone would keep input
+// and paint queued until the last record. A timer guarantees a second route
+// if background tasks are delayed, unsupported or rejected by the host.
+function nextTurn() {
+  return new Promise(resolve => {
+    let timer, done = false;
+    function resume() {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    }
+    function fallback() {
+      if (done) return;
+      clearTimeout(timer);
+      timer = setTimeout(resume, 0);
+    }
+    try {
+      if (typeof globalThis.scheduler?.postTask !== 'function') return fallback();
+      timer = setTimeout(resume, 50);
+      globalThis.scheduler.postTask(resume, {priority:'background'}).catch(fallback);
+    } catch { fallback(); }
+  });
+}
+
+export async function decodeLibrary(text, readFormula, signal) {
+  signal?.throwIfAborted();
   assert(typeof text === 'string');
   assert(text.length <= limits.bytes && encoder.encode(text).length <= limits.bytes, oversized);
   let file;
@@ -142,18 +168,29 @@ export async function decodeLibrary(text, readFormula) {
   assert(keys === 4 + items.reduce((sum, item) => sum + Object.keys(item).length, 0));
   assert(await digest(payload(items)) === file.checksum,
     'Контрольная сумма не совпадает. Возьмите исходную резервную копию.');
-  for (const item of items) {
-    try { readFormula(item); }
+  // The bounds also cover coarse clocks. Do not publish any items until the
+  // final formula has passed the same synchronous parser as the first one.
+  let start = performance.now(), count = 0;
+  for (const [index, item] of items.entries()) {
+    signal?.throwIfAborted();
+    try { readFormula(item, index); }
     catch (error) { throw new Error('В записи «' + item.name + '» есть ошибка. ' + error.message); }
+    if (index + 1 < items.length && (++count >= 32 || performance.now() - start >= 5)) {
+      await nextTurn();
+      start = performance.now();
+      count = 0;
+    }
   }
+  signal?.throwIfAborted();
   return items;
 }
 
-export async function readBackup(file, readFormula) {
+export async function readBackup(file, readFormula, signal) {
+  signal?.throwIfAborted();
   assert(file?.size > 0);
   assert(file.size <= limits.bytes, oversized);
   let text;
   try { text = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer()); }
   catch { throw new Error('Не удалось прочитать файл. Выберите резервную копию в кодировке UTF-8.'); }
-  return decodeLibrary(text, readFormula);
+  return decodeLibrary(text, readFormula, signal);
 }

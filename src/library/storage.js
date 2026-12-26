@@ -73,6 +73,13 @@ export function createStore(readFormula, transaction = transact) {
         return set('memory', state.items, 'Не удалось прочитать библиотеку из профиля. Она осталась без изменений. ' +
           'Новые записи доступны до закрытия окна. Сохраните их в JSON.');
       }
+      // Another window may commit while a large snapshot is being checked.
+      // Keep the previous state until the user can load the newer snapshot.
+      if (raw !== undefined) {
+        try {
+          if (await transaction() !== raw) return set('stale', state.items, conflict);
+        } catch { return set('memory', state.items, temporary); }
+      }
       contents = raw;
       return set('local', items, 'Хранится в этом профиле.');
     } finally { busy = false; }
