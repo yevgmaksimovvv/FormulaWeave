@@ -66,10 +66,13 @@ export function inspectTree(tree, supplied=false) {
         if (node.sup) required(node.sup, 'Заполните верхний индекс.');
         break;
       case 'matrix':
-        for (const line of node.rows) for (const item of line) {
+        for (const [index,line] of node.rows.entries()) for (const item of line) {
           cells++;
-          if (blank(item)) emptyCell = true;
-          visit(item);
+          if (node.layout==='equations') required(item, `Заполните строку ${index+1} многострочного выражения.`);
+          else {
+            if (blank(item)) emptyCell = true;
+            visit(item);
+          }
         }
         break;
       case 'function':

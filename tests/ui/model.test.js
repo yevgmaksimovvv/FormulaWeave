@@ -109,6 +109,46 @@ test('матрица отличает намеренно пустую ячейк
   }
 });
 
+test('незаполненная строка предела блокирует запись, обычная пустая ячейка допустима',()=>{
+  for(const [text,part] of [
+    [String.raw`\sum_{\substack{\\p}}^m a`,/строку 1/],
+    [String.raw`\sum_{\substack{p\\}}^m a`,/строку 2/],
+    [String.raw`\sum_{\begin{gathered}p\\\\q\end{gathered}}^m a`,/строку 2/],
+    [String.raw`\sum_{\substack{r=1\\\frac{a}{}}}^m a`,/знаменател/],
+  ]) {
+    const draft=makeDraft(text,'latex');
+    assert.equal(draft.source,text);
+    assert.equal(draft.ready,false);
+    assert.throws(()=>exportDraft(draft,'omml'),part);
+    assert.throws(()=>prepareCopy(draft,'mathml'),part);
+  }
+  const slot=makeDraft(String.raw`\sum_{\substack{v\\\placeholder{}}}^n q`);
+  assert.equal(slot.kind,'slots');
+  assert.equal(slot.ready,false);
+  assert.match(slot.preview,/\\placeholder\{\}/);
+  assert.ok(makeDraft(String.raw`\sum_{\begin{matrix}p\\{}\end{matrix}}^m a`).ready);
+});
+
+test('исходная запись многострочного предела переживает смену формата и отмену правки',()=>{
+  const initial=String.raw`\sum_{ \substack{u=4\\u\ne b} }^m u`;
+  const session=createSession();
+  session.setDraft(initial);
+  const draft=session.current.draft;
+  assert.ok(draft.ready);
+  assert.match(draft.preview,/\\begin\{gathered\}/);
+  assert.match(describe(draft.tree),/Нижний индекс.*Строка 1.*Строка 2.*Конец нижнего индекса/);
+  assert.doesNotMatch(describe(draft.tree),/матриц/);
+  for(const format of ['omml','mathml','latex','auto']) {
+    session.selectFormat(format);
+    assert.equal(session.current.draft.source,initial);
+  }
+  session.edit(draft.preview.replace('neq b','neq t'),true);
+  assert.match(session.current.draft.source,/\\substack.*\\neq t/);
+  assert.deepEqual(session.current.draft.tree,parseFormula(initial.replace('ne b','ne t')).tree);
+  assert.ok(session.undo());
+  assert.equal(session.current.draft.source,initial);
+});
+
 test('переключение, правка производной записи, возврат к цветному оригиналу и Undo',()=>{
   const session=createSession();
   const original='  \\textcolor[HTML]{A32754}{q}  ';

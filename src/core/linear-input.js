@@ -145,14 +145,32 @@ export function parseLinear(source, format, warn) {
     let line = [];
     for (;;) {
       line.push(sequence([...stops, ...split, ...nextLine]));
-      if (split.includes(peek())) { take(); continue; }
+      if (split.includes(peek())) {
+        if (layout === 'equations') error('В каждой строке допустим один столбец. Для самого знака & используйте \\&.');
+        take();
+        continue;
+      }
       rows.push(line);
       line = [];
       if (!nextLine.includes(peek())) break;
       const separator = take();
-      if (separator === '\\\\' && stops.includes(peek())) break;
+      if (separator !== '\\\\') continue;
+      if (layout === 'matrix' && stops.includes(peek())) break;
+      if (layout === 'equations' && (peek() === '[' || peek() === '*')) {
+        error('Неоднозначный перенос строки. Заключите начало следующей строки в группу или уберите параметр переноса.');
+      }
     }
     return matrix(rows, warn, layout);
+  }
+  function substack() {
+    // Разделители читаются на текущем уровне. Вложенные группы и окружения
+    // сами потребляют свои скобки и переносы строк.
+    if (input[token()?.start] !== '{') error('Для \\substack нужна группа в фигурных скобках.');
+    expect('{');
+    const body = matrixBody(['}'], ['&'], ['\\\\'], 'equations');
+    if (input[token()?.start] !== '}') error('Не закрыта группа \\substack.');
+    expect('}');
+    return body;
   }
   function matrixWithFence(name, body) {
     const [left, right] = environments.get(name) ?? ['', ''];
@@ -194,7 +212,7 @@ export function parseLinear(source, format, warn) {
     return fence('[', matrix(rows, warn), ']');
   }
   function argument() {
-    if (!peek() || closing.has(peek()) && !pairs.has(peek()) || ['&', '\\end', '\\right'].includes(peek())) {
+    if (!peek() || closing.has(peek()) && !pairs.has(peek()) || ['&', '\\\\', '\\end', '\\right'].includes(peek())) {
       error('Не хватает аргумента формулы.');
     }
     if (!latex && ['-', '−', '+'].includes(peek())) {
@@ -301,6 +319,7 @@ export function parseLinear(source, format, warn) {
         return left || right ? fence(left, part, right) : part;
       }
       case 'begin': return environment();
+      case 'substack': return substack();
       case 'eqarray': return keyboardMatrix(name);
       case 'left': case 'mleft': {
         const left = delimiter();

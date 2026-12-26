@@ -156,5 +156,52 @@ export async function semantics(browser,browserPage,width,height) {
   assert.match(await id('warning').innerText(),/выражение/);
   await press('x');
   assert.deepEqual(await copyTree(),expected('\\sum_1^2 x'));
+
+  await clear();
+  await setTarget('omml');
+  const stacked=String.raw`\sum_{\substack{r=4\\r\ne h}}^p r^3+9`;
+  await fill(stacked);
+  assert.equal(await source(),stacked);
+  assert.ok(await id('copy').isEnabled());
+  assert.match(await value(),/\\begin\{gathered\}/);
+  assert.deepEqual(expected(await value()),expected(stacked));
+  assert.match(await id('warning').innerText(),/между строками/);
+  await speech(/Нижний индекс.*Строка 1.*Строка 2.*Конец нижнего индекса/);
+  // Inspect the rendered rows, not just the value retained by the field.
+  await page.waitForFunction(()=>{
+    const f=document.getElementById('editor');
+    const glyphs=[...f.shadowRoot.querySelectorAll('.ML__base *')].filter(n=>!n.children.length);
+    const top=text=>glyphs.find(n=>n.textContent===text)?.getBoundingClientRect().top;
+    return !f.errors.length && top('p')<top('∑') && top('∑')<top('4') && top('4')<top('h');
+  });
+  await shot('stacked-limit');
+  await click('copy');
+  assert.deepEqual(parseFormula((await writes()).at(-1),'omml').tree,expected(stacked));
+  await press('Alt+1');
+  const selected=await id('editor').evaluate(f=>{
+    for(let i=0;i<f.lastOffset;i++) if(f.getValue([i,i+1],'latex')==='h') {
+      f.selection={ranges:[[i,i+1]],direction:'forward'};
+      return f.getValue(f.selection,'latex');
+    }
+  });
+  assert.equal(selected,'h');
+  await press('z');
+  const corrected=expected(stacked.replace('ne h','ne z'));
+  assert.deepEqual(expected(await source()),corrected);
+  await press('Control+z');
+  assert.equal(await source(),stacked);
+  await press('Control+y');
+  assert.deepEqual(expected(await value()),corrected);
+  await id('format').selectOption('omml');
+  assert.deepEqual(parseFormula(await source(),'omml').tree,corrected);
+  await id('format').selectOption('mathml');
+  assert.match(await id('warning').innerText(),/структура/);
+  const table=structuredClone(corrected);
+  table.children[0].sub.layout='matrix';
+  assert.deepEqual(read(await source()),table);
+  await clear();
+  await fill(String.raw`\sum_{\substack{r=4\\}}^p r`);
+  assert.ok(await id('copy').isDisabled());
+  assert.match(await id('warning').innerText(),/строку 2/);
   await finish();
 }
