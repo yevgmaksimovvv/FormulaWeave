@@ -43,8 +43,17 @@ namespace FormulaWeave.Tests
     {
         public int Starts, Ends;
         public bool IsRecordingCustomRecord;
-        public void StartCustomRecord(string name) { Starts++; IsRecordingCustomRecord = true; }
-        public void EndCustomRecord() { Ends++; IsRecordingCustomRecord = false; }
+        public string CustomRecordName;
+        public Action OnStart;
+        public int CustomRecordLevel { get { return IsRecordingCustomRecord ? 1 : 0; } }
+        public void StartCustomRecord(string name)
+        {
+            Starts++;
+            CustomRecordName = name;
+            IsRecordingCustomRecord = true;
+            if (OnStart != null) OnStart();
+        }
+        public void EndCustomRecord() { Ends++; IsRecordingCustomRecord = false; CustomRecordName = null; }
     }
 
     public sealed class FakeFont
@@ -60,6 +69,9 @@ namespace FormulaWeave.Tests
         private readonly Stack<Action> history = new Stack<Action>();
         public int HistoryDepth { get { return history.Count; } }
         public bool RefuseUndo, IgnoreUndo, FailNextCapture;
+        public Action OnReadXml;
+        public Func<FakeFunctions> NativeFunctions;
+        public int StructureReads;
         public string RunStyle = "reference";
         public FakeFont Font = new FakeFont();
         public int EquationStart = -1, EquationEnd = -1, Writes, Undos;
@@ -111,6 +123,65 @@ namespace FormulaWeave.Tests
             }
         }
         public FakeRange Range { get { return doc.Range(doc.EquationStart, doc.EquationEnd); } }
+        public FakeFunctions Functions
+        {
+            get
+            {
+                doc.StructureReads++;
+                if (doc.NativeFunctions != null) return doc.NativeFunctions();
+                var root = XElement.Parse(EquationXml.Extract(doc.Package));
+                return FakeFunctions.From(doc, root, doc.EquationStart, doc.EquationEnd);
+            }
+        }
+    }
+
+    // У модели исходная запись OMML меняется независимо от видимой строки.
+    // .Functions отражает состояние на момент обращения, не вызывает WordOpenXML.
+    public sealed class FakeFunctions
+    {
+        public readonly List<FakeNode> Items = new List<FakeNode>();
+        public int Count { get { return Items.Count; } }
+        public FakeNode this[int index] { get { return Items[index - 1]; } }
+
+        internal static FakeFunctions From(FakeDocument doc, XElement root, int start, int end)
+        {
+            var result = new FakeFunctions();
+            foreach (var child in root.Elements())
+            {
+                string kind = child.Name.LocalName;
+                int type = kind == "f" ? 7 : kind == "sSup" ? 19 : kind == "sSub" ? 17 : 20;
+                var node = new FakeNode { Type = type, Range = doc.Range(start, end) };
+                result.Items.Add(node);
+                if (type == 20) continue;
+                int from = start;
+                foreach (var argument in child.Elements().Where(e => !e.Name.LocalName.EndsWith("Pr")))
+                {
+                    int width = argument.Descendants(EquationXml.M + "t").Sum(t => t.Value.Length);
+                    int to = Math.Min(end, from + Math.Min(width, Math.Max(0, end - start - 1)));
+                    node.Fields.Items.Add(new FakeNode {
+                        Range = doc.Range(from, to), Functions = From(doc, argument, from, to)
+                    });
+                    from = to;
+                }
+            }
+            return result;
+        }
+    }
+
+    public sealed class FakeNode
+    {
+        public int Type;
+        public FakeRange Range;
+        public FakeFunctions Functions;
+        public FakeFunctions Fields = new FakeFunctions();
+        public FakeFunctions Args
+        {
+            get
+            {
+                if (Type == 20 || Type == 21 || Type == 22) throw new InvalidOperationException("text Args");
+                return Fields;
+            }
+        }
     }
 
     public sealed class FakeRange
@@ -135,6 +206,7 @@ namespace FormulaWeave.Tests
         {
             get
             {
+                if (doc.OnReadXml != null) doc.OnReadXml();
                 if (doc.FailNextCapture)
                 {
                     doc.FailNextCapture = false;
@@ -167,6 +239,9 @@ namespace FormulaWeave.Tests
             if (doc.Failure == "silent-noop") return;
             if (doc.Failure == "wrong") package = package.Replace(">z+1<", ">q+1<");
             if (doc.Failure == "wrong-color") package = package.Replace("245BBC", "FF0000");
+            if (doc.Failure == "normalize-asterisk") package = package.Replace('∗', '*');
+            if (doc.Failure == "force-asterisk") package = package.Replace('*', '∗').Replace('⋆', '*')
+                .Replace(">∗<", ">*<");
             if (doc.Failure == "normalized")
             {
                 var formatted = XElement.Parse(package);

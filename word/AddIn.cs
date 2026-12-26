@@ -131,6 +131,8 @@ namespace FormulaWeave.Word
         private void Release(Control control)
         {
             HostTrace.Record("release");
+            ribbon = null;
+            EndDocs(Off);
             if (editor != null && !editor.IsDisposed) editor.Dispose();
             editor = null;
             application = null;
@@ -146,13 +148,24 @@ namespace FormulaWeave.Word
         public string GetCustomUI(string ribbonId)
         {
             HostTrace.Record("ribbon");
-            return @"<customUI xmlns=""http://schemas.microsoft.com/office/2009/07/customui"">
+            return @"<customUI xmlns=""http://schemas.microsoft.com/office/2009/07/customui"" onLoad=""DocsLoad"">
+                <commands>
+                  <command idMso=""Copy"" onAction=""DocsCopy"" />
+                  <command idMso=""Paste"" onAction=""DocsPaste"" />
+                </commands>
                 <ribbon><tabs><tab id=""FormulaWeaveTab"" label=""FormulaWeave"">
                   <group id=""FormulaWeaveGroup"" label=""Формулы"">
                     <button id=""FormulaWeaveEditor"" label=""Открыть редактор"" size=""large""
                       imageMso=""EquationInsert"" onAction=""OpenEditor""
                       screentip=""Редактор FormulaWeave""
                       supertip=""Вставьте новую формулу или откройте выделенное уравнение для правки."" />
+                  </group>
+                  <group id=""FormulaWeaveExchange"" label=""Google Документы"">
+                    <toggleButton id=""FormulaWeaveDocs"" label=""Обмен с Docs""
+                      getPressed=""DocsEnabled"" onAction=""ToggleDocs"" imageMso=""Copy""
+                      screentip=""Копировать одну формулу между Word и Google Документами""
+                      supertip=""Выделите целую формулу и нажмите Ctrl+C. Перед вставкой в Docs дождитесь надписи «Скопировано для Google Docs». Для обычной работы Word выключите режим."" />
+                    <labelControl id=""FormulaWeaveDocsState"" getLabel=""DocsStatus"" />
                   </group>
                 </tab></tabs></ribbon>
             </customUI>";

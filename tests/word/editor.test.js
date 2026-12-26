@@ -66,6 +66,22 @@ function open(editor = new Editor()) {
   return { editor, webview, controller, apply: editor.buttons.get('word-insert'), read: editor.buttons.get('word-selection') };
 }
 
+test('После замены звёздочки Word показывает предупреждение и сохраняет исходный черновик', async () => {
+  const { editor, controller, webview, apply } = open();
+  webview.select('caret');
+  await controller.ready;
+  const source = 'p\\ast z';
+  editor.edit(source);
+  const writing = apply.click();
+  webview.select('equation', { omml: omml(source).replace('∗', '*') });
+  await writing;
+  assert.equal(editor.getDraft().source, source);
+  assert.equal(editor.notices.at(-1).kind, 'warning');
+  assert.match(editor.notices.at(-1).message, /∗ как \*/);
+  assert.equal(apply.textContent, 'Заменить формулу');
+  controller.dispose();
+});
+
 test('привязка записанного черновика не меняет дерево, источник и шаги истории', () => {
   const session = createSession();
   session.edit('x');

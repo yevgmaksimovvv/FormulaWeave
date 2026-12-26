@@ -9,7 +9,7 @@ using FormulaWeave.Word;
 
 namespace FormulaWeave.Tests
 {
-    internal static class Tests
+    internal static partial class Tests
     {
         private static int checks;
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
@@ -353,6 +353,19 @@ namespace FormulaWeave.Tests
         {
             try
             {
+                if (args.Length == 1 && (args[0] == "--exchange" || args[0] == "--exchange-release"))
+                {
+                    if (args[0] == "--exchange-release")
+                    {
+                        Ribbon();
+                        string type;
+                        using (var stream = DocsWebView.Open("GET", DocsWebView.Script, out type))
+                            Check(DocsWebView.Available && stream != null && !stream.CanWrite && stream.Length > 0 &&
+                                type.StartsWith("text/javascript"), "release script unavailable");
+                    }
+                    WireExchange();
+                    return 0;
+                }
                 if (args.Length == 1 && args[0] == "--bridge")
                 {
                     // JSON lines carry the actual WebView messages. This test-only
@@ -369,6 +382,8 @@ namespace FormulaWeave.Tests
                 VerifyWrites();
                 Offline();
                 Ribbon();
+                DocsRead();
+                DocsActions();
                 Console.WriteLine("OK: {0} checks. No Word, registry writes or WebView startup.", checks);
                 if (args.Length == 1 && args[0] == "--live") LiveWord.Run();
                 return 0;

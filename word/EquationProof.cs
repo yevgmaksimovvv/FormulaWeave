@@ -10,12 +10,12 @@ namespace FormulaWeave.Word
         // Compare semantic arguments, not the volatile Word package. Word can
         // split/merge runs, add ctrlPr, fonts and matrix metadata, and elide
         // default properties. The separators below are forbidden by XML 1.0.
-        internal static string ContentKey(string omml)
+        internal static string ContentKey(string omml, bool normalizeMathAsterisk = false)
         {
             var root = Parse(omml, Limit).Root;
             Require(root.Name == M + "oMath");
             var key = new StringBuilder();
-            AppendArgument(key, root, 0);
+            AppendArgument(key, root, 0, normalizeMathAsterisk);
             return key.ToString();
         }
 
@@ -38,11 +38,11 @@ namespace FormulaWeave.Word
             bool normal = Flag(math, M + "nor");
             bool bold = Flag(word, W + "b"), italic = Flag(word, W + "i");
             string face = bold ? (italic ? "bi" : "b") : italic || !normal ? "i" : "p";
-            return String.Join("\u001F", normal ? "text" : "math", Property(math, M + "sty", face),
+            return String.Join("\u001F", normal ? "text" : Flag(math, M + "lit") ? "literal" : "math", Property(math, M + "sty", face),
                 Property(math, M + "scr", "roman"), Property(word, W + "color", "auto").ToUpperInvariant());
         }
 
-        private static void AppendArgument(StringBuilder output, XElement item, int depth)
+        private static void AppendArgument(StringBuilder output, XElement item, int depth, bool normalizeMathAsterisk)
         {
             Require(depth <= 80 && item.Name.Namespace == M);
             string tag = item.Name.LocalName;
@@ -85,7 +85,7 @@ namespace FormulaWeave.Word
                     continue;
                 if (child.Name != M + "r")
                 {
-                    AppendArgument(output, child, depth + 1);
+                    AppendArgument(output, child, depth + 1, normalizeMathAsterisk);
                     previous = null;
                     continue;
                 }
@@ -94,6 +94,10 @@ namespace FormulaWeave.Word
                 if (text.Length == 0) continue;
                 string style = RunStyle(child);
                 if (previous != style) output.Append('\u0003').Append(style).Append('\u0004');
+                // Наблюдавшееся преобразование в математических символах Word
+                // допускаем только на стороне отправленного редактором уравнения.
+                if (normalizeMathAsterisk && style.StartsWith("math\u001F", StringComparison.Ordinal))
+                    text = text.Replace('∗', '*');
                 output.Append(text.Replace('−', '-'));
                 previous = style;
             }

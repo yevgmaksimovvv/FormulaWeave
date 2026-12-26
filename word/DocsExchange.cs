@@ -1,0 +1,317 @@
+using System;
+using System.Diagnostics;
+using System.Linq;
+using System.Web.Script.Serialization;
+using System.Xml.Linq;
+
+namespace FormulaWeave.Word
+{
+    internal interface IDocsSession
+    {
+        Target CaptureDocs(bool paste, Target expected);
+        bool InsertDocs(Target target, string package, Func<bool> current);
+    }
+
+    // На STA Word жива только последняя команда. Она привязана к окну,
+    // снимку выделения и версии буфера. У клиента нет команды начать операцию.
+    internal sealed class DocsExchange
+    {
+        internal const string Loading = "Подключение к редактору…";
+        internal const string Connected = "Готов к Ctrl+C и Ctrl+V";
+        internal const string NotCopied = "Не скопировано. В буфере прежние данные.";
+        internal const string NotPasted = "Формула не вставлена.";
+        private const string Stale = "Документ, выделение или буфер изменились. Повторите команду с нужным выделением.";
+        private const string NoLink = "Нет связи с редактором. Включите обмен заново и повторите вставку.";
+        private const string Risk = "При обычной вставке Word может потерять структуру. " +
+            "Вставьте исходник LaTeX в редактор или откройте оригинал DOCX в Word. Для обычной вставки выключите «Обмен с Docs».";
+
+        private sealed class Command
+        {
+            internal readonly string Id = Guid.NewGuid().ToString("N");
+            internal readonly Stopwatch Age = Stopwatch.StartNew();
+            internal Target Target;
+            internal string Token;
+            internal bool Paste;
+            internal string Reconstruction;
+            internal uint Sequence;
+            internal int Generation;
+        }
+
+        private readonly IDocsSession session;
+        private readonly IDocsClipboard clipboard;
+        private readonly Action<string> post;
+        private readonly JavaScriptSerializer json = new JavaScriptSerializer { RecursionLimit = 6, MaxJsonLength = 2 * 1024 * 1024 };
+        private string hello;
+        private Command pending;
+        private Command applying;
+        private uint guardedSequence;
+        private bool stopped;
+        private bool busy;
+        private int generation;
+
+        internal bool Ready { get; private set; }
+        internal string Status { get; private set; }
+        internal string Advice { get; private set; }
+        internal bool Waiting { get { return !stopped && (!Ready || pending != null); } }
+        internal bool GuardingCopy { get { return guardedSequence != 0; } }
+        internal int Generation { get { return generation; } }
+
+        internal DocsExchange(IDocsSession session, IDocsClipboard clipboard, Action<string> post)
+        {
+            this.session = session;
+            this.clipboard = clipboard;
+            this.post = post;
+            Status = Loading;
+        }
+
+        internal void Hello()
+        {
+            if (Ready || stopped || hello != null) return;
+            hello = Guid.NewGuid().ToString("N");
+            post(json.Serialize(new { id = hello, kind = "hello" }));
+        }
+
+        internal void Stop()
+        {
+            stopped = true;
+            Ready = false;
+            pending = null;
+            applying = null;
+            guardedSequence = 0;
+            hello = null;
+            generation++;
+        }
+
+        private void Reject(bool paste, string reason, bool original = true)
+        {
+            Status = paste ? NotPasted : original ? NotCopied : "Не скопировано. Проверьте буфер.";
+            Advice = reason;
+        }
+
+        internal void Disconnect(string reason)
+        {
+            if (pending == null) { Status = reason; Advice = null; }
+            else Reject(pending.Paste, reason);
+            StopChannel();
+        }
+
+        private void StopChannel()
+        {
+            uint previous = guardedSequence;
+            Stop();
+            // При техническом разрыве не даём немедленно вставить предыдущую
+            // копию. Явное выключение режима через Stop снимает эту защиту.
+            guardedSequence = previous;
+        }
+
+        private static bool Whole(Target target)
+        {
+            return target.Kind == "equation" && target.SelectionStart == target.Start &&
+                target.SelectionEnd == target.End && target.Start < target.End;
+        }
+
+        private bool PreviousClipboard()
+        {
+            if (!GuardingCopy) return false;
+            uint now;
+            try { now = clipboard.Sequence; }
+            catch (Exception) { now = 0; }
+            if (now != 0 && now != guardedSequence)
+            {
+                guardedSequence = 0;
+                return false;
+            }
+            return true;
+        }
+
+        internal bool Begin(bool paste)
+        {
+            // Сначала проверяем только номер буфера. Ранний Ctrl+V не должен
+            // отменить незавершённое копирование или прочитать старый объект.
+            // Повторный Ctrl+C разрешён, но сама команда ещё не означает,
+            // что Word смог записать новые данные в буфер.
+            if (PreviousClipboard() && paste)
+            {
+                bool copying = pending != null && !pending.Paste || applying != null && !applying.Paste;
+                Reject(true, copying ?
+                    "Копирование ещё идёт. Дождитесь сообщения «Скопировано для Google Docs» и повторите Ctrl+V." :
+                    "В буфере прежние данные. Скопируйте нужную формулу заново или выключите «Обмен с Docs».");
+                return true;
+            }
+            if (!Ready)
+            {
+                if (stopped)
+                {
+                    Status = GuardingCopy ? "Нет связи. Включите обмен заново." : "Обмен выключен";
+                    Advice = null;
+                }
+                return false;
+            }
+            int order = ++generation;
+            pending = null; // и обычная команда отменяет прошлый незавершённый запрос
+            if (busy)
+            {
+                if (paste) Reject(true, "Word выполняет другую команду. Проверьте выделение перед вставкой.");
+                return paste;
+            }
+            busy = true;
+            Status = Connected;
+            Advice = null;
+            bool acceptedPaste = false, sending = false;
+            uint sequence = 0;
+            try
+            {
+                if (!paste) sequence = clipboard.Sequence;
+                DocsSlice slice = null;
+                bool structured = false;
+                if (paste)
+                {
+                    string value;
+                    if (!clipboard.Read(out value, out sequence)) return false;
+                    try { slice = DocsSlice.Read(value, out structured); }
+                    catch (Exception) { if (!structured) return false; }
+                    if (slice == null && !structured) return false;
+                    // При ошибке проверки цели не отдаём известную формулу
+                    // штатной вставке. Обычное выделение явно пропускаем ниже.
+                    acceptedPaste = true;
+                }
+                var target = session.CaptureDocs(paste, null);
+                if (!Whole(target) && !(paste && target.Kind == "caret")) return false;
+                if (!paste && (String.IsNullOrEmpty(target.Value) || target.Value.Length > 131072)) return false;
+                if (!Ready || generation != order || sequence == 0 || clipboard.Sequence != sequence)
+                {
+                    if (paste) Reject(true, Stale);
+                    return paste;
+                }
+                if (paste && slice == null)
+                {
+                    Reject(true, Risk);
+                    return true;
+                }
+                var command = new Command { Target = target, Token = target.Token, Paste = paste,
+                    Sequence = sequence, Generation = order };
+                if (slice != null) command.Reconstruction = slice.Reconstruction;
+                var id = command.Id;
+                var token = command.Token;
+                string message = paste ?
+                    json.Serialize(new { id, token, kind = "paste", spacers = slice.Spacers, commands = slice.Commands }) :
+                    json.Serialize(new { id, token, kind = "copy", omml = target.Value });
+                pending = command;
+                if (!paste) guardedSequence = sequence;
+                sending = true;
+                post(message);
+                Status = paste ? "Проверка формулы из Docs…" : "Подготовка. Не вставляйте до «Скопировано».";
+                return true;
+            }
+            catch (Exception error)
+            {
+                pending = null;
+                if (sending) StopChannel();
+                if (!paste && !sending && error is UserError && error.Message == Bridge.Changed)
+                {
+                    if (sequence != 0 && Ready) guardedSequence = sequence;
+                    Reject(false, Stale, false);
+                    return true;
+                }
+                if (acceptedPaste)
+                {
+                    Reject(true, sending ? NoLink : Stale);
+                    return true;
+                }
+                Status = sending ? "Нет связи. Штатное копирование Word." : Connected;
+                return false;
+            }
+            finally { busy = false; }
+        }
+
+        private bool Current(Command command)
+        {
+            return Ready && Object.ReferenceEquals(applying, command) && command.Token == command.Target.Token &&
+                generation == command.Generation && command.Age.ElapsedMilliseconds < 8000 && command.Sequence == clipboard.Sequence;
+        }
+
+        private static string Text(XElement element, string key)
+        {
+            return ClipJson.Field(element, key, "string").Value;
+        }
+
+        internal void Receive(string message)
+        {
+            if (stopped || busy || !Waiting) return;
+            busy = true;
+            Command command = null;
+            try
+            {
+                var response = ClipJson.Parse(message, true);
+                string id = Text(response, "id"), kind = Text(response, "kind");
+                int fields = response.Elements().Count();
+                if (!Ready)
+                {
+                    if (hello != null && id == hello && kind == "ready" && fields == 2)
+                    {
+                        hello = null;
+                        Ready = true;
+                        Status = Connected;
+                    }
+                    return;
+                }
+                if (pending == null || fields != 4 || id != pending.Id || Text(response, "token") != pending.Token) return;
+                command = applying = pending;
+                pending = null; // исключает повтор и вложенную обработку ответа в COM
+                Advice = null;
+                string value = Text(response, "value");
+                if (!Current(command)) { Reject(command.Paste, Stale, false); return; }
+                if (kind == "decline")
+                {
+                    string risk = value == "matrix" ? "Матрица может потерять сетку при конвертации DOCX в Google Документы." :
+                        value == "style" ? "Google Документы могут потерять жирное начертание или цвет." :
+                        value == "binomial" ? "При экспорте из Google Документов биномиальный коэффициент может стать обычной дробью." :
+                        "Проверьте границы аргументов и скобки в редакторе.";
+                    Reject(command.Paste, command.Paste ? Risk : risk +
+                        " В редакторе выберите LaTeX для вставки текстом или передайте оригинал DOCX без преобразования.");
+                    return;
+                }
+                if (command.Paste && kind == "paste")
+                {
+                    string package = EquationXml.Package(value);
+                    bool normalized = session.InsertDocs(command.Target, package, () => Current(command));
+                    Status = "Формула из Docs вставлена";
+                    Advice = command.Reconstruction;
+                    if (normalized) Advice = "Word сохранил математический знак ∗ как *. Сверьте запись при обратном переносе." +
+                        (Advice == null ? "" : " " + Advice);
+                }
+                else if (!command.Paste && kind == "copy" && DocsVocabulary.SafeLatex(value))
+                {
+                    var current = session.CaptureDocs(false, command.Target);
+                    if (!command.Target.Matches(current) || !Current(command))
+                    {
+                        Reject(false, Stale, clipboard.Sequence == command.Sequence);
+                        return;
+                    }
+                    if (clipboard.Write(command.Sequence, value, () => Current(command)) && !PreviousClipboard())
+                    {
+                        Status = "Скопировано для Google Docs";
+                    }
+                    else Reject(false, "Windows не подтвердила запись. Повторите копирование.", false);
+                }
+                else Reject(command.Paste, command.Paste ? Risk : "Проверьте формулу в редакторе.");
+            }
+            catch (Exception error)
+            {
+                // Не выводим текст сообщений парсера или COM.
+                if (command != null)
+                {
+                    if (error is UserError && error.Message == Bridge.Changed) Reject(command.Paste, Stale);
+                    else if (command.Paste)
+                    {
+                        Status = "Вставка не подтверждена.";
+                        Advice = "Проверьте документ в Word перед повторной попыткой.";
+                    }
+                    else Reject(false, "Проверьте выделение и повторите копирование.", false);
+                }
+            }
+            finally { applying = null; busy = false; }
+        }
+
+    }
+}

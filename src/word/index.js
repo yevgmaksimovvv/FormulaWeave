@@ -177,7 +177,9 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       }
       target = { kind: result.kind, revision: result.revision, context, warnings: imported };
       const message = current.kind === 'caret' ? 'Уравнение вставлено в Word.' : 'Замена в Word выполнена.';
-      editor.notify([message, ...imported].join(' '), imported.length ? 'warning' : 'success');
+      const notices = result.normalizedAsterisk ?
+        ['Word сохранил математический знак ∗ как *. Исходник в редакторе сохранён.', ...imported] : imported;
+      editor.notify([message, ...notices].join(' '), notices.length ? 'warning' : 'success');
     } catch (error) {
       if (!closed) editor.notify(error.message, 'error');
     } finally {

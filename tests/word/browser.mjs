@@ -12,6 +12,7 @@ const origin = 'https://formulaweave.invalid/';
 const resources = new Map((await readdir(web, { recursive: true }))
   .filter(name => /^(?:index\.html|.*\.(?:css|js|woff2|svg|ico|png))$/u.test(name))
   .map(name => [origin + name.split(sep).join('/'), resolve(web, name)]));
+assert.ok(!resources.has(origin + 'word-exchange.js'), 'The dedicated converter must not be served to the editor');
 const omml = source => convertFormula(source, 'latex', 'omml').text;
 const original = '\\frac{\\sqrt{x+1}}{y-2}';
 const edited = '\\frac{\\sqrt{r+3}}{y-2}';
@@ -106,6 +107,16 @@ async function check(browser, width, height, fromCaret = false) {
       assert.ok(await apply.isDisabled());
       assert.equal(await source.inputValue(), 'w');
       assert.match(await notice.innerText(), /проверьте документ/);
+      await refresh({ kind: 'caret' });
+      const operator = 'u\\ast z';
+      await source.fill(operator);
+      await apply.click();
+      const math = omml(operator);
+      const star = await reply('insert', { kind: 'equation', omml: math.replace('∗', '*') });
+      assert.equal(star.omml, math);
+      assert.match(await notice.innerText(), /∗ как \*/);
+      assert.equal(await source.inputValue(), operator);
+      assert.equal(await apply.innerText(), 'Заменить формулу');
       assert.deepEqual(errors, []);
       console.log('Word editor: fresh insertion, example confirmation, linked edit, stale result rejected.');
       return;

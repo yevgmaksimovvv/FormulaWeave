@@ -6,6 +6,8 @@ import { chromium } from 'playwright';
 import { extensions, palette } from './additional.mjs';
 import { semantics } from './semantics.mjs';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
+import { DOCS_MIME } from '../../src/clipboard/index.js';
+import { fraction as docsFraction } from '../clipboard/samples.js';
 
 const evidence=process.env.FORMULAWEAVE_EVIDENCE;
 const dist=resolve('dist');
@@ -124,6 +126,32 @@ async function browserPage(browser,width,height,dpr,virtual=false,fixture=null,l
   return {page,id,click,button,press,source,value,fill,writes,setTarget,focused,shot,paste,observe,finish,mode};
 }
 
+async function docsClipboard(browser,virtual) {
+  const {id,source,value,setTarget,observe,paste,finish,press} =
+    await browserPage(browser,1120,760,1,virtual,null,virtual?'docs-host':'docs-file');
+  const expected='\\frac{m}{4}';
+  const selection={ [DOCS_MIME]:docsFraction, 'text/plain':'m4', 'text/html':'<img>' };
+  await setTarget('docs');
+  assert.equal(await paste(selection),false);
+  assert.equal(await source(),expected);
+  assert.equal(await value(),expected);
+  await press('Alt+1','Control+a');
+  assert.deepEqual(await observe('field'),{pass:false,types:['text/plain'],text:'\\('+expected+'\\)'});
+  assert.ok(!await id('dialog').isVisible());
+  await setTarget('word');
+  const copied=await observe('field');
+  assert.deepEqual(copied.types,['text/plain']);
+  assert.match(copied.text,/^<math [^>]*display="inline">/);
+  assert.deepEqual(parseFormula(copied.text,'mathml').tree,parseFormula(expected,'latex').tree);
+  await press('Alt+1','Control+a');
+  assert.equal(await paste({...selection,[DOCS_MIME]:'invalid'}),false);
+  assert.match(await id('notification').innerText(),/Google Документ/);
+  assert.equal(await source(),expected);
+  assert.ok(await paste(selection,true));
+  assert.equal(await source(),expected);
+  await finish();
+}
+
 async function editing(browser,width,height,dpr,virtual) {
   const {page,id,click,button,press,source,value,fill,writes,setTarget,focused,shot,paste,observe,finish,mode}
     =await browserPage(browser,width,height,dpr,virtual);
@@ -205,6 +233,7 @@ async function editing(browser,width,height,dpr,virtual) {
   await page.evaluate(()=>{navigator.clipboard.deny=true;});
   await click('copy');
   await id('dialog').waitFor();
+  assert.ok(!await id('notification').isVisible(),'Предыдущая копия не должна выглядеть как успешная новая операция');
   const selected=()=>page.locator('#dialog textarea').evaluate(t=>t.value.slice(t.selectionStart,t.selectionEnd));
   assert.equal(await selected(),inDocs);
   await shot('manual-copy');
@@ -328,6 +357,8 @@ if(evidence) await mkdir(evidence,{recursive:true});
 const browser=await chromium.launch({headless:true});
 report.browser=browser.version();
 try {
+  await docsClipboard(browser,false);
+  await docsClipboard(browser,true);
   await semantics(browser,browserPage,320,640);
   await semantics(browser,browserPage,1440,900);
   await extensions(browser,browserPage);
