@@ -1,4 +1,5 @@
 import { check, limits, partKey } from './archive.js';
+import { visibilityPolicy } from './visibility.js';
 import { attr, decodeXml, isWord, on, parseXml, walk, wordChild } from './xml.js';
 
 export const CONTENT = 'http://schemas.openxmlformats.org/package/2006/content-types';
@@ -180,7 +181,10 @@ export function readPackage(parts) {
     if (type === MIME + 'settings+xml') check(isWord(doc.root, 'settings'), 'Повреждены параметры Word.');
     if (type === MIME + 'styles+xml') {
       check(isWord(doc.root, 'styles'), 'Повреждены стили Word.');
-      if (links.some(link => link.part === name && link.kind === 'styles')) styles = doc.root;
+      if (links.some(link => link.part === name && link.kind === 'styles')) {
+        if (styles) block('У документа несколько связанных наборов стилей.');
+        styles = doc.root;
+      }
     }
     const info = selected.get(name);
     if (info) {
@@ -196,5 +200,8 @@ export function readPackage(parts) {
     }
   }
   check(sources.size === selected.size, 'Не все связанные части документа доступны.');
-  return { sources, headingLevel: styleHeadings(styles), warnings: [...warnings], readOnly: [...reasons].join(' ') };
+  return {
+    sources, headingLevel: styleHeadings(styles), visibility: visibilityPolicy(styles),
+    warnings: [...warnings], readOnly: [...reasons].join(' '),
+  };
 }

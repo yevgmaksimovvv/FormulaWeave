@@ -74,7 +74,7 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
       const { doc, hit, scope } = target;
       if (!target.writable || JSON.stringify(draft.tree) === target.original) {
         $('rows').querySelector(`[data-id="${hit.objectId}"] .dw-edit`)?.focus();
-        if (!target.writable) editor.notify('Это копия для просмотра. Исходная формула защищена.', 'warning');
+        if (!target.writable) editor.notify('Изменения не внесены. ' + target.restriction, 'warning');
         return;
       }
       const output = editor.exportFormula('omml');
@@ -104,11 +104,11 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
   function edit(hit, scope) {
     const doc = current();
     const context = 'docx-' + (++serial);
-    const writable = scope === 'fragment' ? hit.canReplaceFragment : hit.canReplaceFormula;
+    const restriction = scope === 'fragment' ? hit.fragmentRestriction : hit.formulaRestriction;
     try {
       editor.setDraft(scope === 'fragment' ? hit.fragmentOmml : hit.omml, 'omml', { context });
       const draft = editor.getDraft();
-      binding = { doc, hit, context, scope, revision: doc.revision, writable,
+      binding = { doc, hit, context, scope, revision: doc.revision, writable: !restriction, restriction,
         initial: draft.revision, original: JSON.stringify(draft.tree) };
       if (!returnAction) returnAction = editor.addAction({
         id: 'dw-return', label: 'К документу', onClick: returnToDocument,
@@ -116,7 +116,7 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
       sync(draft);
       editor.openPanel();
       editor.focus();
-      if (!writable) editor.notify('Открыта копия для просмотра. ' + hit.readOnly, 'warning');
+      if (restriction) editor.notify('Открыта копия для просмотра. ' + restriction, 'warning');
     } catch (error) { fail(error); }
   }
 
@@ -135,7 +135,7 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
             if (editor.getDraft().revision !== draft.revision) throw Error('Формула изменилась. Проверьте её заново.');
             return formulaDocx(output.tree);
           });
-          editor.notify(result, 'success');
+          editor.notify(result.message, result.verified ? 'success' : 'info');
         },
       });
     } catch (error) { fail(error); }

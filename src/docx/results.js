@@ -124,6 +124,7 @@ export function resultRow(group, change, opts) {
   }
   row.append(action);
   const restrictions = [...new Set(group.map(h => h.readOnly).filter(Boolean))];
+  if (!hit.readOnly && hit.formulaRestriction) restrictions.push(hit.formulaRestriction);
   if (restrictions.length) row.append(el('p', 'dw-restriction', restrictions.join(' ')));
   return row;
 }

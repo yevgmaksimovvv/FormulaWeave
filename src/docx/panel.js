@@ -15,7 +15,7 @@ export function attachDocx(editor) {
   const ask = createDialog($);
   const selected = new Set();
   let doc, groups = [], available = [], plan = null, total = 0, page = 0;
-  let operation = 0, saved = -1, saving = false;
+  let operation = 0, saved = -1, requested = -1, saving = false;
   let batch = false, committed = null, redoPreview = null, matchCount = 0;
   const filters = setupFilters(view, search, () => committed ? search() : render());
   const bridge = linkEditor(editor, {
@@ -35,6 +35,7 @@ export function attachDocx(editor) {
     function load() {
       doc = next;
       saved = -1;
+      requested = -1;
       redoPreview = null;
       bridge.expire();
       $('start').hidden = true;
@@ -56,10 +57,13 @@ export function attachDocx(editor) {
       requestAnimationFrame(() => fields.find.focus({ preventScroll: true }));
     }
     if (doc && ((doc.dirty && saved !== doc.revision) || selected.size)) {
+      const unverified = doc.dirty && requested === doc.revision;
       ask({
         heading: 'Открыть другой документ?',
-        content: [el('p', '', 'Текущая история правок и отмеченные замены будут удалены. Сначала скачайте копию, если хотите сохранить изменения.')],
-        action: 'Открыть другой', accept: load,
+        content: [el('p', '', unverified
+          ? 'Браузер не подтвердил сохранение копии. Проверьте загрузки перед открытием другого файла. История правок и отметки будут удалены.'
+          : 'Текущая история правок и отмеченные замены будут удалены. Сначала скачайте копию, если хотите сохранить изменения.')],
+        action: unverified ? 'Убрать историю и открыть' : 'Открыть другой', accept: load,
       });
     } else load();
   }
@@ -282,9 +286,12 @@ export function attachDocx(editor) {
         if (source !== doc || doc.revision !== revision || selected.size) throw Error('Документ изменился. Повторите сохранение.');
         return source.exportCopy();
       });
-      if (source === doc && doc.revision === revision) saved = revision;
+      if (source === doc && doc.revision === revision) {
+        if (result.verified) saved = revision;
+        else requested = revision;
+      }
       message('alert');
-      editor.notify(result, 'success');
+      editor.notify(result.message, result.verified ? 'success' : 'info');
     } catch (error) {
       if (error.name !== 'AbortError') showError(error);
     } finally {

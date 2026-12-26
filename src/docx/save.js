@@ -32,7 +32,7 @@ export async function saveDocx(name, prepare) {
     const saved = await handle.getFile();
     if (saved.size !== bytes.length || !sameBytes(bytes, new Uint8Array(await saved.arrayBuffer())))
       throw Error('Не удалось подтвердить содержимое сохранённого файла.');
-    return 'Копия сохранена.';
+    return { verified: true, message: 'Копия сохранена.' };
   }
   const file = new Blob([prepare()], { type: mime });
   const address = URL.createObjectURL(file);
@@ -41,5 +41,5 @@ export async function saveDocx(name, prepare) {
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(address), 60_000);
-  return 'Копия передана браузеру для скачивания.';
+  return { verified: false, message: 'Копия передана браузеру. Проверьте список загрузок.' };
 }

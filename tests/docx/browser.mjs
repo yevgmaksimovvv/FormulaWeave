@@ -407,11 +407,99 @@ async function hostPicker() {
     } else assert.equal(state.closed, 0);
     if (['cancel', 'existing', 'changed', 'extension'].includes(mode)) assert.equal(state.writes, 0);
   }
+  await click('example');
+  assert.equal(await dw('dialog').isVisible(), false, 'Подтверждённая запись не требует повторного согласия');
+  assert.equal(await dw('undo').isEnabled(), false);
   await page.evaluate(() => { window.showSaveFilePicker = undefined; });
   await click('save');
   await dw('alert').waitFor();
   assert.match(await dw('alert').innerText(), /недоступно/);
   await done('Модель диалога WebView2, отмена и запрет перезаписи');
+}
+
+async function unconfirmedDownload() {
+  const { page, dw, click, snapshot, done } = await start(360, 760);
+  await page.evaluate(() => { HTMLAnchorElement.prototype.click = () => {}; });
+  await click('demo');
+  await click('all');
+  await click('apply');
+  await click('save');
+  assert.match(await page.locator('#notification').innerText(), /список загрузок/);
+  await click('example');
+  await dw('dialog').waitFor();
+  assert.match(await dw('dialog-body').innerText(), /не подтвердил сохранение/);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'dw-cancel');
+  await snapshot('unconfirmed-download');
+  await page.keyboard.press('Escape');
+  assert.equal(await dw('undo').isEnabled(), true);
+  assert.equal(await page.locator('.dw-added').count(), 4);
+  await click('example');
+  await click('confirm');
+  assert.equal(await dw('dialog').isVisible(), false);
+  assert.equal(await dw('undo').isEnabled(), false);
+  await done('Неподтверждённое скачивание не сбрасывает правки без согласия');
+}
+
+async function sourceProtection() {
+  const { page, dw, name, click, upload, download, done } = await start();
+  const box = `<m:box><m:e>${run('a')}</m:e></m:box>`;
+  const hidden = '<m:r><w:rPr><w:rStyle w:val="Dim"/></w:rPr><m:t>T</m:t></m:r>';
+  const styles = '<w:style w:type="character" w:styleId="Dim"><w:rPr><w:vanish/></w:rPr></w:style>';
+  const input = sample(
+    p(formula(box + run('+y'))) + p(formula(run('T') + run('otal'))) + p(formula(hidden)),
+    { related: [['styles', 'styles', styles]] },
+  );
+  await upload(input);
+  await dw('document').waitFor();
+  assert.match(await dw('rows').innerText(), /потеря структуры/i);
+  await page.locator('.dw-edit').first().click();
+  await page.locator('#source').fill('a+z');
+  assert.equal(await dw('return').innerText(), 'К документу');
+  await click('return');
+  assert.equal(await dw('dialog').isVisible(), false);
+  assert.equal(await dw('undo').isEnabled(), false);
+  await name('find').fill('T');
+  assert.equal(await page.locator('.dw-row').count(), 1);
+  assert.match(await dw('rows').innerText(), /стиль/i);
+  assert.equal(await dw('all').isDisabled(), true);
+  await page.locator('button[data-mode=fragment]').click();
+  await name('find').fill('T');
+  assert.equal(await page.locator('.dw-fragment').count(), 0);
+  await page.locator('button[data-mode=symbol]').click();
+  await name('find').fill('y');
+  await name('replace').fill('z');
+  await click('all');
+  await click('apply');
+  assert.equal(xmlText((await download()).bytes), xmlText(input).replace('+y', '+z'));
+  await done('Скрытый стиль и исходная структура защищены, точечная правка доступна');
+}
+
+async function notificationReflow() {
+  const { page, click, snapshot, done } = await start(1140, 760);
+  await click('demo');
+  await click('all');
+  await click('apply');
+  await page.waitForFunction(() => document.activeElement.id === 'dw-save');
+  await click('undo');
+  const notice = page.locator('#notification');
+  await notice.waitFor();
+  const before = await notice.evaluate(el => el.style.left);
+  await page.evaluate(() => {
+    const extra = document.createElement('span');
+    extra.id = 'additional-navigation';
+    extra.style.width = '48px';
+    document.getElementById('navigation').append(extra);
+  });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  if (before) assert.notEqual(await notice.evaluate(el => el.style.left), before);
+  await page.locator('#additional-navigation').evaluate(el => el.remove());
+  await checkWidth(page, 360, 1, 'Уведомление');
+  assert.equal(await notice.evaluate(el => el.style.left), '');
+  const rect = await notice.boundingBox();
+  assert.ok(rect && rect.width >= 180 && rect.height < 95 && rect.x >= 0 && rect.x + rect.width <= 360);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'dw-redo');
+  await snapshot('notification-narrow', false);
+  await done('Уведомление после расширения навигации и перехода с 1140 на 360 пикселей');
 }
 
 async function checkWidth(page, width, dpr, state) {
@@ -505,6 +593,9 @@ async function responsive(dpr) {
 try {
   if (evidence) await mkdir(evidence);
   assert.deepEqual(await readFile(resolve(dist, 'licenses/fflate.txt')), await readFile(resolve('node_modules/fflate/LICENSE')));
+  await notificationReflow();
+  await sourceProtection();
+  await unconfirmedDownload();
   await activeDraft();
   await batch();
   await individual();

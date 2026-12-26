@@ -1,5 +1,6 @@
 import { inspectTree } from '../ui/model.js';
 import { check, limits } from './archive.js';
+import { hidesText, standaloneVisibility } from './visibility.js';
 import { attr, isMath, isWord, M, MS, on, parseXml, serialize, W, WS, walk } from './xml.js';
 
 const shapes = new Map(Object.entries({
@@ -37,7 +38,7 @@ const props = new Set(('argPr argSz ctrlPr rPr sty scr nor lit aln brk type degH
   'hideBot hideTop hideLeft hideRight strikeBLTR strikeH strikeTLBR strikeV').split(' '));
 for (const key of shapes.keys()) props.add(key + 'Pr');
 const wordProps = new Set(('rPr rFonts b bCs i iCs color sz szCs lang noProof kern spacing u highlight shd ' +
-  'rStyle vertAlign strike dstrike caps smallCaps position').split(' '));
+  'rStyle vertAlign strike dstrike caps smallCaps position vanish webHidden specVanish').split(' '));
 
 function validChildren(el) {
   const name = el.localName;
@@ -55,7 +56,7 @@ const invalidMath = 'Неизвестная или повреждённая ст
 const hidden = 'В формуле есть скрытые фрагменты.';
 const nonMath = 'Обычный текст внутри формулы.';
 
-export function analyze(doc, root) {
+export function analyze(doc, root, visibility = standaloneVisibility) {
   const span = doc.span(root);
   check(isMath(root, 'oMath'), 'Нужна одна формула OfficeMath.');
   check(span.end - span.start <= limits.formula, 'Одна из формул больше 128 КиБ.');
@@ -74,7 +75,10 @@ export function analyze(doc, root) {
     if (!isMath(el, 't') && Array.from(el.childNodes).some(n => n.nodeType === 3 && n.data.trim()))
       reason ||= invalidMath;
     if (isWord(el)) {
-      if (!wordProps.has(name)) reason ||= isWord(el, 'vanish') ? hidden : invalidMath;
+      if (!wordProps.has(name)) reason ||= invalidMath;
+      if (hidesText(el)) reason ||= hidden;
+      if (name === 'rStyle' && (!isWord(el.parentNode, 'rPr') ||
+        !(isMath(el.parentNode.parentNode, 'r') || isMath(el.parentNode.parentNode, 'ctrlPr')))) reason ||= invalidMath;
       formatWarning = true;
     } else if (!isMath(el) || el.namespaceURI !== root.namespaceURI || !validChildren(el)) {
       reason ||= invalidMath;
@@ -92,10 +96,12 @@ export function analyze(doc, root) {
       units.push({ node: el, role, roles, shape, containers, type: arg ? 'argument' : kind ? 'shape' : 'formula' });
     }
     if (isMath(el, 'r')) {
+      reason ||= visibility(el, 'character');
       run = { node: el, role, roles, shape, containers, type: 'run', text: '', leaves: [], reason: '' };
       units.push(run);
       runs.push(run);
     }
+    if (isMath(el, 'ctrlPr') && el.children.length) reason ||= visibility(el, 'character');
     if (isMath(el, 't')) {
       if (!run || !isMath(el.parentNode, 'r') || el.textContent.length > 32_768) reason ||= invalidMath;
       else {
@@ -129,6 +135,45 @@ function expressionChildren(node) {
   return Array.from(node.children).filter(child => !isMath(child, 'argPr') && !isMath(child, 'ctrlPr'));
 }
 
+// Разбиение текста на несколько m:r допустимо. Перенос через границу
+// аргумента, исчезновение контейнера и смена числа ячеек — уже потеря.
+function topology(node) {
+  const parts = [];
+  for (const child of node.children) {
+    if (!isMath(child) || props.has(child.localName)) continue;
+    if (isMath(child, 'r')) {
+      if (parts.at(-1) !== 'r') parts.push('r');
+      continue;
+    }
+    // В экспортированных документах пустой скрытый показатель бывает опущен.
+    if (isMath(child, 'deg') && !child.children.length && isMath(node, 'rad')) continue;
+    parts.push(topology(child));
+  }
+  return node.localName + '(' + parts.join(',') + ')';
+}
+
+function preserved(source, root) {
+  return isMath(root, 'oMath') && topology(source) === topology(root);
+}
+
+// Проверяем именно исходное выделение до передачи в редактор. При ручном
+// наборе новая формула может уже не содержать опущенную конструкцию.
+export function structuralRestriction(unit, range, core) {
+  if (!range) return 'Нет отдельного участка для структурной замены.';
+  if (!core?.parseFormula || !core?.serializeFormula) return 'Для структурной замены нужен редактор формул.';
+  const loss = (unit.type === 'formula' ? 'Замена всей формулы' : 'Замена фрагмента') +
+    ' отключена. Возможна потеря структуры.';
+  try {
+    const source = asOmml(unit);
+    const input = core.parseFormula(source, 'omml');
+    if (input.warnings.length) return loss;
+    const output = core.serializeFormula(input.tree, 'omml');
+    return !output.warnings.length && preserved(parseXml(source).root, parseXml(output.text).root) ? '' : loss;
+  } catch {
+    return loss;
+  }
+}
+
 // The source XML is never used as replacement markup. Require an unambiguous,
 // warning-free conversion through the trusted local formula module.
 export function replacementContent(source, core, namespace) {
@@ -141,8 +186,9 @@ export function replacementContent(source, core, namespace) {
   const { missing } = inspectTree(tree, true);
   check(!missing.length, missing[0]);
   const output = core.serializeFormula(tree, 'omml');
-  check(!warnings.length && !output.warnings.length, 'Редактор сообщил о возможных потерях при замене.');
   const safe = parseXml(output.text);
+  check(!warnings.length && !output.warnings.length && preserved(parsed.root, safe.root),
+    'Возможна потеря структуры при преобразовании формулы замены.');
   const result = analyze(safe, safe.root);
   check(!result.reason && result.text.trim() && safe.root.namespaceURI === M, 'Не удалось проверить формулу замены.');
   const fragments = expressionChildren(safe.root);
@@ -169,6 +215,11 @@ export function replacementContent(source, core, namespace) {
 export function fragmentRange(doc, unit) {
   const nodes = unit.type === 'argument' || unit.type === 'formula' ? expressionChildren(unit.node) : [unit.node];
   if (!nodes.length) return null;
+  for (let i = 1; i < nodes.length; i++) {
+    let node = nodes[i - 1].nextSibling;
+    while (node && node.nodeType !== 1) node = node.nextSibling;
+    if (node !== nodes[i]) return null;
+  }
   const start = doc.span(nodes[0]).start;
   const end = doc.span(nodes.at(-1)).end;
   if (/<!--|<\?/.test(doc.text.slice(start, end))) return null;

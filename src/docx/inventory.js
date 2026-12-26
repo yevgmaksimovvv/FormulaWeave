@@ -1,6 +1,6 @@
 import { check, limits } from './archive.js';
 import { analyze } from './math.js';
-import { attr, isMath, isWord, on, walk, wordChild } from './xml.js';
+import { attr, isMath, isWord, walk, wordChild } from './xml.js';
 
 const labels = {
   main: 'Основной текст', header: 'Верхний колонтитул', footer: 'Нижний колонтитул',
@@ -32,7 +32,6 @@ function localRestriction(el) {
       if ((lock && attr(lock) !== 'unlocked') || wordChild(props, 'dataBinding'))
         return 'Элемент управления заблокирован или связан с данными.';
     }
-    if (isWord(el, 'r') && on(wordChild(wordChild(el, 'rPr'), 'vanish'))) return 'Скрытый текст.';
   }
   return '';
 }
@@ -74,7 +73,7 @@ function readStory(model, part, index, state) {
   function record(kind, node, ctx) {
     check(state.records.size < limits.objects, 'Слишком много объектов в документе.');
     if (!section) setSection(labels[story]);
-    const math = kind === 'formula' ? analyze(doc, node) : null;
+    const math = kind === 'formula' ? analyze(doc, node, model.visibility) : null;
     const id = 'o' + (state.records.size + 1);
     const item = {
       id, objectId: id, kind, story, part, paragraph: ctx.p?.id ?? 0, note: ctx.note ?? null,
@@ -113,6 +112,8 @@ function readStory(model, part, index, state) {
     item.text = item.field + ' ' + item.value;
   }
   function visit(el, ctx) {
+    const type = isWord(el, 'p') ? 'paragraph' : isWord(el, 'r') ? 'character' : isWord(el, 'tbl') ? 'table' : '';
+    if (type && !ctx.reason) ctx = { ...ctx, reason: model.visibility(el, type) };
     if (isWord(el, 'p')) {
       const p = { id: ++paragraph, entries: [], text: '', prose: false };
       const level = ctx.table || ctx.box ? 0 : model.headingLevel(el);

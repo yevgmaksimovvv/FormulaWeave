@@ -1,9 +1,13 @@
 import { check, limits } from './archive.js';
-import { asOmml, fragmentRange } from './math.js';
+import { asOmml, fragmentRange, structuralRestriction } from './math.js';
 
 const targets = new WeakMap();
 const symbolPattern = /^[\p{L}\p{Nd}\p{Sm}+\-*/=]$/u;
 const identifier = /^[\p{L}\p{M}\p{N}\p{Cf}_]$/u;
+const mark = /^[\p{M}\p{Cf}\p{Emoji_Modifier}]$/u;
+const number = /^\p{Nd}$/u;
+const separator = /^[.,\u066b\u066c\u00a0\u2009\u202f]$/u;
+const partial = 'Часть слова, числа или составного обозначения.';
 const hasRole = (unit, q) =>
   (!q.role || unit.role === q.role || (q.within && unit.roles.includes(q.role))) &&
   (!q.shape || unit.shape === q.shape || (q.within && unit.containers.includes(q.shape)));
@@ -13,36 +17,44 @@ export function verifySymbol(text) {
     'Введите один математический знак, букву или цифру.');
 }
 
-function neighboring(node, key) {
-  let n = node[key];
-  while (n && n.nodeType !== 1) n = n[key];
+function previousElement(node) {
+  let n = node.previousSibling;
+  while (n && n.nodeType !== 1) n = n.previousSibling;
   return n;
 }
 
-// Spaces between XML tags are not spaces between variables. Look through
-// adjacent runs, even if a word was split at a style boundary by Word.
-function neighborLetters(runs, reverse) {
-  const edges = new Map();
-  let last;
-  let letter;
-  for (const run of reverse ? [...runs].reverse() : runs) {
-    if (neighboring(run.node, reverse ? 'nextSibling' : 'previousSibling') !== last) letter = '';
-    edges.set(run, letter);
-    if (run.text) letter = reverse ? [...run.text][0] : [...run.text].at(-1);
-    last = run.node;
+// Смена оформления между соседними m:r не разрывает слово или число.
+// Граница аргумента, напротив, начинает новую последовательность.
+function runPositions(runs) {
+  const positions = new Map();
+  let chars = [], previous;
+  for (const run of runs) {
+    if (previousElement(run.node) !== previous) chars = [];
+    const start = chars.length;
+    for (const char of run.text) chars.push(char);
+    positions.set(run, { chars, start, end: chars.length });
+    previous = run.node;
   }
-  return edges;
+  return positions;
+}
+
+function splitsToken(chars, at) {
+  if (at <= 0 || at >= chars.length) return false;
+  const left = chars[at - 1], right = chars[at];
+  if (mark.test(right) || (identifier.test(left) && identifier.test(right))) return true;
+  if (separator.test(right)) return number.test(left) && number.test(chars[at + 1]);
+  if (separator.test(left)) return number.test(chars[at - 2]) && number.test(right);
+  return false;
 }
 
 function* symbolMatches(record, query) {
   const { doc, math } = record;
-  const before = neighborLetters(math.runs, false);
-  const after = neighborLetters(math.runs, true);
+  const positions = runPositions(math.runs);
   const wanted = query.symbol;
   for (const unit of math.runs) {
     if (!hasRole(unit, query) || (!query.similar && !unit.text.includes(wanted))) continue;
-    const letters = [...unit.text];
-    let cursor = 0;
+    const { chars, start: first, end } = positions.get(unit);
+    let cursor = first;
     for (const node of unit.leaves) {
       const { openEnd, contentEnd } = doc.span(node);
       const raw = doc.text.slice(openEnd, contentEnd);
@@ -55,20 +67,18 @@ function* symbolMatches(record, query) {
       }
       for (const piece of pieces) {
         const pos = cursor++;
-        const found = letters[pos];
+        const found = chars[pos];
         const exact = found === wanted;
         if (!exact && (!query.similar || found.normalize('NFKC') !== wanted.normalize('NFKC'))) continue;
-        const left = letters[pos - 1] ?? before.get(unit);
-        const right = letters[pos + 1] ?? after.get(unit);
-        const inWord = identifier.test(found) && (identifier.test(left) || identifier.test(right));
+        const inWord = splitsToken(chars, pos) || splitsToken(chars, pos + 1);
         if (inWord && !query.includeSkipped) continue;
-        const reason = unit.reason || (inWord ? 'Часть слова, числа или составного обозначения.' :
+        const reason = unit.reason || (inWord ? partial :
           exact ? '' : 'Совпадение только после нормализации Unicode.');
         const start = openEnd + piece.index;
         yield {
           unit, matched: found, reason,
           symbol: { start, end: start + piece[0].length },
-          fragment: letters.length === 1 && unit.leaves.length === 1 ? fragmentRange(doc, unit) : null,
+          fragment: end - first === 1 && unit.leaves.length === 1 ? fragmentRange(doc, unit) : null,
         };
       }
     }
@@ -116,6 +126,7 @@ function* unitMatches(record, query, matches) {
     return;
   }
   const seen = new Set();
+  const positions = matches && runPositions(math.runs);
   for (const unit of math.units) {
     if (!hasRole(unit, query)) continue;
     if (!matches) {
@@ -126,9 +137,17 @@ function* unitMatches(record, query, matches) {
     const fragment = fragmentRange(doc, unit);
     const key = fragment ? fragment.start + ':' + fragment.end : doc.span(unit.node).start;
     if (seen.has(key) || (matches && !matches(unit))) continue;
+    let reason = unit.reason;
+    if (unit.type === 'run') {
+      const { chars, start, end } = positions.get(unit);
+      if (splitsToken(chars, start) || splitsToken(chars, end)) {
+        if (!query.includeSkipped) continue;
+        reason = partial;
+      }
+    }
     seen.add(key);
     const matched = unit.type === 'formula' ? math.text : unit.node.textContent.trim();
-    yield { unit, matched, fragment: unit.type === 'formula' ? null : fragment, reason: unit.reason };
+    yield { unit, matched, fragment: unit.type === 'formula' ? null : fragment, reason };
   }
 }
 
@@ -151,17 +170,25 @@ export function search(index, query, core, owner, revision) {
     const { item, math, doc } = record;
     if (!filter(item, q)) continue;
     const formula = math && fragmentRange(doc, math.units[0]);
+    let wholeRestriction;
     for (const { unit, symbol, fragment, reason, matched } of unitMatches(record, q, matches)) {
       if (q.text && !matched.includes(q.text)) continue;
       check(results.length < limits.objects * 2, 'Слишком много совпадений. Уточните раздел или запрос.');
       const readOnly = item.readOnly || reason || '';
-      const structured = !readOnly && !!core?.parseFormula && !!core?.serializeFormula;
+      let partRestriction;
       const at = symbol?.start ?? (unit ? doc.span(unit.node).start : 0);
       const hit = Object.freeze({
         ...item, id: item.id + '.' + at, readOnly, matched, role: unit?.role ?? null,
         roles: Object.freeze(unit?.roles ?? []), shape: unit?.shape ?? null,
-        canReplace: !readOnly && !!symbol, canReplaceFragment: structured && !!fragment,
-        canReplaceFormula: structured && !!formula,
+        canReplace: !readOnly && !!symbol,
+        get formulaRestriction() {
+          return readOnly || (wholeRestriction ??= structuralRestriction(math.units[0], formula, core));
+        },
+        get fragmentRestriction() {
+          return readOnly || (partRestriction ??= structuralRestriction(unit, fragment, core));
+        },
+        get canReplaceFragment() { return !this.fragmentRestriction; },
+        get canReplaceFormula() { return !this.formulaRestriction; },
         get fragmentOmml() { return fragment ? asOmml(unit) : null; },
       });
       targets.set(hit, { owner, revision, symbol, fragment, formula });

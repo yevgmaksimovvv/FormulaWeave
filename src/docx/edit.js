@@ -30,8 +30,9 @@ function collect(index, edits, core, owner, revision) {
       range = positions.symbol;
       to = escapeText(text);
     } else {
-      check(text === undefined && (scope === 'formula' ? target.canReplaceFormula :
-        scope === 'fragment' && target.canReplaceFragment), 'Структурная замена здесь недоступна.');
+      check(text === undefined && (scope === 'formula' || scope === 'fragment'), 'Структурная замена здесь недоступна.');
+      const restriction = scope === 'formula' ? target.formulaRestriction : target.fragmentRestriction;
+      check(!restriction, restriction);
       range = positions[scope];
       check(typeof omml === 'string' && omml.length <= limits.formula, 'Проверьте размер формулы замены.');
       const key = ns + omml;

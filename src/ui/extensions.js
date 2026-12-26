@@ -9,18 +9,23 @@ export function createShell() {
   const notification=document.getElementById('notification');
   const panels=new Map();
   let active='editor', timer;
-  function notify(message,kind='info') {
-    clearTimeout(timer);
-    notification.className=kind;
-    notification.textContent=message;
-    notification.hidden=!message;
+  function positionNotification() {
     notification.style.removeProperty('left');
-    if(message && !navigation.hidden && innerWidth>950) {
+    if(!notification.hidden && !navigation.hidden && innerWidth>950) {
       // Prefer the gap in the header when panels are present.
       const left=navigation.getBoundingClientRect().right;
       const right=document.querySelector('.meta').getBoundingClientRect().left;
       if(right-left>notification.offsetWidth+10) notification.style.left=(left+right-innerWidth)+'px';
     }
+  }
+  window.addEventListener('resize',positionNotification);
+  new ResizeObserver(positionNotification).observe(navigation);
+  function notify(message,kind='info') {
+    clearTimeout(timer);
+    notification.className=kind;
+    notification.textContent=message;
+    notification.hidden=!message;
+    positionNotification();
     if(message) timer=setTimeout(()=>{notification.hidden=true;},kind==='success'?2600:7500);
   }
   function openPanel(id='editor') {

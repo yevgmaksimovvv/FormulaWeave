@@ -88,7 +88,8 @@ test('неизвестная разметка, неполное преобраз
     },
   });
   const edit = { target: lossy.search()[0], scope: 'formula', omml: formula(run('z')) };
-  assert.throws(() => lossy.plan([edit]), /потерях/);
+  assert.equal(edit.target.canReplaceFormula, false);
+  assert.throws(() => lossy.plan([edit]), /потеря структуры/i);
   const alone = openDocx(source, null);
   assert.equal(alone.search()[0].canReplaceFormula, false);
   assert.throws(() => alone.search({ fragment: 'x' }), /редактор/);
