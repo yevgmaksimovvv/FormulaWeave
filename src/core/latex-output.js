@@ -51,7 +51,16 @@ export function writeLatex(tree, warn, mathlive) {
     return empty(node) ? '' : node.type === 'row' || compound(node) ? braced(node) : write(node);
   }
   function rowsOf(node) {
-    return node.rows.map(r => r.map(write).join('&')).join('\\\\');
+    return node.rows.map(r => {
+      const line = r.map(write).join('&');
+      if (node.layout !== 'equations') return line;
+      // Явная пустая группа отличает пустую строку от завершающего переноса.
+      // Звёздочка и квадратная скобка после \\ могут быть параметрами переноса.
+      if (!line || line.startsWith('*') || line.startsWith('[') || line.startsWith('\\left[')) {
+        return '{' + line + '}';
+      }
+      return line;
+    }).join('\\\\');
   }
   function matrix(node, name) {
     return `\\begin{${name}}${rowsOf(node)}\\end{${name}}`;

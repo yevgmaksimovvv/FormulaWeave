@@ -109,6 +109,38 @@ test('пропуски строк не теряются и отмечаются 
   assert.deepEqual(parseFormula(tex`\begin{matrix}a&\\&b\end{matrix}`).warnings, []);
 });
 
+test('завершающий перенос gathered отличается от явно пустой строки', () => {
+  const normal = tex`\begin{gathered}u\\v\end{gathered}`;
+  for (const ending of [tex`\\`, '\\\\ \n ']) {
+    const finalBreak = normal.replace('\\end', ending + '\\end');
+    for (const wrap of [body => body, body => '\\prod_{' + body + '}^m j']) {
+      const { tree, warnings } = parseFormula(wrap(finalBreak));
+      assert.deepEqual(warnings, []);
+      assert.deepEqual(tree, parseFormula(wrap(normal)).tree);
+      assert.equal((tree.sub ?? tree).rows.length, 2);
+      assert.deepEqual(parseFormula(serializeFormula(tree, 'omml').text).tree, tree);
+    }
+  }
+  const blank = parseFormula(tex`\begin{gathered}u\\{}\\\end{gathered}`);
+  assert.equal(blank.tree.rows.length, 2);
+  assert.match(blank.warnings.join(' '), /строка 2/);
+  const stack = parseFormula(tex`\sum_{\substack{v\\}}^m a`).tree;
+  const field = serializeFormula(stack, 'mathlive');
+  assert.ok(field.text.includes(tex`v\\{}\end{gathered}`));
+  assert.deepEqual(parseFormula(field.text, 'mathlive').tree, stack);
+});
+
+test('группа в начале строки защищает звёздочку и квадратные скобки в обоих форматах', () => {
+  const input = tex`\sum_{\substack{u\\{*a}\\{[v,w]}}}^m j`;
+  const { tree } = parseFormula(input);
+  for (const format of ['latex', 'mathlive']) {
+    const result = serializeFormula(tree, format);
+    assert.ok(result.text.includes(tex`u\\{*a}\\{\left[v,w\right]}`), result.text);
+    assert.doesNotMatch(result.warnings.join(' '), /структура|не удалось повторно/i);
+    assert.deepEqual(parseFormula(result.text, format).tree, tree);
+  }
+});
+
 test('ошибки группировки и неоднозначные разделители не проходят как обычные строки', () => {
   for (const input of [
     tex`\substack`, tex`\substack a`, tex`\substack\{a\\b\}`, tex`\substack{a\\b`,

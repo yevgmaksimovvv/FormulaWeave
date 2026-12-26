@@ -149,6 +149,17 @@ test('исходная запись многострочного предела 
   assert.equal(session.current.draft.source,initial);
 });
 
+test('необязательный перенос перед концом gathered не препятствует экспорту',()=>{
+  const rows=String.raw`\begin{gathered}j>1\\j<5\\\end{gathered}`;
+  for(const input of [rows,'\\sum_{'+rows+'}^m t']) {
+    const draft=makeDraft(input);
+    assert.ok(draft.ready);
+    assert.equal(draft.slots,0);
+    assert.deepEqual(parseFormula(exportDraft(draft,'omml').text).tree,draft.tree);
+    assert.equal((draft.tree.sub??draft.tree).rows.length,2);
+  }
+});
+
 test('переключение, правка производной записи, возврат к цветному оригиналу и Undo',()=>{
   const session=createSession();
   const original='  \\textcolor[HTML]{A32754}{q}  ';

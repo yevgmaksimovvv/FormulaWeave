@@ -155,7 +155,9 @@ export function parseLinear(source, format, warn) {
       if (!nextLine.includes(peek())) break;
       const separator = take();
       if (separator !== '\\\\') continue;
-      if (layout === 'matrix' && stops.includes(peek())) break;
+      // Перед \end{gathered} последний перенос может закрывать заполненную
+      // строку. В \substack{...\\} вторая строка остаётся незаполненной.
+      if (stops.includes(peek()) && (layout === 'matrix' || peek() === '\\end')) break;
       if (layout === 'equations' && (peek() === '[' || peek() === '*')) {
         error('Неоднозначный перенос строки. Заключите начало следующей строки в группу или уберите параметр переноса.');
       }

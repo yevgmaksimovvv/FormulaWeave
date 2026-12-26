@@ -21,6 +21,19 @@ export async function semantics(browser,browserPage,width,height) {
     await id('format').selectOption('auto');
     await press('Alt+1');
   }
+  async function replaceGlyph(from,to) {
+    await press('Alt+1');
+    const selected=await id('editor').evaluate((f,from)=>{
+      for(let i=0;i<f.lastOffset;i++) if(f.getValue([i,i+1],'latex')===from) {
+        f.selection={ranges:[[i,i+1]],direction:'forward'};
+        return f.getValue(f.selection,'latex');
+      }
+    },from);
+    assert.equal(selected,from);
+    await press(to);
+    assert.deepEqual(await id('editor').evaluate(f=>f.errors),[]);
+    assert.doesNotMatch(await id('warning').innerText(),/не удалось повторно|неоднозначный перенос/i);
+  }
   async function speech(pattern,old=null) {
     const nodes=(await cdp.send('Accessibility.getFullAXTree')).nodes;
     const textbox=nodes.find(n=>n.role?.value==='textbox' && n.name?.value==='Формула');
@@ -177,15 +190,7 @@ export async function semantics(browser,browserPage,width,height) {
   await shot('stacked-limit');
   await click('copy');
   assert.deepEqual(parseFormula((await writes()).at(-1),'omml').tree,expected(stacked));
-  await press('Alt+1');
-  const selected=await id('editor').evaluate(f=>{
-    for(let i=0;i<f.lastOffset;i++) if(f.getValue([i,i+1],'latex')==='h') {
-      f.selection={ranges:[[i,i+1]],direction:'forward'};
-      return f.getValue(f.selection,'latex');
-    }
-  });
-  assert.equal(selected,'h');
-  await press('z');
+  await replaceGlyph('h','z');
   const corrected=expected(stacked.replace('ne h','ne z'));
   assert.deepEqual(expected(await source()),corrected);
   await press('Control+z');
@@ -203,5 +208,27 @@ export async function semantics(browser,browserPage,width,height) {
   await fill(String.raw`\sum_{\substack{r=4\\}}^p r`);
   assert.ok(await id('copy').isDisabled());
   assert.match(await id('warning').innerText(),/строку 2/);
+  await replaceGlyph('4','6');
+  assert.ok(await id('copy').isDisabled());
+  assert.match(await id('warning').innerText(),/строку 2/);
+  assert.deepEqual(expected(await value()),expected(String.raw`\sum_{\substack{r=6\\{}}}^p r`));
+  await clear();
+  await fill(String.raw`\sum_{\begin{gathered}u\\v\\\end{gathered}}^m j`);
+  assert.ok(await id('copy').isEnabled());
+  await replaceGlyph('u','q');
+  assert.deepEqual(expected(await source()),expected(String.raw`\sum_{\substack{q\\v}}^m j`));
+
+  await clear();
+  await fill(String.raw`\sum_{\substack{u\\{*b}\\{[r,s]}}}^m j`);
+  for(const [from,to,after] of [
+    ['u','q',String.raw`\sum_{\substack{q\\{*b}\\{[r,s]}}}^m j`],
+    ['b','d',String.raw`\sum_{\substack{q\\{*d}\\{[r,s]}}}^m j`],
+    ['s','z',String.raw`\sum_{\substack{q\\{*d}\\{[r,z]}}}^m j`],
+  ]) {
+    await replaceGlyph(from,to);
+    assert.ok(await id('copy').isEnabled());
+    assert.deepEqual(expected(await value()),expected(after));
+    assert.deepEqual(expected(await source()),expected(after));
+  }
   await finish();
 }
