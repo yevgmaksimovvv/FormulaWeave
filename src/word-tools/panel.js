@@ -28,9 +28,13 @@ export function installWordTools(editor, word) {
 
   function preparing(value) {
     checking = value;
-    $('refresh').disabled = !!busy || checking;
-    numbers.block(checking);
-    for (const button of panel.querySelectorAll('.wt-jump')) button.disabled = checking;
+    $('refresh').disabled = !!busy;
+    // Keep the tab order stable if the debounce timer fires after Tab.
+    // Both refresh() and commit() reject every action while checking.
+    for (const button of panel.querySelectorAll('#wt-refresh,#wt-number,#wt-update,#wt-link,.wt-jump')) {
+      if (checking) button.setAttribute('aria-disabled', 'true');
+      else button.removeAttribute('aria-disabled');
+    }
   }
 
   function clear(resetFilters = false) {

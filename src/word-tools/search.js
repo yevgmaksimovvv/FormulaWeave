@@ -1,7 +1,7 @@
 import { el, options } from '../docx/panel-view.js';
 import { groupMatches } from '../docx/results.js';
 import { editCount, formulaCount } from '../docx/vocabulary.js';
-import { matchRow } from './view.js';
+import { matchRow, showComparison } from './view.js';
 
 const pageSize = 12;
 
@@ -12,25 +12,44 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
   let preview, revision = 0, timer, pending = false;
   const visible = () => groups.slice(page * pageSize, (page + 1) * pageSize);
 
+  const bar = $('page');
+  const pageText = el('span');
+  bar.append(pageText);
+  const arrows = [-1, 1].map(step => {
+    const button = el('button', '', step < 0 ? 'Назад' : 'Дальше');
+    button.onclick = () => {
+      page += step;
+      draw();
+      (button.disabled ? bar.querySelector('button:enabled') : button)?.focus();
+    };
+    bar.append(button);
+    return { button, step };
+  });
+
   function paginate() {
     const pages = Math.ceil(groups.length / pageSize);
-    const bar = $('page');
     bar.hidden = pages < 2;
-    bar.replaceChildren();
     if (bar.hidden) return;
     const start = page * pageSize;
-    bar.append(el('span', '', (start + 1) + '–' + Math.min(groups.length, start + pageSize) + ' из ' + groups.length));
-    for (const [step, text] of [[-1, 'Назад'], [1, 'Дальше']]) {
-      const button = el('button', '', text);
+    pageText.textContent = (start + 1) + '–' + Math.min(groups.length, start + pageSize) + ' из ' + groups.length;
+    for (const { button, step } of arrows) {
       button.disabled = page + step < 0 || page + step >= pages;
-      button.onclick = () => {
-        page += step;
-        draw();
-        const enabled = Array.from(bar.querySelectorAll('button:enabled'));
-        (enabled.find(b => b.textContent === text) ?? enabled[0])?.focus();
-      };
-      bar.append(button);
     }
+  }
+
+  // The host confirms only the comparison. Never recreate the reader's
+  // current page, checkboxes or navigation when an asynchronous reply lands.
+  function displayPreview() {
+    const changes = new Map(preview.changes.map(change => [change.item.id, change]));
+    for (const row of $('rows').children) {
+      const change = changes.get(row.dataset.id);
+      if (change && !showComparison(row, change)) {
+        preview = null;
+        message('problem', 'Не удалось показать одну из замен. Исключите эту формулу.');
+        return;
+      }
+    }
+    $('apply').disabled = false;
   }
 
   function draw() {
@@ -50,8 +69,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     $('apply').disabled = true;
     $('apply').textContent = selected.size ? 'Применить ' + editCount(selected.size) : 'Применить замены';
     message('picked', selected.size ? 'Выбрано ' + selected.size : '');
-    const changes = new Map(preview?.changes.map(change => [change.item.id, change]));
-    const rows = bucket.map(group => matchRow(group, changes.get(group[0].item.id), {
+    const rows = bucket.map(group => matchRow(group, {
       selected, batch, toggle, go,
     }));
     const list = $('rows');
@@ -63,12 +81,8 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
           'Добавьте уравнение в редакторе и обновите список.'));
       list.append(empty);
     }
-    if (pending) for (const jump of list.querySelectorAll('.wt-jump')) jump.disabled = true;
-    if (rows.some(r => r.querySelector('.dw-unavailable') && changes.has(r.dataset.id))) {
-      preview = null;
-      message('problem', 'Не удалось показать одну из замен. Исключите эту формулу.');
-    }
-    if (preview) $('apply').disabled = false;
+    if (pending) for (const jump of list.querySelectorAll('.wt-jump')) jump.setAttribute('aria-disabled', 'true');
+    if (preview) displayPreview();
     if (focus) Array.from(list.querySelectorAll('[data-choice]')).find(box => box.dataset.choice === focus)?.focus({ preventScroll: true });
     paginate();
   }
@@ -89,7 +103,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
       if (current !== revision || !scan) return;
       preview = result;
       message('problem', result.warnings.join(' '));
-      draw();
+      displayPreview();
     } catch (error) {
       if (!scan) return;
       if (!tools.snapshot) fail(error);
@@ -193,7 +207,8 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     $('rows').replaceChildren();
     $('apply').textContent = 'Применить замены';
     $('all').checked = $('all').indeterminate = false;
-    $('page').replaceChildren();
+    bar.hidden = true;
+    pageText.textContent = '';
     $('sectionId').replaceChildren();
     message('section-start');
     $('count').textContent = '';

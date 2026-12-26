@@ -160,7 +160,7 @@ function pick(entries, selected, toggle, text, key) {
   return box;
 }
 
-export function matchRow(group, change, { batch, selected, toggle, go }) {
+export function matchRow(group, { batch, selected, toggle, go }) {
   const item = group[0].item;
   const row = el('div', 'wt-row');
   row.dataset.id = item.id;
@@ -173,12 +173,9 @@ export function matchRow(group, change, { batch, selected, toggle, go }) {
   }
   choice.append(location(item));
   row.append(choice);
-  if (change) row.append(...comparison(change));
-  else {
-    row.append(expression(item, 'В Word'));
-    if (batch) row.append(el('span', 'dw-arrow'), el('span', 'dw-unchanged',
-      group.some(hit => selected.has(hit.id)) ? 'Нет предпросмотра' : 'Без изменений'));
-  }
+  row.append(expression(item, 'В Word'));
+  if (batch) row.append(el('span', 'dw-arrow'), el('span', 'dw-unchanged',
+    group.some(hit => selected.has(hit.id)) ? 'Нет предпросмотра' : 'Без изменений'));
   row.append(jump(item, go));
   if (batch && group.length > 1) {
     const list = el('div', 'wt-occurrences');
@@ -194,6 +191,20 @@ export function matchRow(group, change, { batch, selected, toggle, go }) {
   const note = [...new Set(reasons.filter(Boolean))].join(' ');
   if (note) row.append(el('p', 'dw-restriction', note));
   return row;
+}
+
+// A reply can arrive while a reader is scrolling the equation. Keep the
+// original focusable container, including its scroll position, in the DOM.
+export function showComparison(row, change) {
+  const [before, arrow, after] = comparison(change);
+  const box = row.querySelector('.dw-math');
+  const { scrollLeft, scrollTop } = box;
+  box.replaceChildren(...before.childNodes);
+  row.querySelector('.dw-arrow').replaceWith(arrow);
+  row.querySelector('.dw-unchanged').replaceWith(after);
+  box.scrollLeft = scrollLeft;
+  box.scrollTop = scrollTop;
+  return !row.querySelector('.dw-unavailable');
 }
 
 export function linkRow(target, selected, choose, go) {

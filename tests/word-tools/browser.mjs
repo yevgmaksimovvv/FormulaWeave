@@ -7,6 +7,7 @@ import { resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fixture, simulateWord } from './fixture.js';
 import { checkPanels } from './panels.mjs';
+import { checkKeyboard } from './keyboard.mjs';
 
 const root = resolve(process.argv[2] ?? 'dist');
 const output = process.env.FORMULAWEAVE_EVIDENCE;
@@ -354,7 +355,8 @@ async function interrupted(width) {
 }
 
 try {
-  if (!process.argv.includes('--combined')) {
+  if (!quick && !process.argv.includes('--combined')) await checkKeyboard(open, report);
+  if (!process.argv.includes('--combined') && !process.argv.includes('--keyboard')) {
     for (const [w, h] of [[1050, 760], [1000, 700], [760, 600], [360, 780], [320, 680], [240, 520], [180, 390]]) {
       await example(w, h);
     }
@@ -363,7 +365,7 @@ try {
       for (const w of [360, 1000]) await interrupted(w);
     }
   }
-  if (!quick) await checkPanels(open, output, report);
+  if (!quick && !process.argv.includes('--keyboard')) await checkPanels(open, output, report);
   assert.deepEqual(errors, []);
 } finally {
   if (output) await writeFile(resolve(output, 'checks.json'), JSON.stringify({ browser: browser.version(), report, errors }, null, 2));

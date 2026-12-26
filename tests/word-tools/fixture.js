@@ -23,7 +23,13 @@ export function fixture() {
   });
   const compound = convertFormula('\\frac{a}{T}+\\frac{b}{T}', 'latex', 'omml').text;
   const long = convertFormula(Array(60).fill('x').join('+'), 'latex', 'omml').text;
-  return { items, long, compound: { ...items[0], id: 'm7', ordinal: 7, paragraph: 13, omml: compound, number: null,
+  const wide = convertFormula('\\frac{z}{T}+' + Array(40).fill('u').join('+'), 'latex', 'omml').text;
+  const pages = Array.from({ length: 29 }, (_, i) => {
+    const id = 'm' + (i + 1);
+    const omml = i === 0 ? wide : items[0].omml;
+    return { ...items[0], id, ordinal: i + 1, paragraph: i + 1, omml, number: null, slots: entries(omml, id) };
+  });
+  return { items, long, pages, compound: { ...items[0], id: 'm7', ordinal: 7, paragraph: 13, omml: compound, number: null,
     slots: entries(compound, 'm7') } };
 }
 
@@ -167,6 +173,7 @@ export function simulateWord({ data, delayEditor }) {
         { ...items[1], id: 'm9', ordinal: 9, paragraph: 15, number: null, slots: [], omml: null, readOnly: 'Скрытый фрагмент.' });
     },
     old() { items[0].number = '9'; },
+    pages() { items = structuredClone(data.pages); },
     stress() {
       items = Array.from({ length: 14 }, (_, i) => ({
         ...data.items[0], id: 'm' + (i + 1), ordinal: i + 1, paragraph: i + 1, number: null,

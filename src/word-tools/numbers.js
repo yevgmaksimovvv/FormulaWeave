@@ -7,13 +7,12 @@ export function setupNumbers({ $ }, tools, { commit, go }) {
   let scan = null;
   let chosen = null;
   let proposed = null;
-  let blocked = false;
 
   function buttons() {
     const n = scan?.numbering;
-    $('number').disabled = blocked || !proposed;
-    $('link').disabled = blocked || !chosen || !!n?.linkError;
-    $('update').disabled = blocked || !n?.targets.length || !!n.updateError;
+    $('number').disabled = !proposed;
+    $('link').disabled = !chosen || !!n?.linkError;
+    $('update').disabled = !n?.targets.length || !!n.updateError;
   }
 
   function choose(target) {
@@ -64,7 +63,7 @@ export function setupNumbers({ $ }, tools, { commit, go }) {
   }
 
   $('number').onclick = () => {
-    if (!scan || !proposed || blocked) return;
+    if (!scan || !proposed || $('number').disabled) return;
     const number = proposed;
     commit(() => tools.number(), () => 'Добавлен номер (' + number + ')');
   };
@@ -85,5 +84,5 @@ export function setupNumbers({ $ }, tools, { commit, go }) {
     $('number').textContent = 'Добавить номер';
     buttons();
   }
-  return { load, clear, block(value) { blocked = value; buttons(); } };
+  return { load, clear };
 }
