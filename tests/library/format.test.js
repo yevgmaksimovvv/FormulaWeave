@@ -276,3 +276,36 @@ test('подсказка о последнем знаке дроби исчез�
   }
   assert.match(editorDraft('\\frac{\\mathbf{c-}}{y}', 'latex').advisory, /числитель/);
 });
+
+test('после замены знака с двумя свойствами сохраняется строго совпадающая запись', () => {
+  const sources = [
+    ['mathml', '<math><mi mathvariant="bold" mathcolor="#BB3333">x</mi></math>'],
+    ['omml', serializeFormula(parseFormula('\\textcolor[HTML]{BB3333}{\\mathbf{x}}').tree, 'omml').text],
+  ];
+  for (const [format, source] of sources) {
+    const editor = session();
+    const api = createFormatting(editor, editorDraft);
+    editor.setDraft(source, format);
+    const original = api.capture(editor.getDraft());
+    assert.equal(original.source, source);
+    api.insert(original);
+    editor.edit('5', true);
+    const edited = editor.getDraft();
+    assert.equal(edited.source, '\\textcolor[HTML]{BB3333}{\\mathbf{5}}');
+    assert.deepEqual(edited.tree, parseFormula(edited.source, 'latex').tree);
+    const saved = api.capture(edited);
+    api.insert(saved);
+    assert.deepEqual(editor.current.draft.tree, edited.tree);
+    assert.equal(serializeFormula(edited.tree, 'omml').text,
+      serializeFormula(parseFormula(source, format).tree, 'omml').text.replace('>x<','>5<'));
+    assert.equal(api.read(original).base.source, source);
+
+    for (const wrong of [
+      '\\textcolor[HTML]{BB3333}{\\mathbf{6}}', '\\textcolor[HTML]{AA3333}{\\mathbf{5}}',
+      '\\textcolor[HTML]{BB3333}{\\mathit{5}}', '\\textcolor[HTML]{BB3333}{\\mathbf{\\text{5}}}',
+    ]) {
+      editor.setDraft(edited.source, 'latex', {tree:parseFormula(wrong,'latex').tree});
+      assert.throws(() => api.capture(editor.getDraft()), /различаются/);
+    }
+  }
+});

@@ -5,6 +5,7 @@ import {installHost, wordAndLibrary} from './word.mjs';
 import {checkContrast} from './contrast.mjs';
 import {focusChecks} from './focus.mjs';
 import {libraryDocx} from './docx.mjs';
+import {saveCurrent, mixedSources, wordSelection, recoveryChecks} from './recovery.mjs';
 import {encodeLibrary} from '../../src/library/catalog.js';
 import {parseFormula} from '../../src/core/index.js';
 
@@ -364,3 +365,7 @@ for (const [theme, width] of [['dark',320], ['light',720], ['dark',1200]]) {
 
 await freshProfile(profile => run(profile, focusChecks));
 await freshProfile(profile => run(profile, libraryDocx));
+for (const virtual of [false,true]) await freshProfile(profile => run(profile, saveCurrent, {virtual}));
+await freshProfile(profile => run(profile, mixedSources));
+await freshProfile(profile => run(profile, mixedSources, {virtual:true, init:wordSelection}));
+await freshProfile(profile => run(profile, recoveryChecks, {virtual:true}));

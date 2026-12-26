@@ -25,7 +25,11 @@ export function retainSingleStyle(previous, next) {
     atom = atom.body;
   }
   if (atom.type !== 'symbol' || [...atom.value].length !== 1) return next;
-  const tree = layers.reduceRight((body, layer) => style(body, layer.variant, layer.color), next.tree);
+  // OMML and MathML may put both properties on one atom. The LaTeX writer
+  // nests the face inside the color. Build that exact shape for the edited
+  // atom so saving it can still require strict equality with the parsed text.
+  const tree = layers.reduceRight((body, {variant, color}) =>
+    variant && color ? style(style(body, variant), null, color) : style(body, variant, color), next.tree);
   const output = serializeFormula(tree, 'latex');
   const draft = makeDraft(output.text, 'latex', {
     context:next.context, tree, warnings:unique(next.warnings, output.warnings),

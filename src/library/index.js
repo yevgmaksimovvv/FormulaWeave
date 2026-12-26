@@ -328,6 +328,7 @@ export function installLibrary(editor) {
       ui.query.focus();
     } catch (error) { report(error); }
   };
+  ui.save.onclick = saveDraft;
   ui.query.oninput = () => {page = 0; render();};
   function turn(delta) {
     page += delta;

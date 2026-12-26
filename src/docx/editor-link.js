@@ -1,3 +1,4 @@
+import { parseFormula, serializeFormula } from '../core/index.js';
 import { checkedOMML, formulaDocx } from './sample.js';
 import { inspectTree } from '../ui/model.js';
 import { el } from './panel-view.js';
@@ -46,6 +47,27 @@ export function createDialog($) {
   };
 }
 
+// With a toolbar override draft.source is generated OMML. At this point
+// that very representation failed verification. Offer a checked rendering of
+// the whole styled tree, or explicitly label the source before the override.
+function recoveryText(draft, appearance) {
+  if (!appearance) return {text:draft.source};
+  for (const [format, name] of [['latex','LaTeX'], ['mathml','MathML']]) {
+    try {
+      const {text, warnings} = serializeFormula(draft.tree, format);
+      if (warnings.length) continue;
+      const parsed = parseFormula(text, format);
+      if (!parsed.warnings.length && JSON.stringify(parsed.tree) === JSON.stringify(draft.tree)) {
+        return {text, note:'В записи ' + name + ' сохранено оформление из редактора.'};
+      }
+    } catch { /* Try the other checked format before offering the base. */ }
+  }
+  return {
+    text:appearance.base.source,
+    note:'Ниже приведена исходная запись до оформления. Выбранные на панели цвет и начертание в этот текст не входят.',
+  };
+}
+
 export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) {
   let binding = null, returnAction, serial = 0;
   const stale = 'Цель изменилась. Откройте формулу из документа заново.';
@@ -70,13 +92,14 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
     source.readOnly = true;
     source.spellcheck = false;
     source.setAttribute('aria-label', 'Исходная запись');
-    source.value = draft.source;
+    const recovery = recoveryText(draft, editor.getAppearance());
+    source.value = recovery.text;
     source.rows = 4;
     source.onfocus = () => source.select();
     const select = el('button', 'dw-fragment', 'Выделить исходную запись');
     select.onclick = () => { source.focus(); source.select(); };
     const hint = inspectTree(draft.tree).kinds.has('style')
-      ? 'Word хранит оформление у отдельных символов. Например, у знака суммы и скобок цвет всей группы может потеряться. Попробуйте оформить только аргументы.'
+      ? 'Word хранит оформление у отдельных символов. Знак корня, сумма или скобки могут потерять цвет. Попробуйте оформить только аргументы.'
       : 'Проверьте границы групп, составные обозначения и пустые аргументы формулы.';
     ask({
       heading: replacing ? 'Замена остановлена' : 'Не удалось подготовить DOCX',
@@ -84,7 +107,8 @@ export function linkEditor(editor, { $, ask, current, onApply, pending, fail }) 
       content: [
         el('p', 'dw-warning', error.message),
         el('p', '', hint),
-        el('p', '', 'Чтобы перенести исходную запись как текст, выделите её и нажмите Ctrl + C.'),
+        ...(recovery.note ? [el('p', '', recovery.note)] : []),
+        el('p', '', 'Чтобы перенести запись как текст, выделите её и нажмите Ctrl + C.'),
         source, select,
       ],
       accept() {
