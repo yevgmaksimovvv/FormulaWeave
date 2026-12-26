@@ -9,6 +9,7 @@ import { describe, linkDescription } from './description.js';
 import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachControls } from './controls.js';
+import { installFieldAppearance, toField } from './appearance.js';
 
 const $ = id=>document.getElementById(id);
 function text(node,value) { if(node.textContent!==value) node.textContent=value; }
@@ -33,6 +34,7 @@ export function createEditor() {
   field.menuItems=[];
   field.smartFence=true;
   const setDescription=linkDescription(field);
+  const setFieldAppearance=installFieldAppearance(field);
   const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
   const session=createSession();
   const shell=createShell();
@@ -88,8 +90,8 @@ export function createEditor() {
       // Only core-generated LaTeX reaches the renderer. The original source
       // (including XML, pasted text and unsupported commands) stays in the model.
       field.disabled=false;
-      const preview=editableText(draft);
-      field.setValue(preview??'',{format:'latex',silenceNotifications:true});
+      const preview=editableText(draft.appearance?.base ?? draft);
+      field.setValue(toField(preview??''),{format:'latex',silenceNotifications:true});
       if (field.errors.length) throw Error();
       if(selection && selection.ranges.every(r=>r.every(offset=>offset>=0 && offset<=field.lastOffset))) {
         field.selection=selection;
@@ -221,6 +223,7 @@ export function createEditor() {
 
   function update(replace=true) {
     if($('notification').classList.contains('success')) $('notification').hidden=true;
+    setFieldAppearance(session.current.draft.appearance);
     if(replace) showPreview();
     render();
     notifyListeners();
@@ -249,13 +252,13 @@ export function createEditor() {
     if(['power','index','sum','integral','limit'].includes(template)) {
       latex=latex.replace('#0','\\mleft.#0\\mright.');
     }
-    field.insert(latex,{format:'latex',focus:true,selectionMode:'placeholder'});
+    field.insert(toField(latex),{format:'latex',focus:true,selectionMode:'placeholder'});
     syncVisual();
   }
   function travel(action) {
     if(!action()) return false;
     update();
-    if(document.activeElement!==source) focus();
+    if(document.activeElement!==source && !document.activeElement?.closest('.fw-appearance')) focus();
     return true;
   }
   const undo=()=>travel(session.undo), redo=()=>travel(session.redo);
@@ -315,6 +318,8 @@ export function createEditor() {
   return Object.freeze({
     getDraft,getDraftKey,setDraft,setTree,setViewFormat,undo,redo,focus,
     bindDraftContext,
+    getAppearance:session.getAppearance,
+    setAppearance(options) {session.setAppearance(options);update();},
     exportFormula:format=>exportDraft(session.current.draft,format),
     onChange(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
     getTarget:transfer.getTarget,setTarget:transfer.setTarget,

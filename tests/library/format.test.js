@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {parseFormula, serializeFormula} from '../../src/core/index.js';
 import {createFormatting, withAppearance} from '../../src/library/format.js';
+import {fromField, toField} from '../../src/ui/appearance.js';
+import {createSession} from '../../src/ui/session.js';
 import {makeDraft as editorDraft, prepareCopy} from '../../src/ui/model.js';
 
 const sample = '   \\frac{\\sqrt{x+1}}{y-2}  ';
@@ -40,30 +42,15 @@ test('выбор одной характеристики сохраняет др
   assert.deepEqual(withAppearance(tree, {}), tree);
 });
 
-// A deliberately small API double. Each history entry has its own identity,
-// even if several states project to identical OMML.
-function makeDraft(source, format, options = {}) {
-  const {tree, warnings} = options.tree ? options : parseFormula(source, format);
-  return {source, format, tree, ready:true, context:options.context ?? null, warnings:warnings ?? []};
-}
 function session() {
-  const history = [];
-  let index = -1;
-  function setDraft(source, format, options) {
-    history.splice(++index, Infinity, makeDraft(source, format, options));
-  }
-  function setTree(tree, options) {
-    setDraft(serializeFormula(tree, 'omml').text, 'omml', {tree, ...options});
-  }
-  return {
-    setDraft, setTree, undo:() => index--, redo:() => index++,
-    getDraft:() => structuredClone(history[index]), getDraftKey:() => history[index],
-  };
+  const editor = createSession();
+  editor.getDraft = () => structuredClone(editor.current.draft);
+  return editor;
 }
 
 test('повторное оформление, отмена, независимая вставка и последующая правка', () => {
   const editor = session();
-  const format = createFormatting(editor, makeDraft);
+  const format = createFormatting(editor, editorDraft);
   const draft = editor.getDraft;
   editor.setDraft(sample, 'latex', {context:'doc.1'});
   format.apply(draft(), {variant:'bold'});
@@ -94,7 +81,7 @@ test('повторное оформление, отмена, независим�
 
 test('одинаковый вид не связывает два разных исходника и не скрывает подмену дерева', () => {
   const editor = session();
-  const format = createFormatting(editor, makeDraft);
+  const format = createFormatting(editor, editorDraft);
   const draft = editor.getDraft;
   for (const source of [sample, sample.trim()]) {
     editor.setDraft(source, 'latex');
@@ -122,4 +109,84 @@ test('сохраняется признак риска из другой про�
   assert.doesNotMatch(reopened.draft.warnings.join(' '), /Закрытые сведения/);
   assert.throws(() => api.read({...saved, source:'\\href{https://example.invalid}{a}'}), /исполняемых/);
   assert.throws(() => api.read({...saved, source:'\\frac{x}{}'}), /знаменат/);
+});
+
+test('команды MathLive переводятся отдельно от ручного LaTeX и разделителей матрицы', () => {
+  const visual = String.raw`\begin{matrix}\bm{x}&\mathnormal{2}\\bm&\mathbfit{y}\end{matrix}`;
+  const latex = String.raw`\begin{matrix}\mathbf{x}&\mathit{2}\\bm&\boldsymbol{y}\end{matrix}`;
+  assert.equal(fromField(visual), latex);
+  assert.equal(toField(latex), latex.replace('boldsymbol', 'mathbfit'));
+  assert.equal(fromField('\\bmod + \\text{\\textbackslash{}bm}'), '\\bmod + \\text{\\textbackslash{}bm}');
+  const editor = createSession();
+  editor.setDraft('\\bm{z}', 'latex');
+  assert.equal(editor.current.draft.tree.variant, 'bold-italic');
+  editor.edit('\\bm{x}', true);
+  assert.equal(editor.current.draft.tree.variant, 'bold');
+  editor.edit('\\bm{z}');
+  assert.equal(editor.current.draft.tree.variant, 'bold-italic');
+  assert.equal(editor.current.draft.source, '\\bm{z}');
+});
+
+test('выбор панели переживает незавершённую визуальную правку, сброс и возврат по истории', () => {
+  const editor = createSession();
+  const options = {variant:'italic', color:'#245BBC'};
+  editor.setDraft('x', 'latex', {context:'doc.1'});
+  editor.setAppearance(options);
+  editor.edit('\\frac{x}{}', true);
+  assert.equal(editor.current.draft.ready, false);
+  assert.equal(editor.getAppearance().color, '#245BBC');
+  assert.throws(() => prepareCopy(editor.current.draft, 'omml'), /знаменател/);
+  editor.edit('\\frac{x}{5}', true);
+  assert.equal(editor.current.draft.ready, true);
+  assert.equal(editor.current.draft.context, 'doc.1');
+  assert.match(prepareCopy(editor.current.draft, 'omml').text, /m:val="i".*w:val="245BBC".*<m:t>5/);
+  editor.setAppearance({color:null, variant:null});
+  assert.equal(editor.current.draft.source, '\\frac{x}{5}');
+  assert.equal(editor.getAppearance(), null);
+  editor.undo();
+  const snapshot = editor.getAppearance();
+  snapshot.base.source = 'чужая строка';
+  snapshot.base.warnings.push('Подмена');
+  assert.equal(editor.getAppearance().base.source, '\\frac{x}{5}');
+  assert.ok(!editor.getAppearance().base.warnings.includes('Подмена'));
+  editor.redo();
+  assert.equal(editor.getAppearance(), null);
+  editor.undo();
+  editor.edit('  \\mathrm{q}  ');
+  assert.equal(editor.getAppearance(), null);
+  assert.equal(editor.current.draft.source, '  \\mathrm{q}  ');
+  assert.equal(editor.current.draft.tree.variant, 'normal');
+  assert.equal(editor.canRedo, false);
+});
+
+test('одно явно оформленное обозначение при замене на число сохраняет свойства до сброса и после него', () => {
+  const editor = session();
+  const api = createFormatting(editor, editorDraft);
+  const old = ' \\textcolor[HTML]{BB3333}{\\mathbf{x}} ';
+  editor.setDraft(old, 'latex');
+  editor.setAppearance({color:'#245BBC'});
+  editor.edit('5', true);
+  const styled = editor.current.draft;
+  assert.equal(styled.tree.color, '#245BBC');
+  assert.equal(styled.tree.body.variant, 'bold');
+  editor.setAppearance({});
+  assert.equal(editor.current.draft.tree.color, '#BB3333');
+  assert.equal(editor.current.draft.tree.body.variant, 'bold');
+  assert.equal(editor.current.draft.tree.body.body.value, '5');
+  const template = api.capture(editor.getDraft());
+  assert.deepEqual(api.read(template).draft.tree, editor.current.draft.tree);
+  editor.restore();
+  assert.equal(editor.current.draft.source, old);
+});
+
+test('ошибка оформления оставляет исходную формулу, контекст и точку отката без изменений', () => {
+  const editor = createSession();
+  editor.setDraft('x', 'latex', {context:'word.2'});
+  const before = editor.current;
+  for (const bad of [{variant:'unknown'}, {color:'url(a)'}, {color:'#12233'}]) {
+    assert.throws(() => editor.setAppearance(bad), /цвет/);
+    assert.throws(() => editor.setDraft('z', 'latex', {appearance:bad}), /цвет/);
+    assert.equal(editor.current, before);
+  }
+  assert.equal(editor.current.draft.context, 'word.2');
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {freshProfile, run} from './driver.mjs';
+import {appearanceChecks} from './appearance.mjs';
 import {encodeLibrary} from '../../src/library/catalog.js';
 import {parseFormula} from '../../src/core/index.js';
 
@@ -27,7 +28,9 @@ async function author(ui) {
   assert.equal(await find('.fw-colors ' + active).count(), 0);
   await press('Control+y');
   assert.equal(await find('.fw-colors ' + active).count(), 1);
-  assert.equal(await find('#editor').evaluate(el => el.value), '\\textcolor{#245BBC}{\\mathbf{' + source.trim() + '}}');
+  // The field edits the base only. Its glyphs are checked against OMML below.
+  assert.equal(await find('#editor').evaluate(el => el.value), source.trim());
+  assert.equal(await ui.source(), '\\textcolor[HTML]{245BBC}{\\mathbf{' + source.trim() + '}}');
   await click('#original');
   const xml = await ui.source();
   assert.equal((xml.match(/<w:color w:val="245BBC"\/>/g) ?? []).length, 6);
@@ -348,3 +351,5 @@ async function simulatedHost(ui) {
 }
 
 await freshProfile(profile => run(profile, simulatedHost, {virtual:true}));
+
+await freshProfile(profile => run(profile, appearanceChecks));

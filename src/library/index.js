@@ -271,7 +271,12 @@ export function installLibrary(editor) {
       busy = true;
       let incoming;
       try { incoming = await readBackup(file, format.read); }
-      finally { busy = false; }
+      finally {
+        busy = false;
+        // A search while the file is being read may have rendered disabled
+        // controls. Refresh them on success, malformed input or read failure.
+        render();
+      }
       if (editor.getPanel() !== 'library' || dialog.open || before !== store.state) {
         throw new Error('Откройте библиотеку и выберите файл ещё раз.');
       }

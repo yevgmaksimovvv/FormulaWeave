@@ -1,4 +1,5 @@
 import { serializeFormula } from '../core/index.js';
+import { appearanceSnapshot, decorate, fromField, retainSingleStyle } from './appearance.js';
 import { emptyDraft, failedDraft, formats, makeDraft, project, unique } from './model.js';
 
 // Switching a representation never replaces the authoritative tree. History stores
@@ -32,7 +33,11 @@ export function createSession() {
   }
 
   function edit(source, visual = false, view = state.view) {
-    const {draft,saved} = state;
+    const {saved} = state;
+    // The quick input is an explicit replacement of the displayed source.
+    // Only the visual field edits the base under the toolbar's overrides.
+    const appearance = visual ? state.draft.appearance : null;
+    const draft = appearance?.base ?? state.draft;
     const format = visual ? 'mathlive' : view;
     const derived = visual ? draft.format !== 'latex' : view !== 'auto' && view !== draft.format;
     const keep = draft.tree && draft.ready && (derived || (visual && (draft.warnings.length || draft.previewWarnings.length)));
@@ -41,9 +46,12 @@ export function createSession() {
     const warnings=source.trim()?unique(state.losses??[],carry):[];
     let next;
     try {
-      next = makeDraft(source, format, {context:draft.context,warnings},visual);
+      next = makeDraft(visual ? fromField(source) : source, format, {context:draft.context,warnings},visual);
+      if (visual) next = retainSingleStyle(draft, next);
+      if (appearance) next = decorate(next, appearance);
     } catch (error) {
       next = failedDraft(source, visual?'latex':view, error, draft.context);
+      if (appearance) next = decorate(next, appearance);
     }
     const pinned=visual && view==='auto' || state.pinned && view==='latex';
     record({
@@ -58,9 +66,18 @@ export function createSession() {
     record({draft,view,saved:null});
   }
   function setDraft(source, format = 'auto', options = {}) {
-    const draft = makeDraft(source,format,options);
+    const draft = decorate(makeDraft(source,format,options), options.appearance);
     const linear=['latex','ascii','unicodemath'].includes(format);
-    load(draft,options.viewFormat??(linear?format:undefined));
+    load(draft,options.viewFormat??(linear && !draft.appearance?format:undefined));
+  }
+  function setAppearance(options) {
+    if (!state.draft.ready) throw Error(state.draft.error || 'Сначала заполните формулу.');
+    const base=state.draft.appearance?.base ?? state.draft;
+    const draft=decorate(base,options);
+    const saved=state.saved ?? (draft!==base ? base : null);
+    // Resetting the toolbar never discards a previous conversion's source.
+    record({...state, draft, view:state.view==='auto'?'latex':state.view,
+      saved:draft===base && saved===base ? null : saved});
   }
   function setTree(tree, options = {}) {
     const {text, warnings} = serializeFormula(tree,'omml');
@@ -90,7 +107,17 @@ export function createSession() {
   function bindDraftContext(revisionAtWrite, context) {
     if (revision !== revisionAtWrite || !state.draft.ready || state.draft.context != null ||
         typeof context !== 'string' || !context) return false;
-    state = {...state, draft:{...state.draft,context}};
+    const draft = {...state.draft, context};
+    let {saved} = state;
+    if (draft.appearance) {
+      // Reset and visual edits use the base of this exact styled expression.
+      // Rebind a copy, never any previous entry or an unrelated saved source.
+      const {base} = draft.appearance;
+      const bound = {...base, context};
+      draft.appearance = {...draft.appearance, base:bound};
+      if (saved === base) saved = bound;
+    }
+    state = {...state, draft, saved};
     return true;
   }
   return {
@@ -98,7 +125,8 @@ export function createSession() {
     get revision() {return revision;},
     get canUndo() {return past.length>0;},
     get canRedo() {return future.length>0;},
-    load, setDraft, setTree, selectFormat, restore, edit, bindDraftContext,
+    load, setDraft, setTree, setAppearance, selectFormat, restore, edit, bindDraftContext,
+    getAppearance:()=>appearanceSnapshot(state.draft),
     clear:()=>record({draft:emptyDraft(state.draft.context),view:state.pinned?'auto':state.view,saved:null}),
     select:selection=>{state={...state,selection};},
     undo:()=>travel(past,future),
