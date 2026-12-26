@@ -52,7 +52,7 @@ await Promise.all([
   // on every platform so release checksums do not depend on checkout settings.
   ...Object.entries({
     'index.html': ['ui/index.html'],
-    'app.css': ['ui/app.css', 'docx/panel.css', 'library/library.css'],
+    'app.css': ['ui/app.css', 'docx/panel.css', 'library/library.css', 'word-tools/panel.css'],
   }).map(async ([name, paths]) => {
     const parts = await Promise.all(paths.map(path => readFile(root + 'src/' + path, 'utf8')));
     await writeFile(out + name, parts.join('\n').replaceAll('\r\n', '\n'));

@@ -42,7 +42,7 @@ function inventory(reply) {
   const numbering = Object.freeze({
     ...reply.numbering, targets: Object.freeze(targets),
     location: reply.numbering.placement === 'below' ?
-      'Под формулой справа, в отдельном абзаце вместе с формулой на одной странице.' :
+      'Под формулой справа, в отдельном абзаце с привязкой к формуле.' :
       reply.numbering.placement === 'inline' ? 'В той же строке справа от формулы.' : '',
   });
   return Object.freeze({
@@ -115,7 +115,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
   }
 
   function search(query = {}) {
-    requireValue(scan && !running);
+    requireValue(scan);
     const results = [];
     const { shape, role, within, symbol, format, fragment, text, similar, includeSkipped } = query;
     const math = { shape, role, within, symbol, format, fragment, text, similar, includeSkipped };
