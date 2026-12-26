@@ -10,6 +10,7 @@ import {
 
 const relation = /^[+−\-±∓=<>≤≥≠≈≡∼≃∝∈∉⊂⊃⊆⊇→←↔⇒⇐⇔,;:⋅×÷*∧∨∪∩]$/u;
 const fractionMarks = new Map([['/', 'bar'], ['⁄', 'skw'], ['∕', 'lin'], ['¦', 'noBar']]);
+const formatting = new Set(['\\!', '\\displaystyle', '\\textstyle', '\\scriptstyle', '\\scriptscriptstyle']);
 const isLetter = c => /^[a-zA-Z]$/.test(c);
 const isDigit = c => /^[0-9]$/.test(c);
 const isSeparator = value => relation.test(value) || ['&', '@', '\\\\', '\\end', '\\right', '\\bmod'].includes(value);
@@ -109,6 +110,14 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
   }
   function expect(value) {
     if (!accept(value)) error(`Ожидался знак «${value}».`);
+  }
+  let omittedFormatting = false;
+  function skipFormatting() {
+    if (!formatting.has(peek())) return false;
+    do take(); while (formatting.has(peek()));
+    omittedFormatting = true;
+    warn('Команда изменения размера или интервала опущена.');
+    return true;
   }
   function nested(read) {
     checkDepth(++depth);
@@ -310,6 +319,7 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
   function application(value, large) {
     const position = large ? undefined : withLimits.has(value) ? 'limits' : 'side';
     const bounds = scripts(position);
+    skipFormatting();
     const explicit = accept('▒') || accept('\\of') || accept('⁡');
     let body = row([]);
     if (explicit) body = peek() === '(' ? argument() : factor();
@@ -390,9 +400,6 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
         if (peek() === '[') rawGroup('[', ']');
         return peek() === '{' ? argument() : row([]);
       case 'backslash': return symbol('\\');
-      case '!': case 'displaystyle': case 'textstyle': case 'scriptstyle': case 'scriptscriptstyle':
-        warn('Команда изменения размера или интервала опущена.');
-        return row([]);
       case 'right': case 'mright': case 'end':
         error('Неожиданный конец группы.');
         break;
@@ -403,6 +410,9 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
   }
   function atom(argumentGroup = false) {
     return nested(() => {
+      // В обязательной позиции пропуск отдельного токена сдвинул бы границы
+      // аргументов. В фигурных скобках оформление разбирается внутри sequence.
+      if (formatting.has(peek())) error('Команда оформления не заменяет аргумент. Заключите выражение в фигурные скобки.');
       const current = token();
       const c = take();
       if (c == null) error('Не хватает аргумента формулы.');
@@ -466,6 +476,8 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
     const nodes = [];
     let start = 0;
     while (peek() != null && !stop.includes(peek())) {
+      const separated = skipFormatting();
+      if (peek() == null || stop.includes(peek())) break;
       const c = peek();
       if (set && c === '|' && nodes.length && !isSeparator(nodes.at(-1).value)) {
         take();
@@ -478,20 +490,20 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
         nodes.push(quotient(row(nodes.splice(start)), stop));
         continue;
       }
-      if (latex && c === '.' && nodes.at(-1)?.kind === 'number' && !nodes.at(-1).value.includes('.')
+      if (!separated && latex && c === '.' && nodes.at(-1)?.kind === 'number' && !nodes.at(-1).value.includes('.')
         && !token().gap && isDigit(peek(1)) && !token(1).gap) {
         nodes.at(-1).value += take();
         continue;
       }
       if (token().gap) start = nodes.length;
-      const afterNumber = latex && !token().gap && isDigit(c) && nodes.at(-1)?.kind === 'number'
+      const afterNumber = !separated && latex && !token().gap && isDigit(c) && nodes.at(-1)?.kind === 'number'
         && (isDigit(peek(-1)) || peek(-1) === '.');
       const node = factor();
       if (afterNumber && node.type === 'script' && node.base.kind === 'number') {
         // У 15″ и 15^\circ основание индекса — всё число.
         node.base = symbol(nodes.pop().value + node.base.value, 'number');
         nodes.push(node);
-      } else if (latex && !token(-1).gap && node.kind === 'number' && nodes.at(-1)?.kind === 'number') {
+      } else if (!separated && latex && !token(-1).gap && node.kind === 'number' && nodes.at(-1)?.kind === 'number') {
         nodes.at(-1).value += node.value;
       } else nodes.push(node);
       if (isSeparator(c)) start = nodes.length;
@@ -499,5 +511,7 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
     return row(nodes);
   }
 
-  return sequence();
+  const tree = sequence();
+  if (omittedFormatting && empty(tree)) throw new Error('В формуле есть только оформление. Введите выражение.');
+  return tree;
 }

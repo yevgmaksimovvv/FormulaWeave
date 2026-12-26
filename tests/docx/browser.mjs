@@ -4,7 +4,7 @@ import { resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { strToU8, unzipSync } from 'fflate';
-import { parseFormula } from '../../src/core/index.js';
+import { parseFormula, serializeFormula } from '../../src/core/index.js';
 import { fraction as fractionTree, row, style, symbol } from '../../src/core/tree.js';
 import { demoDocx, openDocx } from '../../src/docx/index.js';
 import { basic, formula, fraction, main, p, run, sample, xmlText } from './fixtures.js';
@@ -385,6 +385,61 @@ async function single() {
   assert.deepEqual(parseFormula(result.objects[0].omml).tree, parseFormula(tex).tree);
   assert.equal(await dw('document').isVisible(), false);
   await done('Отдельное уравнение редактора');
+}
+
+async function unitsAndFormatting() {
+  const { page, dw, nav, click, upload, download, snapshot, done } = await start(1120, 800);
+  const source = page.locator('#source');
+  const field = page.locator('#editor');
+  const input = String.raw`\displaystyle M=\frac{42\,\mathrm{kg}}{t}`;
+  await nav('editor');
+  await source.fill(input);
+  assert.equal(await source.inputValue(), input);
+  assert.match(await page.locator('#warning').innerText(), /размера или интервала/);
+  assert.deepEqual(await field.evaluate(f => f.errors), []);
+  await nav('docx');
+  await click('single');
+  assert.equal(await dw('confirm').innerText(), 'Сохранить DOCX');
+  assert.match(await dw('dialog-body').innerText(), /размера или интервала/);
+  await snapshot('units-and-layout');
+  const first = (await download('confirm')).bytes;
+  const before = openDocx(first);
+  assert.equal(before.search({ text: 'kg', role: 'numerator' }).length, 1);
+  assert.equal(before.search({ symbol: 't', role: 'denominator' }).length, 1);
+  await upload(first);
+  await dw('document').waitFor();
+  await page.locator('.dw-edit').first().click();
+  await page.keyboard.press('Alt+1');
+  const picked = await field.evaluate(f => {
+    for (let i = 0; i < f.lastOffset; i++) {
+      if (f.getValue([i, i + 1], 'latex') !== 't') continue;
+      f.selection = { ranges: [[i, i + 1]], direction: 'forward' };
+      return f.getValue(f.selection, 'latex');
+    }
+  });
+  assert.equal(picked, 't');
+  await page.keyboard.press('v');
+  assert.deepEqual(await field.evaluate(f => f.errors), []);
+  assert.match(await source.inputValue(), /\{v\}/);
+  await click('return');
+  assert.equal(await dw('dialog-title').innerText(), 'Замена формулы');
+  await click('confirm');
+  const edited = (await download()).bytes;
+  // Whole-formula replacement can repeat namespace declarations on the
+  // outer nodes. Compare the raw numerator and the complete generated OMML.
+  const numerator = bytes => xmlText(bytes).match(/<m:num>.*?<\/m:num>/)?.[0];
+  assert.ok(numerator(first));
+  assert.equal(numerator(edited), numerator(first));
+  const updated = openDocx(edited);
+  assert.equal(updated.search({ symbol: 'v', role: 'denominator' }).length, 1);
+  const saved = parseFormula(updated.objects[0].omml, 'omml');
+  assert.deepEqual(saved.warnings, []);
+  assert.deepEqual(serializeFormula(saved.tree, 'omml'), {
+    text: before.objects[0].omml.replace('<m:t>t</m:t>', '<m:t>v</m:t>'), warnings: [],
+  });
+  await click('undo');
+  assert.equal(xmlText((await download()).bytes), xmlText(first));
+  await done('Прямые буквы в числителе, снятие размера, повторная правка знаменателя и отмена');
 }
 
 async function styledDownloads() {
@@ -790,6 +845,7 @@ async function responsive(dpr) {
 try {
   if (evidence) await mkdir(evidence);
   assert.deepEqual(await readFile(resolve(dist, 'licenses/fflate.txt')), await readFile(resolve('node_modules/fflate/LICENSE')));
+  await unitsAndFormatting();
   await styledDownloads();
   await exportRefusal();
   await notificationReflow();
