@@ -1,0 +1,334 @@
+import {button, element, labelButton, preview} from '../library/components.js';
+import {formats} from '../ui/model.js';
+import {types, readLocalFile, previewFile, previewExport} from './model.js';
+import {FileProblem, chooseFormula, saveFormula} from './io.js';
+
+const fileIcon = '<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-17a1 1 0 0 1 1-1ZM14 3v5h5M8.5 12h7m-7 4h5"/></svg>';
+const stale = 'Черновик изменился. Откройте окно файла заново.';
+const supportedText = 'Одна формула в UTF-8. Подойдут файлы .tex, .mml, .xml и .txt.';
+const modeName = format => types[format].name + ' · ' + types[format].suffix;
+
+function textBox(label, value) {
+  const field = element('textarea', 'ff-text');
+  field.setAttribute('aria-label', label);
+  field.readOnly = true;
+  field.rows = 3;
+  field.spellcheck = false;
+  field.value = value;
+  return field;
+}
+
+function controls() {
+  const dialog = element('dialog', 'ff-dialog');
+  dialog.setAttribute('aria-labelledby', 'ff-title');
+  const header = element('header');
+  const title = element('h2', '', 'Файл формулы');
+  title.id = 'ff-title';
+  const close = labelButton(button('', '', 'close'), 'Закрыть');
+  header.append(title, close);
+
+  const modes = element('div', 'ff-modes');
+  modes.setAttribute('role','group');
+  modes.setAttribute('aria-label','Действие с файлом');
+  const open = button('Открыть', '', 'upload');
+  const save = button('Сохранить', '', 'download');
+  modes.append(open, save);
+
+  const input = element('div', 'ff-input');
+  const choose = button('Выбрать файл', 'primary');
+  const supported = element('p', 'ff-muted', supportedText);
+  supported.id = 'ff-supported';
+  choose.setAttribute('aria-describedby', supported.id);
+  input.append(choose, supported);
+
+  const picker = element('label', 'ff-picker', 'Формат файла');
+  const select = element('select');
+  select.setAttribute('aria-label','Формат файла');
+  picker.append(select);
+  const output = element('div', 'ff-output');
+  const feedback = element('p', 'ff-feedback');
+  feedback.setAttribute('role','status');
+  const footer = element('div', 'ff-footer');
+  const cancel = button('Отмена');
+  const submit = button('', 'primary');
+  footer.append(cancel, submit);
+  dialog.append(header, modes, input, picker, output, feedback, footer);
+  return {dialog, close, open, save, input, choose, supported, picker, select, output, feedback, cancel, submit};
+}
+
+export function installFormulaFiles(editor) {
+  const trigger = button('Файл', 'ff-trigger');
+  trigger.insertAdjacentHTML('afterbegin', fileIcon);
+  trigger.setAttribute('aria-haspopup','dialog');
+  trigger.title = 'Открыть или сохранить файл формулы';
+  document.querySelector('#editorPanel .source-head .format').after(trigger);
+  const panel = document.getElementById('editorPanel');
+  let active, preferred;
+
+  trigger.onclick = () => {
+    if (editor.getPanel() !== 'editor' || document.querySelector('dialog[open]')) return;
+    active?.dispose();
+    const snapshot = editor.getDraft();
+    const key = editor.getDraftKey();
+    const original = editor.getAppearance()?.base ?? snapshot;
+    const ui = controls();
+    const {dialog} = ui;
+    const lifecycle = new AbortController();
+    const session = {dispose};
+    active = session;
+    let mode, selected, record, consent, pending, applying = false;
+    let saving = preferred ?? (Object.hasOwn(types,snapshot.viewFormat) ? snapshot.viewFormat : snapshot.format);
+    if (!Object.hasOwn(types, saving)) saving = 'latex';
+
+    function live() {
+      if (active !== session || !dialog.open || editor.getPanel() !== 'editor' || panel.hidden ||
+          document.querySelector('dialog[open]:not(.ff-dialog)')) return false;
+      const current = editor.getDraft();
+      return key === editor.getDraftKey() && current.revision === snapshot.revision && current.context === snapshot.context;
+    }
+    function dispose() {
+      if (active !== session) return;
+      active = null;
+      pending?.abort();
+      lifecycle.abort();
+      unsubscribe();
+      stopNavigation();
+      if (dialog.open) dialog.close();
+      dialog.remove();
+    }
+    function dismiss() {
+      if (pending?.committing) return;
+      dispose();
+    }
+    function invalidate() {
+      if (applying || active !== session) return;
+      const message = pending?.committing ? 'Черновик изменился после начала записи. Проверьте файл.' : stale;
+      dispose();
+      if (editor.getPanel() === 'editor') editor.notify(message, 'warning');
+    }
+    const unsubscribe = editor.onChange(invalidate);
+    const stopNavigation = editor.onPanelChange(dispose);
+    const options = {capture:true, signal:lifecycle.signal};
+    window.addEventListener('pagehide', dispose, options);
+    // Scope the host's shortcuts to this modal only while it owns focus.
+    window.addEventListener('keydown', event => {
+      if (event.isComposing || !dialog.open || !dialog.contains(event.target) && event.target !== document.body) return;
+      if (event.key === 'Escape' || event.altKey && /^Digit[1-4]$/.test(event.code)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'Escape') dismiss();
+      }
+    }, options);
+    document.addEventListener('focusin', event => {
+      const other = event.target.closest?.('dialog[open]');
+      if (other && other !== dialog) dispose();
+    }, options);
+    dialog.oncancel = event => {event.preventDefault(); dismiss();};
+    dialog.onclose = dispose;
+    ui.cancel.onclick = ui.close.onclick = dismiss;
+
+    function say(text = '', error = false, announceOnly = false) {
+      ui.feedback.classList.toggle('sr-only', announceOnly);
+      ui.feedback.classList.toggle('ff-error', error);
+      ui.feedback.textContent = text;
+    }
+    function updateButtons() {
+      const busy = !!pending;
+      ui.open.disabled = ui.choose.disabled = ui.select.disabled = busy;
+      ui.save.disabled = busy || !snapshot.ready;
+      ui.close.disabled = ui.cancel.disabled = !!pending?.committing;
+      if (consent) consent.disabled = busy;
+      ui.submit.disabled = busy || !record || !!consent && !consent.checked;
+      ui.submit.textContent = mode === 'open' ? 'Открыть в редакторе' : 'Сохранить ' + types[saving].suffix;
+      ui.submit.hidden = mode === 'open' && !selected;
+      ui.output.setAttribute('aria-busy',String(busy));
+    }
+    function begin(message) {
+      if (pending) return;
+      if (!live()) return invalidate();
+      const request = new AbortController();
+      pending = request;
+      ui.cancel.focus({preventScroll:true});
+      updateButtons();
+      say(message);
+      return request;
+    }
+    function check(request) {
+      if (pending !== request || request.signal.aborted) throw Error(stale);
+      if (!live()) {
+        invalidate();
+        throw Error(stale);
+      }
+    }
+    function complete(request) {
+      if (active !== session || pending !== request) return;
+      pending = null;
+      updateButtons();
+    }
+    function failure(error, message, local = false) {
+      if (active !== session) return;
+      if (dialog.open && !live()) return invalidate();
+      say(error instanceof FileProblem || local && error?.constructor === Error ? error.message : message, true);
+    }
+    function showOriginal() {
+      const details = element('details');
+      const inputFormat = formats[original.format];
+      details.append(element('summary', '', inputFormat ? 'Исходник · ' + inputFormat : 'Исходник'),
+        textBox('Исходник формулы', original.source));
+      ui.output.append(details);
+    }
+    function reveal() {
+      ui.output.replaceChildren();
+      record = consent = null;
+      say();
+      try {
+        if (mode === 'open' && !selected) return;
+        const data = mode === 'save' ? previewExport(snapshot, saving) : previewFile(selected, ui.select.value || undefined);
+        const box = element('div', 'ff-expression');
+        box.append(preview(data.tree));
+        const source = element('div', 'ff-source');
+        const label = mode === 'open' ? 'Содержимое файла' : 'Запись в файле';
+        const caption = element('div', 'ff-caption');
+        caption.append(element('strong', '', label), element('span', '', 'UTF-8'));
+        source.append(caption, textBox(label, data.text));
+        ui.output.append(box, source);
+        if (mode === 'save') {
+          ui.output.append(element('p','ff-muted',types[saving].hint));
+          if (data.warnings.length || original.source !== data.text) showOriginal();
+        } else {
+          const message = snapshot.source || snapshot.context != null ?
+            'Откроется независимая копия. Ctrl + Z вернёт прежний черновик.' :
+            'Формула откроется в редакторе без привязки к документу.';
+          ui.output.append(element('p','ff-muted',message));
+        }
+        if (data.warnings.length) {
+          const list = element('ul', 'ff-warnings');
+          for (const warning of data.warnings) list.append(element('li','',warning));
+          const agree = element('label','ff-consent');
+          consent = element('input');
+          consent.type = 'checkbox';
+          list.id = 'ff-warnings';
+          consent.setAttribute('aria-describedby',list.id);
+          consent.onchange = updateButtons;
+          agree.append(consent, 'Продолжить с учётом предупреждений');
+          ui.output.append(list, agree);
+        }
+        record = data;
+        const notice = consent ? ' Проверьте предупреждения.' : '';
+        say('Предпросмотр обновлён. ' + types[data.format].name + '.' + notice, false, true);
+      } catch (error) {
+        if (mode === 'save') showOriginal();
+        failure(error,'Не удалось подготовить запись. Проверьте формат.',true);
+      } finally { updateButtons(); }
+    }
+    function pickFormats(list, initial) {
+      ui.picker.hidden = !list.length;
+      ui.select.replaceChildren(...list.map(format => new Option(modeName(format),format)));
+      ui.select.value = initial || '';
+    }
+    function resetChoice() {
+      selected = null;
+      ui.choose.textContent = 'Выбрать файл';
+      ui.choose.className = 'primary';
+      ui.supported.textContent = supportedText;
+    }
+    function setMode(next) {
+      if (pending || next === mode) return;
+      mode = next;
+      resetChoice();
+      ui.open.setAttribute('aria-pressed',String(mode === 'open'));
+      ui.save.setAttribute('aria-pressed',String(mode === 'save'));
+      ui.input.hidden = mode === 'save';
+      pickFormats(mode === 'save' ? Object.keys(types) : [], saving);
+      reveal();
+      dialog.scrollTop = 0;
+    }
+    ui.select.onchange = () => {
+      if (pending) return;
+      if (mode === 'save') saving = ui.select.value;
+      reveal();
+    };
+    ui.open.onclick = () => setMode('open');
+    ui.save.onclick = () => setMode('save');
+
+    ui.choose.onclick = async () => {
+      const request = begin('Выберите файл на этом устройстве.');
+      if (!request) return;
+      resetChoice();
+      record = consent = null;
+      ui.output.replaceChildren();
+      pickFormats([]);
+      updateButtons();
+      let reading = false;
+      try {
+        const file = await chooseFormula(request.signal, () => check(request));
+        check(request);
+        if (!file) return say('Выбор отменён.');
+        reading = true;
+        say('Проверяем запись…');
+        const data = await readLocalFile(file);
+        check(request);
+        selected = data;
+        const txt = data.extension === '.txt';
+        pickFormats(txt ? ['ascii','unicodemath'] : [],
+          /[^\x00-\x7F]/u.test(data.text) ? 'unicodemath' : 'ascii');
+        ui.choose.textContent = 'Другой файл';
+        ui.choose.className = '';
+        ui.supported.textContent = txt ? 'Текстовый файл · .txt' : data.extension;
+        reveal();
+        if (record && !txt) ui.supported.textContent = types[record.format].name + ' · ' + data.extension;
+      } catch (error) {
+        failure(error,'Не удалось открыть файл. Проверьте доступ и повторите выбор.',reading);
+      } finally {
+        complete(request);
+        if (active === session && !pending) (ui.picker.hidden ? ui.choose : ui.select).focus();
+      }
+    };
+    ui.submit.onclick = async () => {
+      if (!record || pending || consent && !consent.checked) return;
+      if (!live()) return invalidate();
+      const data = record;
+      if (mode === 'open') {
+        applying = true;
+        try {
+          editor.setDraft(data.text, data.format, {context:null});
+          if (active !== session) return;
+          preferred = data.format;
+          dispose();
+          editor.focus();
+          const warned = data.warnings.length || !document.getElementById('warning').hidden;
+          editor.notify(warned ? '' : 'Формула открыта.', 'success');
+        } catch (error) {
+          applying = false;
+          failure(error,'Не удалось открыть формулу. Текущий черновик сохранён.');
+        }
+        return;
+      }
+      const request = begin('Готовим файл…');
+      if (!request) return;
+      try {
+        const result = await saveFormula(data, () => check(request), () => {
+          check(request);
+          request.committing = true;
+          say('Завершаем запись…');
+          updateButtons();
+        });
+        check(request);
+        if (!result) return say('Сохранение отменено.');
+        preferred = data.format;
+        dispose();
+        editor.notify(result);
+      } catch (error) {
+        failure(error,'Сохранение не подтверждено. Проверьте файл и повторите с новым именем.');
+      } finally {
+        complete(request);
+        if (active === session) ui.submit.focus();
+      }
+    };
+
+    setMode(snapshot.ready ? 'save' : 'open');
+    document.body.append(dialog);
+    dialog.showModal();
+    (snapshot.ready ? ui.select : ui.choose).focus();
+  };
+}

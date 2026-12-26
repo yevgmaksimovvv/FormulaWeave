@@ -9,8 +9,10 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test",
-    "test:editor": "node --test \"tests/ui/*.test.js\"",
-    "test:ui": "node tests/ui/browser.mjs",
+    "test:editor": "node --test \"tests/ui/*.test.js\" \"tests/files/*.test.js\"",
+    "test:ui": "node tests/ui/browser.mjs && node tests/files/browser.mjs",
+    "test:files": "node --test \"tests/files/*.test.js\"",
+    "test:files:ui": "node tests/files/browser.mjs",
     "test:docx": "node --test \"tests/docx/*.test.js\"",
     "test:docx-ui": "node tests/docx/browser.mjs",
     "test:library": "node --test \"tests/library/*.test.js\"",
