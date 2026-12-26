@@ -46,10 +46,18 @@ namespace FormulaWeave.Tests
         public void EndCustomRecord() { Ends++; IsRecordingCustomRecord = false; }
     }
 
+    public sealed class FakeFont
+    {
+        public string Name = "Cambria Math";
+        public int Size = 11, Color, Bold, Italic, Underline;
+    }
+
     public sealed class FakeDocument
     {
         public FakeWindow Window;
         public string Text = "Head | Tail\r", Package, Failure, Before;
+        public string RunStyle = "reference";
+        public FakeFont Font = new FakeFont();
         public int EquationStart = -1, EquationEnd = -1, Writes, Undos;
         public bool ReadOnly, TrackRevisions, Saved;
         public int ProtectionType = -1;
@@ -104,7 +112,23 @@ namespace FormulaWeave.Tests
             InlineShapes = new Collection(), Hyperlinks = new Collection(), Comments = new Collection(), Bookmarks = new Collection();
         public string Text { get { return doc.Text.Substring(Start, End - Start); } }
         public FakeMaths OMaths { get { return new FakeMaths(doc, Start, End); } }
-        public string WordOpenXML { get { return doc.Package; } }
+        public FakeFont Font { get { return doc.Font; } }
+        public int HighlightColorIndex;
+        public string WordOpenXML
+        {
+            get
+            {
+                if (OMaths.Count == 1) return doc.Package;
+                XNamespace p = EquationXml.P, w = EquationXml.W;
+                var run = new XElement(w + "r",
+                    new XElement(w + "rPr", new XElement(w + "rStyle", new XAttribute(w + "val", doc.RunStyle))),
+                    new XElement(w + "t", Text));
+                return new XElement(p + "package", new XAttribute("nonce", Guid.NewGuid()),
+                    new XElement(p + "part", new XAttribute(p + "name", "/word/document.xml"),
+                        new XElement(p + "xmlData", new XElement(w + "document",
+                            new XElement(w + "body", new XElement(w + "p", run)))))).ToString(SaveOptions.DisableFormatting);
+            }
+        }
 
         public void Select()
         {
@@ -115,6 +139,7 @@ namespace FormulaWeave.Tests
         public void InsertXML(string package)
         {
             if (doc.Failure == "before") throw new InvalidOperationException("private document information");
+            if (doc.Failure == "dirty-only") { doc.Saved = false; throw new InvalidOperationException(); }
             string xml = EquationXml.Extract(package);
             string body = "[" + String.Concat(XElement.Parse(xml).Descendants(EquationXml.M + "t").Select(t => t.Value)) + "]";
             doc.Before = doc.Text;

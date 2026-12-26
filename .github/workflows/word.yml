@@ -16,6 +16,10 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - run: node -e "if (parseInt(process.versions.node, 10) < 22) throw new Error('Требуется Node.js 22 или новее')"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test editor integration and WebView messages
+        run: node --test "tests/word/*.test.js"
       - name: Compile x64 add-in and test without Office
         shell: pwsh
         run: .\tests\word\Run.ps1

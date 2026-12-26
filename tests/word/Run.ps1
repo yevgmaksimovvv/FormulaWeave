@@ -27,3 +27,5 @@ if ($Live) {
     & $tests
 }
 if ($LASTEXITCODE -ne 0) { throw 'Проверка надстройки не прошла.' }
+& node (Join-Path $PSScriptRoot 'core-interop.js') $tests
+if ($LASTEXITCODE -ne 0) { throw 'Нарушена совместимость конвертера и надстройки.' }

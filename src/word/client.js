@@ -1,0 +1,145 @@
+const entry = 'https://formulaweave.invalid/index.html';
+const unavailable = 'Связь с Word доступна только в установленной надстройке.';
+const refresh = 'Заново получите выделение из Word.';
+const unknown = 'Не удалось подтвердить вставку. Сначала проверьте документ в Word.';
+const controlCodes = /[\u0000-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
+let nextId = 0;
+
+// The portable editor must never start exchanging messages with another
+// application just because it also happens to be hosted in a WebView.
+export function wordWebView(win = globalThis.window) {
+  if (!win || win.top !== win || win.location?.href !== entry) return null;
+  const host = win.chrome?.webview;
+  return host && ['addEventListener', 'removeEventListener', 'postMessage']
+    .every(key => typeof host[key] === 'function') ? host : null;
+}
+
+function safeString(value, limit) {
+  return typeof value === 'string' && value.length > 0 && value.length <= limit && !controlCodes.test(value);
+}
+
+function decode(message, writing) {
+  const { kind, token, omml, text, reason } = message;
+  if (message.ok === false && safeString(message.error, 1024)) throw new Error(message.error);
+  const invalid = () => { throw new Error(writing ? unknown : 'Word вернул некорректное выделение. ' + refresh); };
+  if (message.ok !== true || !safeString(token, 128) || (writing && kind !== 'equation')) invalid();
+  switch (kind) {
+    case 'equation':
+      if (typeof omml !== 'string' || !omml.trim() || omml.length > 262144) invalid();
+      return { kind, omml };
+    case 'text':
+      if (!safeString(text, 8192)) invalid();
+      return { kind, text };
+    case 'caret':
+      return { kind };
+    case 'unsupported':
+      return { kind, reason: safeString(reason, 1024) ? reason :
+        'Выберите одно уравнение, короткий текст или точку вставки в основном тексте Word.' };
+    default:
+      return invalid();
+  }
+}
+
+// A selection token stays inside this closure. The editor sees a local revision
+// and must provide it on insert so a stale click cannot use a later selection.
+export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, onState = () => {} } = {}) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 120000) {
+    throw new Error('Время ожидания Word должно быть от 1 до 120000 мс.');
+  }
+  let revision = 0;
+  let token = null;
+  let pending = null;
+  let state = Object.freeze({ status: webview ? 'idle' : 'unavailable', kind: null, revision,
+    message: webview ? '' : unavailable });
+
+  function publish(status, kind, message = '') {
+    state = Object.freeze({ status, kind, revision, message });
+    try { onState(state); return true; }
+    catch { return false; }
+  }
+
+  function fail(error) {
+    const current = pending;
+    if (!current) return;
+    pending = null;
+    clearTimeout(current.timer);
+    token = null;
+    current.reject(error);
+    publish('error', null, error.message);
+  }
+
+  function receive({ data }) {
+    if (!pending || !data || data.id !== pending.id) return;
+    let result;
+    try {
+      result = decode(data, pending.writing);
+    } catch (error) {
+      fail(error);
+      return;
+    }
+    const current = pending;
+    pending = null;
+    clearTimeout(current.timer);
+    token = result.kind === 'unsupported' ? null : data.token;
+    revision++;
+    current.resolve(Object.freeze({ ...result, revision }));
+    publish(token ? 'ready' : 'unsupported', result.kind, result.reason);
+  }
+
+  function checkIdle() {
+    if (!webview || state.status === 'closed') throw new Error(unavailable);
+    if (pending) throw new Error('Дождитесь ответа Word.');
+  }
+
+  function request(payload) {
+    const id = 'formulaweave.word.' + (++nextId);
+    const writing = payload.action === 'insert';
+    token = null;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (pending?.id === id) fail(new Error(writing ? unknown + ' ' + refresh : 'Word не ответил вовремя. ' + refresh));
+      }, timeoutMs);
+      pending = { id, writing, resolve, reject, timer };
+      if (!publish(writing ? 'inserting' : 'reading', null)) {
+        if (pending?.id === id) fail(new Error('Не удалось показать состояние Word. Команда не отправлена.'));
+        return;
+      }
+      if (pending?.id !== id) return;
+      try {
+        webview.postMessage({ id, ...payload });
+      } catch {
+        if (pending?.id === id) fail(new Error(writing ? unknown : 'Не удалось связаться с Word. ' + refresh));
+      }
+    });
+  }
+
+  async function selection() {
+    checkIdle();
+    return request({ action: 'selection' });
+  }
+
+  async function insert({ revision: target, omml, replaceText = false } = {}) {
+    checkIdle();
+    if (!token || state.status !== 'ready' || target !== revision) throw new Error(refresh);
+    if (typeof omml !== 'string' || !omml.trim() || omml.length > 262144) {
+      throw new Error('Для вставки нужна непустая формула OMML длиной не более 262144 символов.');
+    }
+    if (state.kind === 'text' && replaceText !== true) throw new Error('Подтвердите замену выделенного текста.');
+    return request({ action: 'insert', token, omml, ...(state.kind === 'text' ? { replaceText: true } : {}) });
+  }
+
+  function dispose() {
+    if (state.status === 'closed') return;
+    webview?.removeEventListener('message', receive);
+    if (pending) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error(pending.writing ? unknown : 'Подключение к Word закрыто.'));
+      pending = null;
+    }
+    token = null;
+    publish('closed', null);
+  }
+
+  webview?.addEventListener('message', receive);
+  return Object.freeze({ selection, insert, dispose, get state() { return state; } });
+}

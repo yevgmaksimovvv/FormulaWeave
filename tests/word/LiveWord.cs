@@ -82,6 +82,12 @@ namespace FormulaWeave.Tests
             doc.Content.Text = "Head | Tail";
             string initial = (string)doc.Content.Text;
             doc.Range(5, 6).Select();
+            string originalStyle = Select(bridge, "text");
+            doc.Range(5, 6).Font.Bold = -1;
+            Insert(bridge, originalStyle, "x", true, false);
+            Check((string)doc.Content.Text == initial, "style change blocks text replacement");
+            doc.Range(5, 6).Font.Bold = 0;
+            doc.Range(5, 6).Select();
             string token = Select(bridge, "text");
             Insert(bridge, token, "x", false, false);
             Check((string)doc.Content.Text == initial, "unconfirmed text untouched");
@@ -103,6 +109,13 @@ namespace FormulaWeave.Tests
                 "caret insertion retains following text");
             dynamic range = doc.OMaths[1].Range;
             int start = (int)range.Start;
+            foreach (int edge in new[] { start, (int)range.End })
+            {
+                doc.Range(edge, edge).Select();
+                string outside = Select(bridge, "unsupported");
+                Insert(bridge, outside, "z", false, false);
+                Check((int)doc.OMaths.Count == 1, "boundary insertion rejected");
+            }
             doc.Range(start + 1, start + 1).Select();
             token = Select(bridge, "equation");
             Insert(bridge, token, "v", false, true);

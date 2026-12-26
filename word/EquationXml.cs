@@ -29,7 +29,7 @@ namespace FormulaWeave.Word
             {"sSub", "e sub"}, {"sSup", "e sup"}, {"sSubSup", "e sub sup"},
             {"sPre", "sub sup e"}, {"limLow", "e lim"}, {"limUpp", "e lim"},
             {"nary", "naryPr sub sup e"}, {"naryPr", "chr limLoc subHide? supHide?"},
-            {"func", "fName e"}, {"d", "dPr e"}, {"dPr", "begChr endChr"},
+            {"func", "fName e"}, {"d", "dPr e+"}, {"dPr", "begChr endChr"},
             {"eqArr", "e+"}, {"m", "mr+"}, {"mr", "e+"},
             {"bar", "barPr e"}, {"barPr", "pos"}, {"acc", "accPr e"}, {"accPr", "chr"},
             {"groupChr", "groupChrPr e"}, {"groupChrPr", "chr pos vertJc"},
@@ -123,6 +123,7 @@ namespace FormulaWeave.Word
             {
                 Require(attrs.Length == 0);
                 CheckOrder(children, key == "rPr" ? (children.Contains("nor") ? "nor" : "scr? sty") : Shapes[key]);
+                if (key == "d") Require(children.Length - 1 <= 64);
                 if (key == "rad" && !children.Contains("deg"))
                     Require(children.Contains("radPr") && IsOn((string)element.Element(M + "radPr")
                         .Elements(M + "degHide").Select(d => d.Attribute(M + "val")).FirstOrDefault()));
@@ -169,7 +170,9 @@ namespace FormulaWeave.Word
             Require(math.Name == M + "oMath" && input.Nodes().All(n => n is XElement || n.NodeType == XmlNodeType.Text));
             int remaining = 8192;
             Validate(math, 1, ref remaining);
-            Require(math.Descendants(M + "t").Any(t => !String.IsNullOrWhiteSpace(t.Value)));
+            // A matrix whose cells are still empty is a valid Word structure.
+            Require(math.Descendants(M + "t").Any(t => !String.IsNullOrWhiteSpace(t.Value)) ||
+                math.Descendants(M + "m").Any());
             DeclareNamespaces(math);
             var document = new XElement(W + "document", new XAttribute(XNamespace.Xmlns + "w", W.NamespaceName),
                 new XElement(W + "body", new XElement(W + "p", math)));
@@ -187,16 +190,38 @@ namespace FormulaWeave.Word
                 new XAttribute(P + "contentType", contentType), new XElement(P + "xmlData", payload));
         }
 
-        // Word adds control/run properties beyond the editor's export vocabulary.
-        // Return only one equation, never the surrounding package or relationships.
-        internal static string Extract(string flat)
+        private static XElement Body(string flat)
         {
             var pkg = Parse(flat, 8 * 1024 * 1024).Root;
             Require(pkg.Name == P + "package");
             var parts = pkg.Elements(P + "part").Where(e => (string)e.Attribute(P + "name") == "/word/document.xml").ToList();
             Require(parts.Count == 1);
-            var formulas = parts[0].Elements(P + "xmlData").Elements(W + "document")
-                .Elements(W + "body").Descendants(M + "oMath").ToList();
+            var bodies = parts[0].Elements(P + "xmlData").Elements(W + "document").Elements(W + "body").ToList();
+            Require(bodies.Count == 1);
+            return bodies[0];
+        }
+
+        // Only used to compute a local digest for a short text selection. Ignore
+        // volatile package metadata but include the positions of styled runs.
+        internal static string SelectionFormatting(string flat)
+        {
+            var output = new System.Text.StringBuilder();
+            foreach (var item in Body(flat).Descendants())
+            {
+                if (item.Name == W + "t") output.Append('#').Append(item.Value.Length);
+                else if ((item.Name == W + "rPr" && item.Parent.Name == W + "r") ||
+                         (item.Name == W + "pPr" && item.Parent.Name == W + "p"))
+                    output.Append(item.ToString(SaveOptions.DisableFormatting));
+                Require(output.Length <= 2 * 1024 * 1024);
+            }
+            return output.ToString();
+        }
+
+        // Word adds control/run properties beyond the editor's export vocabulary.
+        // Return only one equation, never the surrounding package or relationships.
+        internal static string Extract(string flat)
+        {
+            var formulas = Body(flat).Descendants(M + "oMath").ToList();
             Require(formulas.Count == 1);
             var math = formulas[0];
             int count = 0;

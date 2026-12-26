@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createWordClient, wordWebView } from '../../src/word/client.js';
+import { Channel, omml } from './channel.js';
+
+test('мост запускается только в главном окне локальной надстройки', () => {
+  const page = { chrome: { webview: new Channel() }, location: {} };
+  page.top = page;
+  const entry = 'https://formulaweave.invalid/index.html';
+  for (const href of ['file:///index.html', 'http://formulaweave.invalid/index.html',
+    'https://example.invalid/', entry + '?query', entry + '#x']) {
+    page.location.href = href;
+    assert.equal(wordWebView(page), null);
+  }
+  page.location.href = entry;
+  assert.equal(wordWebView(page), page.chrome.webview);
+  page.top = {};
+  assert.equal(wordWebView(page), null);
+  page.top = page;
+  page.chrome.webview = {};
+  assert.equal(wordWebView(page), null);
+});
+
+test('без WebView2 клиент не создаёт соединение и не отправляет команды', async () => {
+  const client = createWordClient({ webview: null });
+  assert.equal(client.state.status, 'unavailable');
+  await assert.rejects(client.selection(), /надстройке/);
+  await assert.rejects(client.insert(), /надстройке/);
+  client.dispose();
+  client.dispose();
+  assert.throws(() => createWordClient({ timeoutMs: Infinity }), /ожидания/);
+});
+
+test('обновление привязки, старые id, повторная правка и отсутствие токенов в уведомлениях', async () => {
+  const webview = new Channel(), states = [];
+  const client = createWordClient({ webview, onState: state => states.push(state) });
+  const first = client.selection();
+  assert.equal(webview.sent[0].action, 'selection');
+  assert.equal(typeof webview.sent[0].id, 'string');
+  assert.deepEqual(Object.keys(webview.sent[0]).sort(), ['action', 'id']);
+  await assert.rejects(client.selection(), /Дождитесь/);
+  webview.select('caret');
+  const caret = await first;
+  const second = client.selection();
+  webview.reply({ ok: false, error: 'Просроченный ответ' }, webview.sent[0].id);
+  assert.equal(client.state.status, 'reading');
+  webview.select('equation', { omml: omml('x') });
+  const selected = await second;
+  assert.ok(Object.isFrozen(selected));
+  assert.equal(selected.omml, omml('x'));
+  assert.equal(selected.token, undefined);
+  await assert.rejects(client.insert({ revision: caret.revision, omml: omml('v') }), /Заново/);
+  await assert.rejects(client.insert({ revision: selected.revision, omml: ' ' }), /непустая/);
+  assert.equal(webview.sent.length, 2);
+  const write = client.insert({ revision: selected.revision, omml: omml('z'), replaceText: true });
+  assert.deepEqual(webview.sent[2], {
+    id: webview.sent[2].id, action: 'insert', token: 'token.2', omml: omml('z'),
+  });
+  await assert.rejects(client.insert({ revision: selected.revision, omml: omml('k') }), /Дождитесь/);
+  webview.select('equation', { omml: omml('z') });
+  const updated = await write;
+  const edit = client.insert({ revision: updated.revision, omml: omml('w') });
+  assert.equal(webview.sent.at(-1).token, 'token.3');
+  webview.select('equation', { omml: omml('w') });
+  await edit;
+  client.dispose();
+  assert.deepEqual(states.map(s => s.status), [
+    'reading', 'ready', 'reading', 'ready', 'inserting', 'ready', 'inserting', 'ready', 'closed',
+  ]);
+  assert.doesNotMatch(JSON.stringify(states), /token|omml|oMath/);
+  assert.equal(webview.listeners.size, 0);
+});
+
+test('замена текста требует логического true, отказ хоста аннулирует привязку', async () => {
+  const webview = new Channel(), client = createWordClient({ webview });
+  const read = client.selection();
+  webview.select('text', { text: 'короткий текст' });
+  const response = await read;
+  for (const flag of [false, 'true', 1]) {
+    await assert.rejects(client.insert({ revision: response.revision, omml: omml('x'), replaceText: flag }), /Подтвердите/);
+  }
+  assert.equal(webview.sent.length, 1);
+  const write = client.insert({ revision: response.revision, omml: omml('x'), replaceText: true });
+  assert.equal(webview.sent.at(-1).replaceText, true);
+  webview.reply({ ok: false, error: 'Документ или выделение изменилось.' });
+  await assert.rejects(write, /выделение изменилось/);
+  assert.equal(client.state.status, 'error');
+  await assert.rejects(client.insert({ revision: response.revision, omml: omml('x'), replaceText: true }), /Заново/);
+  assert.equal(webview.sent.length, 2);
+  client.dispose();
+});
+
+test('неизвестное состояние, посторонняя структура или повреждённый ответ блокируют запись', async () => {
+  const webview = new Channel(), client = createWordClient({ webview });
+  for (const invalid of [
+    { kind: 'field' }, { kind: 'text', text: 'a\rb' }, { kind: 'text', text: 'q'.repeat(8193) },
+    { kind: 'equation' }, { kind: 'equation', omml: 'z'.repeat(262145) },
+    { token: null }, { ok: 'true' }, { ok: false, error: { code: 'error' } },
+  ]) {
+    const read = client.selection();
+    webview.select('caret', invalid);
+    await assert.rejects(read, /некорректное/);
+    assert.equal(client.state.status, 'error');
+  }
+  const read = client.selection();
+  webview.select('unsupported', { reason: 'Курсор стоит на границе формулы.' });
+  const unsupported = await read;
+  assert.match(unsupported.reason, /границе/);
+  await assert.rejects(client.insert({ revision: unsupported.revision, omml: omml('x') }), /Заново/);
+  const again = client.selection();
+  webview.select('caret');
+  const caret = await again;
+  const insert = client.insert({ revision: caret.revision, omml: omml('x') });
+  webview.select('text', { text: 'неожиданный ответ' });
+  await assert.rejects(insert, /проверьте документ/);
+  client.dispose();
+});
+
+test('после таймаута нет автоповтора, запоздалый ответ не возвращает доступ к вставке', async () => {
+  const webview = new Channel(), client = createWordClient({ webview, timeoutMs: 20 });
+  await assert.rejects(client.selection(), /не ответил/);
+  webview.select('caret');
+  assert.equal(client.state.status, 'error');
+  const read = client.selection();
+  webview.select('caret');
+  const point = await read;
+  await assert.rejects(client.insert({ revision: point.revision, omml: omml('x') }), /проверьте документ/);
+  webview.select('equation', { omml: omml('x') });
+  await assert.rejects(client.insert({ revision: point.revision, omml: omml('x') }), /Заново/);
+  assert.equal(webview.sent.length, 3);
+  const pending = client.selection();
+  client.dispose();
+  await assert.rejects(pending, /закрыто/);
+  assert.equal(client.state.status, 'closed');
+});
+
+test('исключение канала не раскрывает технические подробности и не оставляет запрос активным', async () => {
+  const webview = new Channel();
+  webview.postMessage = () => { throw new Error('private data'); };
+  const client = createWordClient({ webview });
+  await assert.rejects(client.selection(), /Не удалось связаться/);
+  assert.doesNotMatch(client.state.message, /private data/);
+  assert.equal(client.state.status, 'error');
+  client.dispose();
+});
+
+test('ошибка отображения при отправке не приводит к скрытой записи', async () => {
+  const webview = new Channel();
+  const client = createWordClient({ webview, onState(state) {
+    if (state.status === 'inserting') throw new Error('render failed');
+  } });
+  const selection = client.selection();
+  webview.select('caret');
+  const { revision } = await selection;
+  await assert.rejects(client.insert({ revision, omml: omml('x') }), /не отправлена/);
+  assert.equal(webview.sent.length, 1);
+  assert.equal(client.state.status, 'error');
+  client.dispose();
+});

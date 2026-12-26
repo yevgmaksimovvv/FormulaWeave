@@ -1,0 +1,185 @@
+import { parseFormula } from '../core/index.js';
+import { createWordClient, wordWebView } from './client.js';
+
+export { createWordClient, wordWebView } from './client.js';
+
+function inspectEquation(omml) {
+  const { tree, warnings } = parseFormula(omml, 'omml');
+  if (tree.type === 'row' && !tree.children.length) {
+    throw new Error('В уравнении нет распознанных элементов.');
+  }
+  return warnings;
+}
+
+const labels = {
+  caret: 'Вставить в Word',
+  equation: 'Заменить формулу',
+  text: 'Заменить текст',
+};
+
+// Mount after createEditor(). Nothing is added to a portable browser session.
+// No write is triggered by startup, editing, import, Undo or a late host reply.
+export function installWord(editor, { webview = wordWebView(), timeoutMs, onState } = {}) {
+  if (!webview) return null;
+  const client = createWordClient({ webview, timeoutMs, onState });
+  let target = null;
+  let approval = null;
+  let busy = false;
+  let closed = false;
+
+  const read = editor.addAction({
+    id: 'word-selection', label: 'Получить из Word',
+    title: 'Получить текущее выделение или новую точку вставки из Word',
+    onClick: () => refresh(false),
+  });
+  const apply = editor.addAction({
+    id: 'word-insert', label: labels.caret, title: labels.caret, primary: true, onClick: insert,
+  });
+
+  function render(draft = editor.getDraft()) {
+    if (closed) return;
+    if (approval && approval.draft !== draft.revision) approval = null;
+    read.disabled = busy;
+    apply.disabled = busy || !target || !draft.ready || !!draft.error;
+    apply.textContent = approval ? (target.kind === 'caret' ? 'Подтвердить вставку' : 'Подтвердить замену') :
+      (labels[target?.kind] ?? labels.caret);
+    apply.title = target ? apply.textContent : 'Сначала получите выделение из Word';
+  }
+
+  const unsubscribe = editor.onChange(draft => {
+    approval = null;
+    render(draft);
+  });
+
+  function load(source, format, context) {
+    editor.setDraft(source, format, { context });
+    editor.openPanel('editor');
+    editor.focus();
+  }
+
+  async function refresh(initial) {
+    if (closed || busy) return;
+    const before = editor.getDraft();
+    busy = true;
+    target = approval = null;
+    render(before);
+    try {
+      const result = await client.selection();
+      if (closed) return;
+      if (result.kind === 'unsupported') {
+        editor.notify(result.reason, 'warning');
+        return;
+      }
+      if (editor.getDraft().revision !== before.revision) {
+        editor.notify('Черновик изменился во время запроса. Получите выделение из Word ещё раз.', 'warning');
+        return;
+      }
+
+      const context = 'word.' + result.revision;
+      const link = { kind: result.kind, revision: result.revision, context, warnings: [] };
+      if (result.kind === 'equation') {
+        if (initial && (before.revision !== 0 || before.source || before.tree || before.context)) {
+          editor.notify('Черновик сохранён. Чтобы открыть выбранное уравнение, нажмите «Получить из Word».');
+          return;
+        }
+        try {
+          link.warnings = inspectEquation(result.omml);
+          load(result.omml, 'omml', context);
+        } catch {
+          editor.notify('Не удалось полностью прочитать уравнение. Замена отключена. Проверьте исходник в Word.', 'error');
+          return;
+        }
+        if (link.warnings.length) {
+          editor.notify('Проверьте исходную формулу перед заменой. ' + link.warnings.join(' '), 'warning');
+        } else {
+          editor.notify('Открыто уравнение Word.');
+        }
+      } else if (result.kind === 'text') {
+        let message = 'В Word выделен текст. Для его замены потребуется подтверждение.';
+        if (!initial) {
+          try { load(result.text, 'auto', context); }
+          catch { message = 'Выделенный текст не распознан как формула. Для его замены введите формулу и подтвердите действие.'; }
+        }
+        editor.notify(message);
+      } else {
+        editor.notify('Точка вставки в Word выбрана.');
+      }
+      target = link;
+    } catch (error) {
+      if (!closed) editor.notify(error.message, 'error');
+    } finally {
+      busy = false;
+      if (!closed) render();
+    }
+  }
+
+  async function insert() {
+    if (closed || busy || !target) return;
+    const draft = editor.getDraft();
+    if (!draft.ready || draft.error) return;
+    let output;
+    try {
+      output = editor.exportFormula('omml');
+    } catch (error) {
+      approval = null;
+      editor.notify(error.message, 'error');
+      render();
+      return;
+    }
+
+    const warnings = new Set([...target.warnings, ...draft.warnings, ...output.warnings]);
+    if (target.kind === 'text') warnings.add('Выделенный текст в Word будет заменён уравнением.');
+    if (target.kind === 'equation' && draft.context !== target.context) {
+      warnings.add('Черновик открыт отдельно. Будет заменено ранее выбранное уравнение Word.');
+    }
+    if (warnings.size && (approval?.draft !== draft.revision || approval.target !== target.revision ||
+        approval.omml !== output.text)) {
+      approval = { draft: draft.revision, target: target.revision, omml: output.text };
+      render(draft);
+      editor.notify([...warnings, 'Для продолжения нажмите «' + apply.textContent + '».'].join(' '), 'warning');
+      return;
+    }
+
+    const current = target;
+    busy = true;
+    target = approval = null;
+    render(draft);
+    try {
+      const result = await client.insert({
+        revision: current.revision, omml: output.text, replaceText: current.kind === 'text',
+      });
+      if (closed) return;
+      if (editor.getDraft().revision !== draft.revision) {
+        editor.notify('Word принял предыдущую версию. Текущий черновик сохранён. Обновите выделение.', 'warning');
+        return;
+      }
+      let imported;
+      try { imported = inspectEquation(result.omml); }
+      catch {
+        editor.notify('Word подтвердил вставку, но ответ не удалось разобрать. Проверьте уравнение в документе.', 'warning');
+        return;
+      }
+      // Never replace a draft with the host's normalized representation.
+      target = { kind: result.kind, revision: result.revision, context: draft.context, warnings: imported };
+      const message = current.kind === 'caret' ? 'Уравнение вставлено в Word.' : 'Замена в Word выполнена.';
+      editor.notify([message, ...imported].join(' '), imported.length ? 'warning' : 'success');
+    } catch (error) {
+      if (!closed) editor.notify(error.message, 'error');
+    } finally {
+      busy = false;
+      if (!closed) render();
+    }
+  }
+
+  function dispose() {
+    if (closed) return;
+    closed = true;
+    target = approval = null;
+    unsubscribe();
+    client.dispose();
+    read.remove();
+    apply.remove();
+  }
+
+  return Object.freeze({ ready: refresh(true), refresh: () => refresh(false), dispose });
+}

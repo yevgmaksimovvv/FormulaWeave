@@ -58,6 +58,17 @@ namespace FormulaWeave.Tests
                 .Contains("sPre"), "prescript");
             Check(EquationXml.Package(Wrap("<m:m><m:mr><m:e>" + Run("a") + "</m:e><m:e/></m:mr></m:m>"))
                 .Contains("m:mr"), "matrix");
+            const string dPr = "<m:dPr><m:begChr m:val=\"{\"/><m:endChr m:val=\"}\"/></m:dPr>";
+            string field = "<m:e>" + Run("a") + "</m:e>";
+            foreach (int count in new[] { 1, 2, 64 })
+            {
+                var fence = Wrap("<m:d>" + dPr + String.Concat(Enumerable.Repeat(field, count)) + "</m:d>");
+                Check(XElement.Parse(EquationXml.Package(fence)).Descendants(m + "e").Count() == count, "fence arity");
+            }
+            Reject(() => EquationXml.Package(Wrap("<m:d>" + dPr + "</m:d>" + Run("a"))), "empty fence arguments");
+            Reject(() => EquationXml.Package(Wrap("<m:d>" + field + "</m:d>")), "missing fence properties");
+            Reject(() => EquationXml.Package(Wrap("<m:d>" + dPr + String.Concat(Enumerable.Repeat(field, 65)) + "</m:d>")),
+                "too many fence arguments");
             Reject(() => EquationXml.Package(Wrap("")), "empty equation");
             Reject(() => EquationXml.Package("<!DOCTYPE x [<!ENTITY x 'test'>]>" + source), "DTD");
             Reject(() => EquationXml.Package(source + source), "two roots");
@@ -115,6 +126,8 @@ namespace FormulaWeave.Tests
         {
             Stale(app => app.ActiveDocument.Range(4, 4).Select());
             Stale(app => app.ActiveDocument.Text = "Lead | Tail\r");
+            Stale(app => app.ActiveDocument.Font.Bold = -1);
+            Stale(app => app.ActiveDocument.Saved = true);
             Stale(app => app.ActiveDocument = new FakeDocument());
             Stale(app => app.ActiveWindow = new FakeWindow(app.ActiveDocument));
             Stale(app => app.ActiveDocument.ReadOnly = true);
@@ -139,10 +152,22 @@ namespace FormulaWeave.Tests
             Check(word.UndoRecord.Starts == 2 && word.UndoRecord.Ends == 2, "one undo per change");
             doc.Range(6, 6).Select();
             Selection(editor, "equation");
+            foreach (int edge in new[] { doc.EquationStart, doc.EquationEnd })
+            {
+                doc.Range(edge, edge).Select();
+                var boundary = Selection(editor, "unsupported");
+                Check(((string)boundary["reason"]).Contains("границе"), "boundary explanation");
+                Insert(editor, boundary["token"], false);
+                Check(doc.Writes == 2, "outside caret cannot replace an equation");
+            }
             doc.Range(6, 7).Select();
             Selection(editor, "unsupported");
             Insert(editor, edited["token"], false);
             doc.Range(0, 2).Select();
+            object beforeStyle = Selection(editor, "text")["token"];
+            doc.RunStyle = "new style";
+            Insert(editor, beforeStyle, false, true);
+            Check(doc.Writes == 2, "mixed style changed before replacement");
             var selected = Selection(editor, "text");
             Check((string)selected["text"] == "He" && !selected.ContainsKey("omml"), "selected text only");
             Insert(editor, selected["token"], false);
@@ -154,13 +179,14 @@ namespace FormulaWeave.Tests
             Check(editor.Dispatch("{").Contains("\"ok\":false"), "broken JSON");
             Check(editor.Dispatch("{\"id\":{\"a\":{\"b\":{\"c\":{\"d\":{}}}}}}").Contains("\"ok\":false"), "JSON depth");
 
-            foreach (string failure in new[] { "before", "not-math" })
+            foreach (string failure in new[] { "before", "not-math", "dirty-only" })
             {
                 word = new FakeWord();
                 word.ActiveDocument.Failure = failure;
+                word.ActiveDocument.Saved = true;
                 editor = new Bridge(new WordSession(word));
                 Insert(editor, Selection(editor, "caret")["token"], false);
-                Check(word.ActiveDocument.Undos == (failure == "before" ? 0 : 1), "safe rollback");
+                Check(word.ActiveDocument.Undos == (failure == "not-math" ? 1 : 0), "safe rollback");
                 Check(word.ActiveDocument.Text == "Head | Tail\r" && word.UndoRecord.Ends == 1, "rollback contents");
             }
         }
@@ -212,6 +238,17 @@ namespace FormulaWeave.Tests
         {
             try
             {
+                if (args.Length == 1 && args[0] == "--bridge")
+                {
+                    // JSON lines carry the actual WebView messages. This test-only
+                    // entry point can only mutate the in-memory fake document.
+                    Console.InputEncoding = new System.Text.UTF8Encoding(false);
+                    Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+                    var bridge = new Bridge(new WordSession(new FakeWord()));
+                    string request;
+                    while ((request = Console.ReadLine()) != null) Console.WriteLine(bridge.Dispatch(request));
+                    return 0;
+                }
                 Xml();
                 Session();
                 Offline();

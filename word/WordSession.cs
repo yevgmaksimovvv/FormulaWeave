@@ -18,11 +18,12 @@ namespace FormulaWeave.Word
     {
         internal readonly object Document, Window;
         internal readonly int SelectionStart, SelectionEnd, Start, End, Length;
-        internal readonly string Kind, Value, Stamp;
+        internal readonly string Kind, Value, Stamp, Appearance;
+        internal readonly bool Saved;
         internal readonly string Token = Guid.NewGuid().ToString("N");
 
         internal Target(object document, object window, int selectionStart, int selectionEnd,
-            int start, int end, int length, string kind, string value, string stamp)
+            int start, int end, int length, string kind, string value, string stamp, string appearance, bool saved)
         {
             Document = document;
             Window = window;
@@ -34,11 +35,13 @@ namespace FormulaWeave.Word
             Kind = kind;
             Value = value;
             Stamp = stamp;
+            Appearance = appearance;
+            Saved = saved;
         }
 
-        internal static Target Unsupported()
+        internal static Target Unsupported(string reason = null)
         {
-            return new Target(null, null, 0, 0, 0, 0, 0, "unsupported", null, null);
+            return new Target(null, null, 0, 0, 0, 0, 0, "unsupported", reason, null, null, false);
         }
 
         internal bool Matches(Target other)
@@ -47,7 +50,7 @@ namespace FormulaWeave.Word
                 Object.ReferenceEquals(Document, other.Document) && Object.ReferenceEquals(Window, other.Window) &&
                 SelectionStart == other.SelectionStart && SelectionEnd == other.SelectionEnd &&
                 Start == other.Start && End == other.End && Length == other.Length &&
-                Stamp == other.Stamp && Value == other.Value;
+                Stamp == other.Stamp && Appearance == other.Appearance && Saved == other.Saved && Value == other.Value;
         }
     }
 
@@ -63,12 +66,20 @@ namespace FormulaWeave.Word
 
         internal WordSession(object application) { app = application; }
 
-        private static string Stamp(dynamic doc)
+        private static string Digest(string text)
         {
-            // Keep only a digest in memory. Do not retain or transmit the main story.
-            string text = (string)doc.Content.Text ?? "";
             using (var hash = SHA256.Create())
-                return ((bool)doc.Saved ? "+" : "-") + Convert.ToBase64String(hash.ComputeHash(Encoding.Unicode.GetBytes(text)));
+                return Convert.ToBase64String(hash.ComputeHash(Encoding.Unicode.GetBytes(text ?? "")));
+        }
+
+        private static string Appearance(dynamic range, string kind)
+        {
+            if (kind == "equation") return null; // Captured OMML includes run properties.
+            dynamic font = range.Font;
+            string value = String.Join("\u001F", new object[] { font.Name, font.Size, font.Color, font.Bold,
+                font.Italic, font.Underline, range.HighlightColorIndex });
+            if (kind == "text") value += "\u001E" + EquationXml.SelectionFormatting((string)range.WordOpenXML);
+            return Digest(value);
         }
 
         private static bool SafeRange(dynamic range)
@@ -108,6 +119,10 @@ namespace FormulaWeave.Word
                 range = maths[1].Range;
                 from = (int)range.Start;
                 to = (int)range.End;
+                // Word also reports one OMath at each *outside* boundary.
+                // Neither insertion nor replacement is unambiguous there.
+                if (start == end && (start == from || start == to))
+                    return Target.Unsupported("Курсор стоит на границе формулы. Выделите её целиком или переместите курсор и обновите выделение.");
                 if (start < from || end > to || to - from > EquationXml.Limit ||
                     (start != end && (start != from || end != to))) return Target.Unsupported();
                 kind = "equation";
@@ -123,7 +138,10 @@ namespace FormulaWeave.Word
                 kind = "text";
             }
             if (!SafeRange((object)range)) return Target.Unsupported();
-            return new Target(doc, window, start, end, from, to, length, kind, value, Stamp((object)doc));
+            // Never retain or transmit the main story. Keep its digest separate
+            // from Saved so a dirty flag alone cannot trigger an unrelated Undo.
+            return new Target(doc, window, start, end, from, to, length, kind, value, Digest((string)doc.Content.Text),
+                Appearance((object)range, kind), (bool)doc.Saved);
         }
 
         public Target Insert(Target target, string package)
@@ -162,7 +180,8 @@ namespace FormulaWeave.Word
                 // A failed no-op has no record to undo. Never undo somebody else's
                 // previous edit or act on a different document.
                 if (Object.ReferenceEquals((object)app.ActiveDocument, target.Document) &&
-                    !(bool)undo.IsRecordingCustomRecord && Stamp((object)doc) != target.Stamp)
+                    !(bool)undo.IsRecordingCustomRecord &&
+                    ((int)doc.Content.End != target.Length || Digest((string)doc.Content.Text) != target.Stamp))
                 {
                     if (!(bool)doc.Undo(1))
                         throw new UserError("Word не смог отменить вставку. Проверьте документ.");
@@ -197,6 +216,7 @@ namespace FormulaWeave.Word
             };
             if (target.Kind == "text") response.Add("text", target.Value);
             if (target.Kind == "equation") response.Add("omml", target.Value);
+            if (target.Kind == "unsupported" && target.Value != null) response.Add("reason", target.Value);
             current = target;
             return json.Serialize(response);
         }

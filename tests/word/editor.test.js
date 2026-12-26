@@ -1,0 +1,223 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parseFormula, serializeFormula } from '../../src/core/index.js';
+import { installWord } from '../../src/word/index.js';
+import { Channel, omml } from './channel.js';
+
+class Editor {
+  draft = { revision: 0, tree: null, source: '', context: null, ready: false, warnings: [] };
+  buttons = new Map();
+  listeners = new Set();
+  notices = [];
+  loads = 0;
+  focused = false;
+
+  getDraft() { return structuredClone(this.draft); }
+
+  change(properties) {
+    this.draft = { ...this.draft, ...properties, revision: this.draft.revision + 1 };
+    for (const listener of this.listeners) listener(this.getDraft());
+  }
+
+  setDraft(source, format, { context } = {}) {
+    const next = parseFormula(source, format);
+    this.loads++;
+    this.change({ ...next, ready: true, context, error: null });
+  }
+
+  edit(source) {
+    this.change({ ...parseFormula(source, 'latex'), ready: true, error: null });
+  }
+
+  exportFormula(format) {
+    if (!this.draft.ready || this.draft.error) throw new Error('Ввод не завершён.');
+    return serializeFormula(this.draft.tree, format);
+  }
+
+  onChange(listener) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  notify(message, kind = 'info') { this.notices.push({ message, kind }); }
+  focus() { this.focused = true; }
+  openPanel(id) { assert.equal(id, 'editor'); }
+
+  addAction({ id, onClick, label }) {
+    const button = {
+      textContent: label, disabled: false, click: () => onClick(),
+      remove: () => this.buttons.delete(id),
+    };
+    this.buttons.set(id, button);
+    return button;
+  }
+}
+
+function open(editor = new Editor()) {
+  const webview = new Channel();
+  const controller = installWord(editor, { webview });
+  return { editor, webview, controller, apply: editor.buttons.get('word-insert'), read: editor.buttons.get('word-selection') };
+}
+
+test('в браузере команд нет, в Word при открытии ничего не записывается', async () => {
+  const portable = new Editor();
+  assert.equal(installWord(portable, { webview: null }), null);
+  assert.equal(portable.buttons.size, 0);
+  const { editor, controller, webview, apply, read } = open();
+  assert.equal(read.disabled, true);
+  assert.equal(apply.disabled, true);
+  webview.select('caret');
+  await controller.ready;
+  assert.equal(apply.disabled, true);
+  editor.edit('x');
+  assert.equal(apply.disabled, false);
+  assert.equal(apply.textContent, 'Вставить в Word');
+  editor.change({ ready: false, error: 'Ошибка' });
+  assert.equal(apply.disabled, true);
+  await apply.click();
+  assert.deepEqual(webview.sent.map(x => x.action), ['selection']);
+  controller.dispose();
+  assert.equal(editor.listeners.size, 0);
+  assert.equal(editor.buttons.size, 0);
+  assert.equal(webview.listeners.size, 0);
+});
+
+test('выделенное уравнение сразу редактируется, повторная запись не затирает исходный черновик', async () => {
+  const { editor, controller, webview, apply } = open();
+  webview.select('equation', { omml: omml('x') });
+  await controller.ready;
+  assert.equal(editor.getDraft().format, 'omml');
+  assert.ok(editor.focused);
+  assert.equal(apply.textContent, 'Заменить формулу');
+  editor.edit('\\frac{z+3}{2}');
+  const before = editor.getDraft();
+  const first = apply.click();
+  assert.ok(apply.disabled);
+  await apply.click();
+  assert.equal(webview.sent.length, 2);
+  assert.equal(webview.sent.at(-1).omml, omml(before.source));
+  webview.select('equation', { omml: omml(before.source) });
+  await first;
+  assert.deepEqual(editor.getDraft(), before);
+  editor.edit('q');
+  const second = apply.click();
+  assert.equal(webview.sent.at(-1).token, 'token.2');
+  webview.select('equation', { omml: omml('q') });
+  await second;
+  assert.equal(editor.loads, 1);
+  controller.dispose();
+});
+
+test('исходный непустой черновик и новая правка во время загрузки защищены', async () => {
+  const previous = new Editor();
+  previous.edit('r');
+  const { editor, controller, webview, apply, read } = open(previous);
+  webview.select('equation', { omml: omml('x') });
+  await controller.ready;
+  assert.equal(editor.getDraft().source, 'r');
+  assert.ok(apply.disabled);
+  const fetch = read.click();
+  editor.edit('q');
+  webview.select('equation', { omml: omml('z') });
+  await fetch;
+  assert.equal(editor.getDraft().source, 'q');
+  assert.ok(apply.disabled);
+  const refresh = controller.refresh();
+  webview.select('equation', { omml: omml('t') });
+  await refresh;
+  assert.equal(editor.getDraft().source, omml('t'));
+  assert.equal(apply.disabled, false);
+  controller.dispose();
+});
+
+test('выделенный текст открывается явно, подтверждение привязано к выбору и правке', async () => {
+  const { editor, controller, webview, apply, read } = open();
+  webview.select('text', { text: 'a+b' });
+  await controller.ready;
+  assert.equal(editor.loads, 0);
+  const load = read.click();
+  webview.select('text', { text: 'a+b' });
+  await load;
+  assert.equal(editor.getDraft().source, 'a+b');
+  assert.equal(apply.textContent, 'Заменить текст');
+  await apply.click();
+  assert.equal(apply.textContent, 'Подтвердить замену');
+  editor.edit('z');
+  assert.equal(apply.textContent, 'Заменить текст');
+  await apply.click();
+  assert.equal(webview.sent.length, 2);
+  const reload = read.click();
+  webview.select('text', { text: 'c+d' });
+  await reload;
+  await apply.click();
+  assert.equal(webview.sent.length, 3);
+  const write = apply.click();
+  assert.equal(webview.sent.at(-1).replaceText, true);
+  assert.equal(webview.sent.at(-1).token, 'token.3');
+  webview.select('equation', { omml: omml('c+d') });
+  await write;
+  assert.equal(apply.textContent, 'Заменить формулу');
+  controller.dispose();
+});
+
+test('предупреждения неполного импорта остаются при правке, повреждённый или пустой XML блокирует запись', async () => {
+  const { editor, controller, webview, apply, read } = open();
+  const original = omml('u').replace('<m:r>', '<m:argPr/><m:r>');
+  webview.select('equation', { omml: original });
+  await controller.ready;
+  assert.equal(editor.getDraft().source, original);
+  assert.equal(editor.notices.at(-1).kind, 'warning');
+  editor.edit('z');
+  await apply.click();
+  assert.equal(webview.sent.length, 1);
+  assert.match(editor.notices.at(-1).message, /argPr/);
+  const confirmed = apply.click();
+  webview.select('equation', { omml: omml('z') });
+  await confirmed;
+  for (const broken of ['<bad', omml('z').replace('<m:r><m:t>z</m:t></m:r>', '')]) {
+    const reload = read.click();
+    webview.select('equation', { omml: broken });
+    await reload;
+    assert.ok(apply.disabled);
+    assert.equal(editor.getDraft().source, 'z');
+    assert.equal(editor.notices.at(-1).kind, 'error');
+  }
+  controller.dispose();
+});
+
+test('отказ и устаревшие ответы не дают повторно записать старую цель', async () => {
+  const { editor, controller, webview, apply } = open();
+  webview.select('unsupported', { reason: 'Граница уравнения.' });
+  await controller.ready;
+  assert.match(editor.notices.at(-1).message, /Граница/);
+  editor.edit('x');
+  assert.ok(apply.disabled);
+  const retry = controller.refresh();
+  webview.select('caret');
+  await retry;
+  const rejected = apply.click();
+  webview.reply({ ok: false, error: 'Изменилось выделение. Повторите выбор.' });
+  await rejected;
+  assert.ok(apply.disabled);
+  assert.equal(editor.notices.at(-1).kind, 'error');
+  const update = controller.refresh();
+  webview.select('caret');
+  await update;
+  const accepted = apply.click();
+  editor.edit('y');
+  webview.select('equation', { omml: omml('x') });
+  await accepted;
+  assert.ok(apply.disabled);
+  assert.equal(editor.getDraft().source, 'y');
+  assert.match(editor.notices.at(-1).message, /предыдущую версию/);
+  controller.dispose();
+});
+
+test('при закрытии страницы отложенный ответ не меняет редактор', async () => {
+  const { editor, controller, webview } = open();
+  controller.dispose();
+  webview.select('equation', { omml: omml('x') });
+  await controller.ready;
+  assert.equal(editor.loads, 0);
+  assert.equal(editor.notices.length, 0);
+});
