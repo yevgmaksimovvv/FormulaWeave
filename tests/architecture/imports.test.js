@@ -83,6 +83,7 @@ test('положение панели рядом с моделью не разр
     ['src/files/model.js', 'src/files/index.js'],
     ['src/library/catalog.js', 'src/library/dialog.js'],
     ['src/ui/session.js', ui],
+    ['src/session/index.js', ui],
     ['src/word-tools/transport.js', 'src/word-tools/view.js'],
     ['src/core/tree.js', 'src/ui/session.js'],
     ['src/contracts/tree.ts', 'src/core/tree.js'],
@@ -92,13 +93,15 @@ test('положение панели рядом с моделью не разр
   }
 });
 
-test('импорты библиотек ZIP и XML запрещены за пределами адаптеров', () => {
+test('импорты MathLive и библиотек ZIP и XML запрещены за пределами адаптеров', () => {
   for (const [file, dependency] of [
     ['src/core/xml.js', '@xmldom/xmldom'],
     ['src/docx/xml.js', '@xmldom/xmldom'],
     ['src/docx/archive.js', 'fflate'],
+    ['src/ui/editor.js', 'mathlive'],
+    ['src/session/field.js', 'mathlive'],
   ]) {
-    assert.throws(() => check(sample("import '" + dependency + "'", file)), /пакет или путь запрещён/);
+    assert.throws(() => check(sample("import '" + dependency + "'", file, core)), /пакет или путь запрещён/);
   }
 });
 
@@ -131,14 +134,14 @@ test('в сравнении с базой допустимы только уда
 
 test('модель, чтение файлов и обработчик DOCX не загружают экран и буфер обмена', async () => {
   const legacy = JSON.parse(readFileSync('scripts/legacy-imports.json', 'utf8'));
-  assert.ok(!legacy.some(([, , , issue]) => issue === 120));
+  assert.deepEqual(legacy, []);
   const { metafile } = await build({
-    entryPoints: ['src/core/index.js', 'src/core/model.js', 'src/files/model.js', 'src/docx/processor-entry.js'],
+    entryPoints: ['src/session/index.js', 'src/session/field.js', 'src/core/index.js', 'src/core/model.js', 'src/files/model.js', 'src/docx/processor-entry.js'],
     outdir: 'dist', bundle: true, write: false, metafile: true, format: 'esm', target: 'es2022',
   });
   const inputs = Object.keys(metafile.inputs);
   for (const path of inputs) {
-    if (path.startsWith('src/')) assert.match(path, /^src\/(core|contracts|files|docx)\//);
+    if (path.startsWith('src/')) assert.match(path, /^src\/(core|contracts|files|docx|session)\//);
     else assert.doesNotMatch(path, /^node_modules\/mathlive\//);
   }
 });

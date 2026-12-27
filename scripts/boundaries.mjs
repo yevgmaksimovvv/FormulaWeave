@@ -25,7 +25,7 @@ const allowed = {
 const packages = new Map([
   ['src/core/xml-dom', '@xmldom/xmldom'],
   ['src/docx/zip-codec', 'fflate'],
-  ['src/ui/editor', 'mathlive'],
+  ['src/ui/mathlive-field', 'mathlive'],
   ['src/ui/field-text', 'mathlive'],
 ]);
 
