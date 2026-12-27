@@ -21,6 +21,43 @@ internal static class Live
         Check(Process.GetProcessesByName("WINWORD").Length == 0, "Word closed");
     }
 
+    internal static void VerifyDisconnected(Func<object> lookup, int hwnd, string label, bool allowEmpty)
+    {
+        try
+        {
+            object value = lookup();
+            if (value == null || value == DBNull.Value)
+            {
+                Check(allowEmpty, label + " is empty");
+                return;
+            }
+            dynamic endpoint = value;
+            Action verify = delegate {
+                if ((string)endpoint.Status() != "disconnected")
+                    throw new InvalidOperationException(label + " still accepts commands");
+            };
+            // Queue marks a submitted command pending synchronously. Check each
+            // operation separately so that a later command cannot hide acceptance.
+            verify();
+            endpoint.OpenPane(hwnd); verify();
+            endpoint.ReadEquation(hwnd); verify();
+            endpoint.ReplaceEquation(hwnd); verify();
+            endpoint.FocusPane(hwnd); verify();
+            endpoint.ReturnFocus(hwnd); verify();
+            endpoint.FailView(hwnd); verify();
+            endpoint.Inspect(hwnd); verify();
+            Console.WriteLine("OK " + label + " rejects all commands");
+        }
+        catch (COMException error)
+        {
+            // RPC_E_DISCONNECTED or CO_E_OBJNOTCONNECTED. A generic E_FAIL,
+            // member lookup failure or other automation error fails the test.
+            if (error.HResult != unchecked((int)0x80010108) &&
+                error.HResult != unchecked((int)0x800401FD)) throw;
+            Console.WriteLine("OK {0} proxy detached 0x{1:X8}", label, error.HResult);
+        }
+    }
+
     private sealed class Trial : IDisposable
     {
         internal dynamic App, AddIn, Api;
@@ -102,23 +139,13 @@ internal static class Live
 
         internal void Disconnect(int hwnd)
         {
+            object retained = Api;
             AddIn.Connect = false;
             Check(!(bool)AddIn.Connect, "disconnected");
-            try
-            {
-                // Intentionally keep the old IDispatch pointer. Even if Office
-                // keeps it alive it must no longer schedule work on the STA.
-                Api.OpenPane(hwnd);
-                Api.ReadEquation(hwnd);
-                Api.ReplaceEquation(hwnd);
-                Expect("disconnected");
-            }
-            catch (COMException error)
-            {
-                if (error.HResult != unchecked((int)0x80010108) &&
-                    error.HResult != unchecked((int)0x800401FD)) throw;
-                Console.WriteLine("OK Office disconnected the previous COM proxy");
-            }
+            VerifyDisconnected(() => retained, hwnd, "retained IDispatch", false);
+            dynamic entry = App.COMAddIns.Item("FormulaWeave.PaneProof");
+            VerifyDisconnected(() => (object)entry.Object, hwnd, "COMAddIn.Object after disconnect", true);
+            Check(!(bool)entry.Connect && Isolated(), "proof remains disconnected in isolated Word");
         }
 
         internal void Expect(string expected)

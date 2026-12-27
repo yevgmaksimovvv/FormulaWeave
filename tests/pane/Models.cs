@@ -102,6 +102,42 @@ internal static class Models
         Check(b.Writes == 0, "reject arbitrary replacements");
     }
 
+    private sealed class RetainedProxy : System.Dynamic.DynamicObject
+    {
+        internal readonly HashSet<string> Commands = new HashSet<string>();
+        public override bool TryInvokeMember(System.Dynamic.InvokeMemberBinder binder, object[] args, out object result)
+        {
+            result = null;
+            if (binder.Name == "Status") result = "disconnected";
+            else Commands.Add(binder.Name);
+            return true;
+        }
+    }
+
+    private static void Automation()
+    {
+        var inert = new RetainedProxy();
+        Live.VerifyDisconnected(() => inert, 10, "model retained IDispatch", false);
+        foreach (var method in typeof(IProofCommands).GetMethods())
+            if (method.Name != "Status" && !inert.Commands.Contains(method.Name))
+                throw new InvalidOperationException("Missing disconnect check for " + method.Name);
+        Live.VerifyDisconnected(() => null, 10, "model empty COMAddIn.Object", true);
+        Live.VerifyDisconnected(delegate { throw new COMException("", unchecked((int)0x80010108)); },
+            10, "model retained IDispatch", false);
+        bool failed = false;
+        try
+        {
+            Live.VerifyDisconnected(delegate { throw new COMException("", unchecked((int)0x80004005)); },
+                10, "model broken property", true);
+        }
+        catch (COMException error) { failed = error.HResult == unchecked((int)0x80004005); }
+        Check(failed, "E_FAIL during lookup fails the test");
+        failed = false;
+        try { Live.VerifyDisconnected(() => new PaneAddIn(), 10, "model starting endpoint", false); }
+        catch (InvalidOperationException) { failed = true; }
+        Check(failed, "a live or starting endpoint cannot pass as disconnected");
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -113,6 +149,7 @@ internal static class Models
                   !Attribute.IsDefined(typeof(AddIn), typeof(ProgIdAttribute)), "separate COM classes");
             Lifecycle();
             Messages();
+            Automation();
             if (args.Length == 1 && args[0] == "--live") Live.Run();
             return 0;
         }

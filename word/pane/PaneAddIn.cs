@@ -41,7 +41,7 @@ namespace FormulaWeave.Word
     [ClassInterface(ClassInterfaceType.None), ComDefaultInterface(typeof(IProofCommands))]
     public sealed class PaneAddIn : IDTExtensibility2, ICustomTaskPaneConsumer, IProofCommands
     {
-        private object application, connection;
+        private object application;
         private ICTPFactory factory;
         private Control dispatcher;
         private System.Windows.Forms.Timer timer;
@@ -64,11 +64,12 @@ namespace FormulaWeave.Word
             var control = new Control();
             if (control.Handle == IntPtr.Zero) throw new InvalidOperationException();
             application = app;
-            connection = addIn;
             panes = new PaneSet<WordPane>();
             dispatcher = control;
             timer = new System.Windows.Forms.Timer { Interval = 200 };
             timer.Tick += delegate { Refresh(); };
+            // Publish once while connected. Office owns COMAddIn.Object. Do not
+            // retain its container or call its setter during either shutdown hook.
             ((dynamic)addIn).Object = this;
             status = factory == null ? "awaiting-factory" : "connected";
         }
@@ -94,7 +95,7 @@ namespace FormulaWeave.Word
         // COM automation can arrive on an RPC thread. Only the Word STA owns RCWs.
         private void Queue(int hwnd, string action)
         {
-            var control = dispatcher;
+            var control = Volatile.Read(ref dispatcher);
             if (control == null) return;
             int id = Interlocked.Increment(ref request);
             status = "pending";
@@ -149,6 +150,8 @@ namespace FormulaWeave.Word
 
         private void Shutdown()
         {
+            // Revoke automation before deleting panes. A previously returned
+            // IDispatch can outlive the connection and still receive calls.
             var control = Interlocked.Exchange(ref dispatcher, null);
             if (control == null) return;
             status = "disconnected";
@@ -157,10 +160,7 @@ namespace FormulaWeave.Word
                 panes.Dispose();
                 panes = null;
                 factory = null;
-                // COMAddIn.Object expects a dispatch pointer, including for null.
-                try { ((dynamic)connection).Object = new DispatchWrapper(null); }
-                catch (Exception error) { HostTrace.Record("pane-object-clear-failed", error); }
-                connection = application = null;
+                application = null;
                 control.Dispose();
                 HostTrace.Record("pane-release");
             };
