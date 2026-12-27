@@ -15,12 +15,12 @@ const worker = cache + 'word-exchange.js';
 const sha256 = async path => createHash('sha256').update(await readFile(path)).digest('hex');
 
 async function sourceHashes() {
-  const names = ['package.json', 'package-lock.json', 'scripts/build.mjs', 'scripts/font-credits.mjs'];
+  const names = ['package.json', 'package-lock.json', 'tsconfig.typecheck.json', 'scripts/build.mjs', 'scripts/font-credits.mjs'];
   async function collect(folder) {
     for (const entry of await readdir(root + folder, { withFileTypes: true })) {
       const name = folder + '/' + entry.name;
       if (entry.isDirectory()) await collect(name);
-      else if (entry.isFile() && /\.(?:js|mjs|json|html|css)$/.test(name)) names.push(name);
+      else if (entry.isFile() && /\.(?:[cm]?[jt]s|[jt]sx|json|html|css)$/.test(name)) names.push(name);
       else if (entry.isSymbolicLink()) throw Error('В исходниках веб-сборки обнаружена ссылка.');
     }
   }

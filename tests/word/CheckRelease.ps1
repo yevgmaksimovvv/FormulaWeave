@@ -105,10 +105,12 @@ Copy-Item -LiteralPath $worker -Destination $probeScript -Force
 Set-Content -LiteralPath $probeApp -Value 'void 0;' -Encoding UTF8
 Assert-WebBuildRejected 'подмена редактора'
 Copy-Item -LiteralPath (Join-Path $site 'app.js') -Destination $probeApp -Force
-$receipt = Get-Content -LiteralPath $manifest -Encoding UTF8 -Raw | ConvertFrom-Json
-$receipt.sources.'src/app.js' = '0' * 64
-$receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $probeStamp -Encoding UTF8
-Assert-WebBuildRejected 'другие исходники'
+foreach ($source in 'src/app.js','src/contracts/tree.ts','tsconfig.typecheck.json') {
+    $receipt = Get-Content -LiteralPath $manifest -Encoding UTF8 -Raw | ConvertFrom-Json
+    $receipt.sources.$source = '0' * 64
+    $receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $probeStamp -Encoding UTF8
+    Assert-WebBuildRejected "изменился файл $source"
+}
 Set-Content -LiteralPath $probeStamp -Value '{"version":0}' -Encoding UTF8
 Assert-WebBuildRejected 'сборка не завершена'
-Write-Output "OK. Файлов редактора проверено — $($files.Count). Пройдены 5 проверок отказа."
+Write-Output "OK. Файлов редактора проверено — $($files.Count). Пройдены 7 проверок отказа."
