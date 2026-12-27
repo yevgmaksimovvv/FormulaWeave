@@ -4,7 +4,8 @@ param(
     [switch] $Offline,
     [string] $CacheDir = (Join-Path $PSScriptRoot '..\word\.cache'),
     [string] $OutDir,
-    [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $ExpectedRevision
+    [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $ExpectedRevision,
+    [switch] $LegacyCompiler
 )
 
 Set-StrictMode -Version Latest
@@ -65,7 +66,7 @@ Assert-PlainPath $root
 Assert-PlainPath $OutDir
 Assert-PlainPath $CacheDir
 if ($CacheDir -eq $OutDir -or $CacheDir.StartsWith($OutDir + '\', [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Используйте разные каталоги для результата и кэша WebView2.'
+    throw 'Используйте разные каталоги для результата и кэша NuGet.'
 }
 if (Test-Path -LiteralPath $CacheDir) {
     foreach ($sdk in Get-ChildItem -LiteralPath $CacheDir -Filter '*.nupkg' -Force) { Assert-PlainPath $sdk.FullName }
@@ -142,11 +143,14 @@ $options = @{
     Version = $version
     Revision = $revision
     OutDir = $staged
+    CacheDir = $CacheDir
+    Offline = $Offline
+    LegacyCompiler = $LegacyCompiler
 }
 # The packager runs the new EXE only in --verify mode. The independent
 # reader checks both delivered archives and their manifest without executing them.
 & (Join-Path $source 'installer\Build.ps1') @options | Out-Null
-& (Join-Path $source 'tests\installer\CheckBundle.ps1') -Folder $staged -Revision $revision -WordSha256 $wordHash -EditorSha256 $editorHash
+& (Join-Path $source 'tests\installer\CheckBundle.ps1') -Folder $staged -Revision $revision -WordSha256 $wordHash -EditorSha256 $editorHash -RequireNet48:(!$LegacyCompiler)
 $manifest = Get-Content -LiteralPath (Join-Path $staged 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
 if (@($manifest.files.Keys | Where-Object { $_.StartsWith('web/') }).Count -ne $web.Count) {
     throw 'Состав веб-клиента изменился при упаковке.'

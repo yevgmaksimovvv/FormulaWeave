@@ -54,7 +54,7 @@ if ($before.Count -ne 4 -or (Compare-Object $before $after -Property Path, Hash)
 }
 
 # Repeat offline from a second export without reusing any intermediate output.
-# Framework csc can emit different module IDs, so compare the portable ZIP.
+# Compare the portable ZIP. Each EXE is verified against its own checksums.
 $options.Offline = $true
 $options.OutDir = "$target offline"
 $second = & $build @options

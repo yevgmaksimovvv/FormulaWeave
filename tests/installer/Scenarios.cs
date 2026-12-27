@@ -309,6 +309,42 @@ namespace FormulaWeave.Setup
             Check(failure.Keys.Count == 1, "failed rollback signaled");
         }
 
+        private static void InterruptedUpdate()
+        {
+            var box = Fresh(true);
+            string before = box.Snapshot();
+            var engine = box.Engine(step =>
+            {
+                if (step == "delete-key") throw new UnauthorizedAccessException("synthetic access denied");
+            });
+            try { engine.Apply(next); throw new Exception("expected denied registration"); }
+            catch (UnauthorizedAccessException error)
+            {
+                Check(Engine.Explain(error).Contains("Нет доступа"), "access denied explanation");
+                Check(box.Snapshot() == before && engine.Inspect().Catalog.Digest == initial.Catalog.Digest,
+                    "restore files, registration, shortcut, opt-out and user library");
+                checkpoints++;
+            }
+
+            // An unrecognized file arrived in the replacement folder. Restore
+            // the old version, preserve that file and report incomplete cleanup.
+            var changed = Fresh(true);
+            var interrupted = changed.Engine(step =>
+            {
+                if (step != "new-folder") return;
+                File.WriteAllText(Path.Combine(changed.Paths.App, "personal.txt"), "keep");
+                throw new OperationCanceledException("synthetic interruption");
+            });
+            Reject(() => interrupted.Apply(next), 6);
+            var recovered = interrupted.Inspect();
+            string stage = Directory.GetDirectories(changed.Paths.Root, "new-*").Single();
+            Check(File.ReadAllText(Path.Combine(stage, "personal.txt")) == "keep", "preserve unexpected file");
+            Check(recovered.Catalog.Digest == initial.Catalog.Digest && recovered.Load == 2 &&
+                File.ReadAllText(Path.Combine(changed.Paths.Root, "WebView2", "library.txt")) == "персональная библиотека",
+                "old version remains usable after interrupted update");
+            checkpoints++;
+        }
+
         private static void PartialFailures()
         {
             foreach (bool foreign in new[] { false, true })
@@ -382,6 +418,12 @@ namespace FormulaWeave.Setup
                 Reject(() => Example("0.1.0", name).Verify());
                 Reject(() => Example("0.1.0", name, listExtra: true));
             }
+            Reject(() => Example("0.1.0-preview"));
+            var installed = Fresh(true);
+            string saved = installed.Snapshot();
+            var broken = new Package(next.Catalog, () => new MemoryStream(new byte[] { 80, 75, 3, 4 }));
+            try { installed.Engine().Apply(broken); throw new Exception("expected invalid ZIP"); }
+            catch (InvalidDataException) { Check(installed.Snapshot() == saved, "truncated archive preserves installed version"); }
             Reject(() => Example("0.1.0", skip: "WebView2-NOTICE.txt").Verify());
             Reject(() => Example("0.1.0", omit: "web/licenses/fflate.txt").Verify());
             Reject(() => Example("0.1.0", change: "web/app.js").Verify());
@@ -472,6 +514,7 @@ namespace FormulaWeave.Setup
                 RollbackSweep(true, next);
                 RollbackSweep(true, null);
                 Conflicts();
+                InterruptedUpdate();
                 PartialFailures();
                 Packages();
                 Reject(() => SafePath.Exists(Path.Combine(work, @"junction\child"), true));

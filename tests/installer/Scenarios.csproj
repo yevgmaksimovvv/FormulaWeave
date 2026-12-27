@@ -1,0 +1,11 @@
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Tests</AssemblyName>
+    <StartupObject>FormulaWeave.Setup.Scenarios</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Scenarios.cs" />
+  </ItemGroup>
+  <Import Project="..\..\installer\Setup.props" />
+</Project>

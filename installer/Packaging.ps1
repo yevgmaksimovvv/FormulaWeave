@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot '..\word\BuildTools.ps1')
 . (Join-Path $PSScriptRoot 'Icon.ps1')
 
 function Get-BytesHash([byte[]] $Bytes) {
@@ -150,7 +151,7 @@ function Write-PackageZip([string] $Path, [System.Collections.IDictionary] $File
     finally { $archive.Dispose() }
 }
 
-function Invoke-SetupCompiler([string] $Output, [string[]] $Extra) {
+function Invoke-LegacySetupCompiler([string] $Output, [string[]] $Extra) {
     $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
     $compiler = Join-Path $framework 'csc.exe'
     $refs = @('/r:System.Xaml.dll', '/r:System.IO.Compression.dll',
@@ -169,9 +170,13 @@ function New-FormulaBundle {
         [string] $Output,
         [ValidatePattern('\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z')] [string] $Version,
         [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $Revision,
-        [System.Collections.IDictionary] $BrowserFiles
+        [System.Collections.IDictionary] $BrowserFiles,
+        [string] $CacheDir = (Join-Path $PSScriptRoot '..\word\.cache'),
+        [switch] $Offline,
+        [switch] $LegacyCompiler
     )
 
+    $Output = [IO.Path]::TrimEndingDirectorySeparator($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output))
     Assert-PlainPath $Output
     if (Test-Path -LiteralPath $Output) { throw 'Выберите новый выходной каталог.' }
     if (!$Files.Contains('web/licenses/fflate.txt') -or !$Files['web/licenses/fflate.txt'].Length) {
@@ -190,9 +195,18 @@ function New-FormulaBundle {
         }
         $browserHashes.Add($relative, $digest)
     }
-    $work = Join-Path $PSScriptRoot ('.local\' + [Guid]::NewGuid().ToString('N'))
-    Assert-PlainPath $work
-    [void] [IO.Directory]::CreateDirectory($work)
+    if (!$LegacyCompiler) {
+        $CacheDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDir)
+        Assert-PlainPath $CacheDir
+        if ($CacheDir -eq $Output -or $CacheDir.StartsWith($Output + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Используйте разные каталоги для результата и кэша NuGet.'
+        }
+        $msbuild = Get-WindowsMSBuild
+        [void] [IO.Directory]::CreateDirectory($CacheDir)
+    }
+    $root = Join-Path $PSScriptRoot '.local'
+    Assert-PlainPath $root
+    $work = New-WindowsBuildDirectory $root
     $icon = Join-Path $work 'App.ico'
     $metadata = Join-Path $work 'Build.cs'
     $manager = Join-Path $work 'Uninstall.exe'
@@ -212,8 +226,15 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("$Version+$Revision")]
 "@
         [IO.File]::WriteAllText($metadata, $code)
-        $parameters = @('/target:winexe', "/win32icon:$icon", $metadata)
-        Invoke-SetupCompiler $manager ($parameters + '/define:MANAGER')
+        if ($LegacyCompiler) {
+            $parameters = @('/target:winexe', "/win32icon:$icon", $metadata)
+            Invoke-LegacySetupCompiler $manager ($parameters + '/define:MANAGER')
+        } else {
+            Expand-BuildTools $work
+            $properties = @('/p:Configuration=Release', "/p:PackageVersion=$Version")
+            Invoke-WindowsProject $msbuild (Join-Path $PSScriptRoot 'FormulaWeave.Uninstall.csproj') $work $properties
+            $manager = Join-Path $work 'bin\Uninstall.exe'
+        }
         $Files.Add('Uninstall.exe', [IO.File]::ReadAllBytes($manager))
 
         $hashes = [ordered] @{}
@@ -227,7 +248,12 @@ using System.Reflection;
 
         Write-PackageZip $portable $BrowserFiles
         Write-PackageZip $payload $Files
-        Invoke-SetupCompiler $setup ($parameters + @("/resource:$list,FormulaWeave.files", "/resource:$payload,Payload.zip"))
+        if ($LegacyCompiler) {
+            Invoke-LegacySetupCompiler $setup ($parameters + @("/resource:$list,FormulaWeave.files", "/resource:$payload,Payload.zip"))
+        } else {
+            Invoke-WindowsProject $msbuild (Join-Path $PSScriptRoot 'FormulaWeave.Setup.csproj') $work $properties
+            $setup = Join-Path $work "bin\FormulaWeave-$Version-Setup-x64.exe"
+        }
         $check = Start-Process -FilePath $setup -ArgumentList '--verify' -WindowStyle Hidden -Wait -PassThru
         if ($check.ExitCode -ne 0) { throw "Ошибка проверки архива. Код $($check.ExitCode)." }
 
@@ -268,11 +294,5 @@ using System.Reflection;
         }
         $Output
     }
-    finally {
-        Assert-PlainPath $work
-        foreach ($path in $icon, $metadata, $manager, $list, $payload, $setup, $portable, $manifest, $checksum) {
-            [IO.File]::Delete($path)
-        }
-        [IO.Directory]::Delete($work, $false)
-    }
+    finally { Remove-WindowsBuildDirectory $root $work }
 }

@@ -4,24 +4,9 @@
     <Work>$(MSBuildProjectDirectory)\.cache\$(BuildId)\</Work>
     <AssemblyName>FormulaWeave.Word</AssemblyName>
     <OutputType>Library</OutputType>
-    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
-    <TargetFrameworkRootPath>$(Work)build\</TargetFrameworkRootPath>
-    <AssemblySearchPaths>{HintPathFromItem};{TargetFrameworkDirectory}</AssemblySearchPaths>
-    <Platform>x64</Platform>
-    <PlatformTarget>x64</PlatformTarget>
-    <LangVersion>7.3</LangVersion>
-    <CodePage>65001</CodePage>
-    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Optimize>true</Optimize>
-    <Deterministic>true</Deterministic>
-    <DebugType>none</DebugType>
-    <UseSharedCompilation>false</UseSharedCompilation>
     <DefineConstants Condition="'$(Configuration)' == 'Diagnostics'">TRACE_HOST</DefineConstants>
-    <BaseIntermediateOutputPath>$(Work)obj\</BaseIntermediateOutputPath>
-    <OutputPath>$(Work)bin\</OutputPath>
-    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
-    <CscToolPath>$(Work)tasks\net472</CscToolPath>
   </PropertyGroup>
+  <Import Project="Windows.props" />
   <ItemGroup>
     <Compile Include="*.cs" />
     <Reference Include="System;System.Core;Microsoft.CSharp;System.Windows.Forms;System.Drawing;System.Web.Extensions;System.Xml;System.Xml.Linq;System.Runtime.Serialization" />

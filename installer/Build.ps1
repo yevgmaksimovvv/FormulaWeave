@@ -6,7 +6,10 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('\A(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}\z')] [string] $Version,
     [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $Revision,
     [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-fA-F]{64}\z')] [string] $EditorSha256,
-    [string] $OutDir
+    [string] $OutDir,
+    [string] $CacheDir = (Join-Path $PSScriptRoot '..\word\.cache'),
+    [switch] $Offline,
+    [switch] $LegacyCompiler
 )
 
 Set-StrictMode -Version Latest
@@ -63,4 +66,4 @@ foreach ($name in $files.Keys) {
     }
     $browserFiles.Add($relative, $data)
 }
-New-FormulaBundle $files $OutDir $Version $Revision.ToLowerInvariant() $browserFiles
+New-FormulaBundle $files $OutDir $Version $Revision.ToLowerInvariant() $browserFiles -CacheDir $CacheDir -Offline:$Offline -LegacyCompiler:$LegacyCompiler
