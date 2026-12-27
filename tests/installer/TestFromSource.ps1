@@ -3,6 +3,7 @@
 param(
     [switch] $Offline,
     [switch] $Candidate,
+    [switch] $CheckPortable,
     [string] $CacheDir,
     [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $ExpectedRevision
 )
@@ -70,3 +71,16 @@ if ((Get-FileHash -LiteralPath (Join-Path $second $zip)).Hash -cne $manifest.art
     throw 'The portable package changed between builds of the same revision.'
 }
 Write-Host 'OK. Identical portable ZIP offline. Rejected dirty sources, a different commit and an occupied destination.'
+
+if ($CheckPortable) {
+    # Use the verified first package, not the web build or the second export.
+    $archive = Join-Path $target $zip
+    if ((Get-FileHash -LiteralPath $archive).Hash -cne $manifest.artifacts[$zip]) {
+        throw 'Portable ZIP changed after verification.'
+    }
+    $unpacked = "$target browser"
+    if (Test-Path -LiteralPath $unpacked) { throw 'Browser test directory already exists.' }
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $unpacked)
+    & node (Join-Path $PSScriptRoot 'portable.mjs') $unpacked
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to run the extracted portable ZIP.' }
+}
