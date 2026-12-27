@@ -40,11 +40,13 @@ function mount(t, clipboard = {}, options = {}) {
   }
   const session = createSession();
   const field = Object.assign(new EventTarget(), {
-    lastOffset: 6, selectionIsCollapsed: true, selection: { ranges: [[0, 0]] },
+    selection: { ranges: [[0, 0]] },
+    selectionKind() { return this.selection.ranges[0][1] === 6 ? 'all' : 'caret'; },
   });
+  field.transferNodes = [field];
   const dialogs = [], log = [];
   const transfer = attachTransfer({
-    field, session, ...options, refresh() {}, syncVisual() {},
+    field, session, ...options, refresh() {}, checkpoint:session.checkpoint,
     load: item => session.load(item), insert: () => assert.fail('Unexpected partial insertion'),
     notify: (message, kind) => log.push({ message, kind }),
     dialogs: { copyDialog: data => dialogs.push(data) },

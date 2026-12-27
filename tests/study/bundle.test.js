@@ -3,7 +3,16 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { buildScripts } from '../../study/bundle.mjs';
+
+test('the real study editor builds with the isolated editing session', async t => {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const out = await mkdtemp(join(tmpdir(), 'formulaweave-study-bundle-'));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  await buildScripts(root, out, await readFile(join(root, 'src/ui/index.html'), 'utf8'));
+  assert.ok((await readFile(join(out, 'editor.js'))).length);
+});
 
 test('study checks all imports before creating or replacing editor.js', async t => {
   const root = await mkdtemp(join(tmpdir(), 'formulaweave-study-'));
@@ -50,6 +59,22 @@ test('study checks all imports before creating or replacing editor.js', async t 
   await assert.rejects(build(), /Unexpected study dependency: src\/clipboard\/transfer\.js/);
   assert.equal(await readFile(result, 'utf8'), previous);
   await write('study/summary.js', '');
+  await mkdir(join(root, 'src/session'));
+  await write('study/editor.js', 'import "../src/session/index.js"');
+  await write('src/session/extra.js', 'export const unused = 1');
+  await write('src/session/index.js', 'import { unused } from "./extra.js"');
+  await assert.rejects(build(), /Unexpected study dependency: src\/session\/extra\.js/);
+  assert.equal(await readFile(result, 'utf8'), previous);
+  await mkdir(join(root, 'src/ui'));
+  await write('src/ui/transfer.js', 'window.unexpected = true');
+  await write('src/session/index.js', 'import "../ui/transfer.js"');
+  await assert.rejects(build(), /Unexpected study dependency: src\/ui\/transfer\.js/);
+  assert.equal(await readFile(result, 'utf8'), previous);
+  await write('src/ui/icons.js', 'window.unexpected = true');
+  await write('src/session/index.js', 'import "../ui/icons.js"');
+  await assert.rejects(build(), /Unexpected study dependency: src\/ui\/icons\.js from src\/session\/index\.js/);
+  assert.equal(await readFile(result, 'utf8'), previous);
+  await write('src/session/index.js', 'import "../contracts/input.js"');
   await build();
   assert.match(await readFile(result, 'utf8'), /validated/);
 });

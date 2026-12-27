@@ -72,9 +72,19 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     editor.focus();
   }
 
+  // The host checks its own target revision independently. The editor
+  // also knows about an in-progress IME edit before its draft changes.
+  function capture() {
+    // Taking the checkpoint first commits any pending field input.
+    const check = editor.checkpoint?.();
+    const draft = editor.getDraft();
+    return { draft, isCurrent: check ?? (() => editor.getDraft().revision === draft.revision) };
+  }
+
   async function refresh(initial) {
     if (closed || busy) return;
-    const before = editor.getDraft();
+    const { draft: before, isCurrent } = capture();
+    if (!isCurrent()) return;
     const requested = visit;
     busy = true;
     target = approval = null;
@@ -87,7 +97,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
         editor.notify(result.reason, 'warning');
         return;
       }
-      if (editor.getDraft().revision !== before.revision) {
+      if (!isCurrent()) {
         editor.notify('Черновик изменился во время запроса. Получите выделение из Word ещё раз.', 'warning');
         return;
       }
@@ -137,8 +147,8 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
 
   async function insert() {
     if (closed || busy || !target || (editor.getPanel && editor.getPanel() !== 'editor')) return;
-    const draft = editor.getDraft();
-    if (!canWrite(draft)) return;
+    const { draft, isCurrent } = capture();
+    if (!canWrite(draft) || !isCurrent()) return;
     let output;
     try {
       output = editor.exportFormula(wordOutcome.format);
@@ -178,7 +188,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
         editor.notify('Вставка не подтверждена. Проверьте уравнение в Word.', 'warning');
         return;
       }
-      if (editor.getDraft().revision !== draft.revision) {
+      if (!isCurrent()) {
         editor.notify('Word принял предыдущую версию. Текущий черновик сохранён. Обновите выделение.', 'warning');
         return;
       }
@@ -189,8 +199,11 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
         return;
       }
       // Never replace a draft with the host's normalized representation.
-      const context = draft.context ?? ('word.' + result.revision);
-      if (draft.context == null && !editor.bindDraftContext(draft.revision, context)) {
+      // A new insertion (or a confirmed replacement from a detached draft)
+      // belongs to the new target. Undo must not authorize old snapshots.
+      const linked = current.kind !== 'caret' && current.context === draft.context;
+      const context = linked ? current.context : 'word.' + result.revision;
+      if (!linked && !editor.bindDraftContext(draft.revision, context, draft.context)) {
         editor.notify('Запись принята Word. Чтобы продолжить правку, получите уравнение из Word.', 'warning');
         return;
       }

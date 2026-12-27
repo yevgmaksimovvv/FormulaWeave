@@ -473,7 +473,11 @@ namespace FormulaWeave.Word
             current = null; // consume before COM can re-enter the message pump
             RequireActive();
             if (beforeInsert != null) beforeInsert();
-            return Success(session.Insert(target, package));
+            // Preserve WordSession's own failure classification. Once Insert
+            // returns, losing the final confirmation cannot rule out a write.
+            Target inserted = session.Insert(target, package);
+            try { return Success(inserted); }
+            catch (Exception error) { throw new UserError(WordRecord.Unknown, error); }
         }
 
         internal string Dispatch(string message)

@@ -42,8 +42,43 @@ namespace FormulaWeave.Tests
 
     internal static partial class Tests
     {
+        private static void WriteConfirmation()
+        {
+            foreach (bool throws in new[] { false, true })
+            {
+                var app = new FakeWord();
+                var doc = app.ActiveDocument;
+                bool active = true;
+                // Only Bridge consults this callback. WordSession completes its
+                // own write and readback before the next activity check.
+                var bridge = new Bridge(new WordSession(app), active: delegate {
+                    if (!active && throws) throw new InvalidOperationException("private document information");
+                    return active;
+                });
+                object token = Selection(bridge, "caret")["token"];
+                doc.OnWrite = delegate { active = false; };
+                var reply = Insert(bridge, token, false);
+                Check(doc.Writes == 1 && doc.Undos == 0 && (string)reply["error"] == WordRecord.Unknown &&
+                    Equals(reply["previousToken"], token) && !reply.ContainsKey("token"),
+                    "lost confirmation after WordSession returned");
+                active = true;
+                doc.OnWrite = null;
+                Check((string)Insert(bridge, token, false)["error"] == Bridge.Changed && doc.Writes == 1,
+                    "returning to the editor cannot repeat the write");
+                Check(!Equals(token, Selection(bridge, "equation")["token"]), "fresh read after lost confirmation");
+            }
+
+            var stale = new FakeWord();
+            var editor = new Bridge(new WordSession(stale));
+            object selected = Selection(editor, "caret")["token"];
+            stale.ActiveDocument.Range(4, 4).Select();
+            Check((string)Insert(editor, selected, false)["error"] == Bridge.Changed && stale.ActiveDocument.Writes == 0,
+                "rejection inside WordSession before the write retains its reason");
+        }
+
         private static void Protocol()
         {
+            WriteConfirmation();
             var app = new FakeWord();
             var bridge = new Bridge(new WordSession(app));
             Func<object, Dictionary<string, object>> send = command =>

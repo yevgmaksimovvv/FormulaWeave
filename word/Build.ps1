@@ -5,6 +5,7 @@ param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$')]
     [string] $Name = (Get-Date -Format 'yyyyMMdd-HHmmssfff'),
     [switch] $NativeOnly,
+    [switch] $PaneProof,
     [switch] $Diagnostics,
     [switch] $LegacyCompiler,
     [switch] $Offline,
@@ -17,6 +18,10 @@ $WebRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPa
 $CacheDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDir)
 $ExchangeScript = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ExchangeScript)
 . (Join-Path $PSScriptRoot 'BuildTools.ps1')
+if ($PaneProof) {
+    if ($NativeOnly -or $LegacyCompiler -or $Diagnostics) { throw 'PaneProof is a separate MSBuild configuration.' }
+    $NativeOnly = $true
+}
 if (!$NativeOnly) {
     # Old command lines passed the project dist folder. That folder now serves
     # browsers only. Resolve the matching Word bundle from this same build.
@@ -56,6 +61,10 @@ if ($LegacyCompiler) {
     & $compiler /nologo /target:library /platform:x64 /optimize+ /warnaserror+ /codepage:65001 /langversion:5 "/out:$output\FormulaWeave.Word.dll" @references @source | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать надстройку Word.' }
 } else { Invoke-WordProject }
+
+if ($PaneProof) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'pane\Setup.ps1') -Destination $output
+}
 
 function Copy-EditorFolder([IO.DirectoryInfo] $Folder, [string] $Destination, [int] $Level) {
     if ($Level -gt 8 -or ($Folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
