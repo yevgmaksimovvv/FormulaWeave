@@ -1,6 +1,6 @@
 import { readFormulaMessage } from '../core/records.js';
 import { makeDraft, prepareCopy, targets, unique } from './model.js';
-import { decorate, fromField } from './appearance.js';
+import { decorate } from './appearance.js';
 import { resultKinds } from '../core/result.js';
 
 const key='formulaweave.copy-target';
@@ -13,10 +13,8 @@ const storedTarget = () => {
   return 'word';
 };
 
-export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual,readSelection,onPanelChange}) {
+export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual,onPanelChange}) {
   const selector=document.getElementById('target');
-  const copyButton=document.getElementById('copy');
-  const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
   let provider=null, reader=null, operation=0;
   let destination=storedTarget();
   selector.value=destination;
@@ -34,18 +32,13 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
   }
   selector.onchange=()=>setTarget(selector.value);
 
-  function wholeSelection() {
-    const ranges=field.selection.ranges;
-    return ranges.length===1 && Math.min(...ranges[0])===0 && Math.max(...ranges[0])===field.lastOffset;
-  }
   function forCopy(allowSelection) {
     const {draft}=session.current;
     if(!draft.ready) throw Error(draft.error || 'Сначала введите формулу.');
-    const partial=allowSelection && !field.selectionIsCollapsed && !wholeSelection();
-    const fragment=partial && readSelection();
-    const item=partial ? decorate(makeDraft(fromField(fragment.source),'mathlive',{
-      warnings:unique(draft.provenance??[],draft.previewWarnings,fragment.warning),
-    },true), draft.appearance) : draft;
+    const partial=allowSelection && field.selectionKind()==='fragment';
+    const item=partial ? decorate(field.readSelection(
+      unique(draft.provenance??[],draft.previewWarnings)
+    ),draft.appearance) : draft;
     if(!item.ready) throw Error('Выделите фрагмент целиком, вместе с его аргументами.');
     const result=prepareCopy(item,selector.value,provider);
     const details=unique(result.warnings,result.advisory,item.advisory?.split('\n'));
@@ -60,17 +53,17 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
       untilPanelChange:true,copyAdvice:!!result.advisory,
     });
   }
-  async function write(result,revision,request) {
+  async function write(result,isCurrent,request) {
     if(request!==operation) return;
-    if(session.revision!==revision) {
+    if(!isCurrent()) {
       notify('Формула изменилась. Скопируйте её заново.','warning');
       return;
     }
     try {
       await navigator.clipboard.writeText(result.text);
-      if(request===operation && session.revision===revision && !document.querySelector?.('dialog[open]')) success(result);
+      if(request===operation && isCurrent() && !document.querySelector?.('dialog[open]')) success(result);
     } catch {
-      if(request!==operation || session.revision!==revision || document.querySelector?.('dialog[open]')) return;
+      if(request!==operation || !isCurrent() || document.querySelector?.('dialog[open]')) return;
       dialogs.copyDialog({
         title:'Копирование · '+targets[result.target], text:result.text, warnings:result.details,
         message:'Браузер не разрешил копирование. Скопируйте выделенный текст клавишами Ctrl + C.',
@@ -78,25 +71,26 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     }
   }
   function copy(event) {
+    if(session.composing) return;
     const request=++operation;
     // Успех прошлой команды не должен оставаться над сообщением об отказе.
     notify('');
     try {
       syncVisual();
       const result=forCopy(true);
-      const revision=session.revision;
+      const isCurrent=session.checkpoint();
       if(result.warnings.length) {
         dialogs.copyDialog({
           title:'Проверьте перед копированием',warnings:result.details,text:result.text,
           message:'Запись для '+targets[result.target]+'. Исходник останется в редакторе.',
-          confirm:()=>write(result,revision,request),
+          confirm:()=>write(result,isCurrent,request),
         });
       } else if(event?.clipboardData) {
         event.clipboardData.clearData();
         event.clipboardData.setData('text/plain',result.text);
         success(result);
       } else {
-        write(result,revision,request);
+        write(result,isCurrent,request);
       }
     } catch(error) {
       notify(error.message,'error');
@@ -104,6 +98,7 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
   }
 
   function paste(data) {
+    if(session.composing) return;
     operation++;
     try {
       if(!data) throw Error('Не удалось прочитать формулу. Вставьте запись в строку ввода.');
@@ -118,7 +113,7 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
         tree:incoming?.tree, warnings:incoming?.warnings, context:draft.context,
       });
       if(!item.ready) throw Error(item.error || 'Не удалось прочитать формулу.');
-      if(!draft.source || wholeSelection()) {
+      if(!draft.source || field.selectionKind()==='all') {
         load(item);
       } else {
         // A fragment must pass through MathLive. Do not silently flatten a native
@@ -137,7 +132,7 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     event.preventDefault();
     event.stopImmediatePropagation();
   }
-  for(const node of [field,sink].filter(Boolean)) {
+  for(const node of field.transferNodes) {
     node.addEventListener('copy',event=>{
       intercept(event);
       copy(event);
@@ -155,7 +150,6 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
       if(/^(?:insertFromPaste|insertFromDrop)/.test(event.inputType)) intercept(event);
     },true);
   }
-  copyButton.onclick=()=>copy();
   return {
     copy, forCopy,
     getTarget:()=>selector.value, setTarget,

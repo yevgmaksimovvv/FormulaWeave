@@ -1,4 +1,1 @@
-[
-  ["src/ui/session.js", "src/ui/appearance.js", ["appearanceSnapshot", "decorate", "fromField", "retainSingleStyle"], 122],
-  ["src/ui/session.js", "src/ui/model.js", ["emptyDraft", "failedDraft", "formats", "makeDraft", "project", "unique"], 122]
-]
+[]

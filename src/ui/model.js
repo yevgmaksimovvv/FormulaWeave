@@ -6,33 +6,14 @@ import { readInput, reviewInput, unique } from '../core/model.js';
 import { copyOutcome } from '../core/result.js';
 import { copyHints, docsWarnings, wordWarnings } from '../core/result-messages.js';
 
-// Совместимый вход для редактора и сеанса.
+import { formats } from '../session/projection.js';
+export { formats, project, exportDraft } from '../session/projection.js';
 export { inspectTree } from '../core/inspection.js';
 export { maxVisualMatrixCells } from '../core/preview.js';
 export { editableText, emptyDraft, failedDraft, makeDraft, matchesVisualMatrices, matrixCursorShift } from './field-preview.js';
 export { unique };
 
-export const formats = Object.freeze({
-  latex:'LaTeX', unicodemath:'UnicodeMath', mathml:'MathML', omml:'OMML', ascii:'ASCII',
-});
 export const targets = Object.freeze({ word:'Word', docs:'Google Docs', ...formats });
-
-export function project(draft, viewFormat) {
-  if (viewFormat === 'auto' || draft.format === viewFormat || !draft.tree) {
-    return {text:draft.source, warnings:[], derived:false};
-  }
-  const output = serializeFormula(draft.tree,viewFormat);
-  return {...output, derived:true};
-}
-
-export function exportDraft(draft, format) {
-  if (!draft.ready) throw Error(draft.error || 'Сначала введите формулу.');
-  const {text, warnings} = serializeFormula(draft.tree,format);
-  return {
-    text, tree:structuredClone(draft.tree), source:draft.source, format:draft.format,
-    warnings:unique(draft.warnings,warnings),
-  };
-}
 
 // Word treats block MathML as a separate paragraph. Change only the root
 // attribute in generated XML. The ordinary MathML target remains unchanged.
