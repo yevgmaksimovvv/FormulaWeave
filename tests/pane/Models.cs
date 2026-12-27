@@ -72,6 +72,8 @@ internal static class Models
     private static void Messages()
     {
         var json = new JavaScriptSerializer();
+        using (var script = new System.IO.StreamReader(typeof(PaneAddIn).Assembly.GetManifestResourceStream("FormulaWeave.Pane.probe.js")))
+            Check(script.ReadToEnd().Contains(WordRecord.Unknown), "page recognizes the v1 unconfirmed write warning");
         var a = new Session();
         var b = new Session();
         var first = new Bridge(new FixtureSession(a));
@@ -100,6 +102,33 @@ internal static class Models
         try { restricted.Insert(b.Capture(), EquationXml.Package(FixtureSession.Formula(3))); }
         catch (UserError) { }
         Check(b.Writes == 0, "reject arbitrary replacements");
+    }
+
+    private static void DeferredWrite(bool reconnect)
+    {
+        var slot = new PaneSlot<object>();
+        var previous = new object();
+        slot.Connect(previous);
+        var session = new Session();
+        var bridge = new Bridge(new FixtureSession(session), active: slot.Bind(previous));
+        var json = new JavaScriptSerializer();
+        var read = json.Serialize(new { id = Bridge.IdPrefix + "1", version = 1, action = "selection" });
+        var target = json.Deserialize<Dictionary<string, object>>(bridge.Dispatch(read));
+        var write = json.Serialize(new {
+            id = Bridge.IdPrefix + "2", version = 1, action = "replace", token = target["token"],
+            documentId = target["documentId"], windowId = target["windowId"], omml = FixtureSession.Formula(2)
+        });
+        Func<string> queued = () => bridge.Dispatch(write);
+        // The RPC thread revokes access. STA teardown has not yet run, so
+        // the old bridge still has a matching target and a usable session.
+        var worker = new System.Threading.Thread(() => slot.Revoke());
+        worker.Start();
+        worker.Join();
+        var next = new object();
+        if (reconnect) slot.Connect(next);
+        var result = json.Deserialize<Dictionary<string, object>>(queued());
+        Check(!(bool)result["ok"] && session.Writes == 0 && slot.Bind(next)() == reconnect,
+            reconnect ? "reconnection cannot revive a queued write" : "queued write blocked before STA disposal");
     }
 
     private sealed class RetainedProxy : System.Dynamic.DynamicObject
@@ -149,6 +178,8 @@ internal static class Models
                   !Attribute.IsDefined(typeof(AddIn), typeof(ProgIdAttribute)), "separate COM classes");
             Lifecycle();
             Messages();
+            DeferredWrite(false);
+            DeferredWrite(true);
             Automation();
             if (args.Length == 1 && args[0] == "--live") Live.Run();
             return 0;

@@ -1,9 +1,25 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace FormulaWeave.Word
 {
+    // Revoke on the calling thread, even if releasing the old panes has to
+    // wait for the Word STA. A new connection always has a distinct identity.
+    internal sealed class PaneSlot<T> where T : class
+    {
+        private T current;
+        internal T Current { get { return Volatile.Read(ref current); } }
+        internal void Connect(T owner)
+        {
+            if (Interlocked.CompareExchange(ref current, owner, null) != null)
+                throw new InvalidOperationException();
+        }
+        internal T Revoke() { return Interlocked.Exchange(ref current, null); }
+        internal Func<bool> Bind(T owner) { return () => owner != null && ReferenceEquals(Current, owner); }
+    }
+
     // One entry per native window. A reused HWND is never sufficient identity.
     internal interface IWindowPane : IDisposable
     {

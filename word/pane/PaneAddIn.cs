@@ -41,49 +41,58 @@ namespace FormulaWeave.Word
     [ClassInterface(ClassInterfaceType.None), ComDefaultInterface(typeof(IProofCommands))]
     public sealed class PaneAddIn : IDTExtensibility2, ICustomTaskPaneConsumer, IProofCommands
     {
-        private object application;
+        // All resources touched by a delayed release belong to this connection.
+        // A later OnConnection can already have published another one.
+        private sealed class Connection
+        {
+            internal readonly Control Dispatcher = new Control();
+            internal readonly System.Windows.Forms.Timer Timer = new System.Windows.Forms.Timer { Interval = 200 };
+            internal readonly PaneSet<WordPane> Panes = new PaneSet<WordPane>();
+            internal object Application;
+            internal ICTPFactory Factory;
+            internal bool Refreshing;
+            internal volatile string Status = "starting";
+            internal int Request;
+        }
+
         private ICTPFactory factory;
-        private Control dispatcher;
-        private System.Windows.Forms.Timer timer;
-        private PaneSet<WordPane> panes;
-        private volatile string status = "starting";
-        private int request;
-        private bool refreshing;
+        private readonly PaneSlot<Connection> connections = new PaneSlot<Connection>();
+        private volatile string inactiveStatus = "starting";
 
         public void CTPFactoryAvailable(ICTPFactory value)
         {
             HostTrace.Record("pane-factory");
-            factory = value;
-            if (dispatcher != null) status = "connected";
+            var owner = connections.Current;
+            if (owner == null) factory = value;
+            else { owner.Factory = value; owner.Status = "connected"; }
         }
 
         public void OnConnection(object app, int mode, object addIn, ref Array custom)
         {
             HostTrace.Record("pane-connect");
-            if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA) throw new InvalidOperationException();
-            var control = new Control();
-            if (control.Handle == IntPtr.Zero) throw new InvalidOperationException();
-            application = app;
-            panes = new PaneSet<WordPane>();
-            dispatcher = control;
-            timer = new System.Windows.Forms.Timer { Interval = 200 };
-            timer.Tick += delegate { Refresh(); };
+            if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA || connections.Current != null)
+                throw new InvalidOperationException();
+            var owner = new Connection { Application = app, Factory = factory };
+            if (owner.Dispatcher.Handle == IntPtr.Zero) throw new InvalidOperationException();
+            factory = null;
+            connections.Connect(owner);
+            owner.Timer.Tick += delegate { Refresh(owner); };
             // Publish once while connected. Office owns COMAddIn.Object. Do not
             // retain its container or call its setter during either shutdown hook.
             ((dynamic)addIn).Object = this;
-            status = factory == null ? "awaiting-factory" : "connected";
+            owner.Status = owner.Factory == null ? "awaiting-factory" : "connected";
         }
 
-        private void Refresh()
+        private void Refresh(Connection owner)
         {
-            if (refreshing || panes == null) return;
-            refreshing = true;
-            try { panes.Refresh(); }
+            if (owner.Refreshing || connections.Current != owner) return;
+            owner.Refreshing = true;
+            try { owner.Panes.Refresh(); }
             catch (Exception error) { HostTrace.Record("pane-refresh-failed", error); }
-            finally { refreshing = false; }
+            finally { owner.Refreshing = false; }
         }
 
-        public string Status() { return status; }
+        public string Status() { return connections.Current?.Status ?? inactiveStatus; }
         public void OpenPane(int hwnd) { Queue(hwnd, "open"); }
         public void ReadEquation(int hwnd) { Queue(hwnd, "read"); }
         public void ReplaceEquation(int hwnd) { Queue(hwnd, "replace"); }
@@ -95,19 +104,20 @@ namespace FormulaWeave.Word
         // COM automation can arrive on an RPC thread. Only the Word STA owns RCWs.
         private void Queue(int hwnd, string action)
         {
-            var control = Volatile.Read(ref dispatcher);
-            if (control == null) return;
-            int id = Interlocked.Increment(ref request);
-            status = "pending";
-            Action<string> done = value => { if (id == request && dispatcher == control) status = value; };
+            var owner = connections.Current;
+            if (owner == null) return;
+            int id = Interlocked.Increment(ref owner.Request);
+            owner.Status = "pending";
+            Action<string> done = value => { if (id == owner.Request && connections.Current == owner) owner.Status = value; };
             try
             {
-                control.BeginInvoke((MethodInvoker)delegate {
-                    if (id != request || dispatcher != control) return;
+                owner.Dispatcher.BeginInvoke((MethodInvoker)delegate {
+                    if (id != owner.Request || connections.Current != owner) return;
                     try
                     {
-                        Refresh();
-                        dynamic app = application;
+                        Refresh(owner);
+                        if (connections.Current != owner) return;
+                        dynamic app = owner.Application;
                         dynamic window = app.ActiveWindow;
                         object document = window.Document;
                         if (hwnd != (int)window.Hwnd || !WordPane.Fixture(document) ||
@@ -116,17 +126,20 @@ namespace FormulaWeave.Word
                             done("inactive");
                             return;
                         }
+                        var panes = owner.Panes;
                         WordPane pane = panes.Find(hwnd, (object)window, document);
+                        if (connections.Current != owner) return;
                         if (action == "open")
                         {
                             if (pane == null)
                             {
-                                pane = new WordPane(factory, application, (object)window, document, hwnd);
+                                pane = new WordPane(owner.Factory, owner.Application, (object)window, document, hwnd,
+                                    connections.Bind(owner));
                                 panes.Add(pane);
-                                timer.Start();
+                                owner.Timer.Start();
                             }
                             pane.Show(done);
-                            Refresh();
+                            Refresh(owner);
                         }
                         else if (action == "inspect")
                             done(panes.Count + "/" + (pane == null ? "absent" : pane.State));
@@ -152,15 +165,15 @@ namespace FormulaWeave.Word
         {
             // Revoke automation before deleting panes. A previously returned
             // IDispatch can outlive the connection and still receive calls.
-            var control = Interlocked.Exchange(ref dispatcher, null);
-            if (control == null) return;
-            status = "disconnected";
+            var owner = connections.Revoke();
+            if (owner == null) return;
+            var control = owner.Dispatcher;
+            inactiveStatus = "disconnected";
             MethodInvoker release = delegate {
-                timer.Dispose();
-                panes.Dispose();
-                panes = null;
-                factory = null;
-                application = null;
+                owner.Timer.Dispose();
+                owner.Panes.Dispose();
+                owner.Factory = null;
+                owner.Application = null;
                 control.Dispose();
                 HostTrace.Record("pane-release");
             };

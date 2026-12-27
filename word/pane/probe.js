@@ -3,6 +3,8 @@ const channel = window.chrome.webview;
 const read = document.getElementById("read");
 const replace = document.getElementById("replace");
 const output = document.querySelector("output");
+// Bridge v1 returns WordRecord.Unknown as text, without a separate error code.
+const unknown = "Word не подтвердил результат. Часть изменений могла сохраниться. Проверьте документ и историю отмены Word. Нажмите Ctrl+Z в Word, только если верхняя команда в списке — эта правка FormulaWeave.";
 let sequence = 0, pending, target;
 
 function send(action) {
@@ -34,12 +36,18 @@ channel.addEventListener("message", ({ data }) => {
   }
   if (!pending || data.id !== pending.id || data.version !== 1 || data.action !== pending.action) return;
   const write = pending.action === "replace";
-  const valid = data.ok && data.kind === "equation" && data.documentId && data.windowId && data.token &&
+  const valid = data.ok === true && data.kind === "equation" && data.documentId && data.windowId && data.token &&
     (!write || data.documentId === target.documentId && data.windowId === target.windowId && data.previousToken === target.token);
+  const unconfirmed = write && !valid && (data.error === unknown || data.ok !== false);
   pending = null;
   target = valid ? data : null;
   read.disabled = false;
   replace.disabled = !valid || write;
+  if (unconfirmed) {
+    output.textContent = unknown;
+    channel.postMessage("unknown");
+    return;
+  }
   output.textContent = valid ? new DOMParser().parseFromString(data.omml, "text/xml").documentElement.textContent
     : "Команда отклонена. Проверьте выделение и прочитайте его снова.";
   channel.postMessage(valid ? (write ? "replaced" : "read") : "rejected");

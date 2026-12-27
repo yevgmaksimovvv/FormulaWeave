@@ -15,6 +15,7 @@ namespace FormulaWeave.Word
         private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
 
         private readonly object app;
+        private readonly Func<bool> connected;
         private object task;
         private PaneControl surface;
         private Bridge bridge;
@@ -31,9 +32,10 @@ namespace FormulaWeave.Word
             catch (Exception) { return false; }
         }
 
-        internal WordPane(ICTPFactory factory, object app, object window, object document, int hwnd)
+        internal WordPane(ICTPFactory factory, object app, object window, object document, int hwnd, Func<bool> connected)
         {
             this.app = app;
+            this.connected = connected;
             Window = window;
             Document = document;
             Hwnd = hwnd;
@@ -69,7 +71,7 @@ namespace FormulaWeave.Word
             {
                 try
                 {
-                    return Alive && !IsIconic(new IntPtr(Hwnd)) && (bool)((dynamic)task).Visible &&
+                    return connected() && Alive && !IsIconic(new IntPtr(Hwnd)) && (bool)((dynamic)task).Visible &&
                         surface.Visible && surface.IsHandleCreated && IsChild(new IntPtr(Hwnd), surface.Handle) &&
                         ReferenceEquals(Window, (object)((dynamic)app).ActiveWindow) &&
                         ReferenceEquals(Document, (object)((dynamic)app).ActiveDocument);
@@ -80,12 +82,13 @@ namespace FormulaWeave.Word
 
         private bool Current()
         {
-            return busy && executing == generation && Eligible && Fixture(Document) && executing == generation;
+            return connected() && busy && executing == generation && Eligible && Fixture(Document) &&
+                executing == generation && connected();
         }
 
         private string Dispatch(string message)
         {
-            if (busy || bridge == null) return null;
+            if (!connected() || busy || bridge == null) return null;
             busy = true;
             executing = generation;
             try { return bridge.Dispatch(message); }

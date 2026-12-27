@@ -153,7 +153,7 @@ namespace FormulaWeave.Word
         {
             if (core.Source != OfflineSite.Entry || !ReferenceEquals(view.CoreWebView2, core)) return;
             if (json == "\"ready\"" || json == "\"read\"" || json == "\"replaced\"" || json == "\"rejected\"" ||
-                json == "\"focused\"" || json == "\"focus-failed\"")
+                json == "\"unknown\"" || json == "\"focused\"" || json == "\"focus-failed\"")
             {
                 Finish(json.Trim('"'));
                 return;
