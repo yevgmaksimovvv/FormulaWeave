@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Сводка испытаний · FormulaWeave</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="study.css">
+  <link rel="stylesheet" href="summary.css">
+  <script defer src="summary.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap bar">
+      <div class="brand">FormulaWeave</div>
+      <button id="reset" hidden>Очистить сводку</button>
+    </div>
+  </header>
+  <main id="study" class="wrap">
+    <section class="sheet">
+      <div class="phase">Для организатора</div>
+      <h1>Сводка испытаний</h1>
+      <p>Выберите журналы JSON, которые участники согласились передать. Страница читает их без сети и не сохраняет исходные данные.</p>
+      <p class="aside">Выбирайте все журналы за один раз. Новый набор заменит предыдущий. Список имён файлов не появится в сводке.</p>
+      <div class="tray">
+        <span id="limits"></span>
+        <input type="file" id="files" accept=".json,application/json" multiple hidden>
+        <button id="choose" class="primary" aria-describedby="limits">Выбрать журналы</button>
+      </div>
+      <p role="status" id="statusLine">Журналы пока не выбраны.</p>
+      <div id="warnings" role="alert"></div>
+      <section id="duration" hidden aria-labelledby="durationTitle">
+        <h2 id="durationTitle">Проверьте длительные замеры</h2>
+        <p id="durationWarning" role="status"></p>
+        <label><input id="includeLong" type="checkbox">
+          Включить проверенные длительные замеры в медианы времени</label>
+      </section>
+      <div id="filters" hidden>
+        <label>Порядок заданий
+          <select id="order">
+            <option value="">Все порядки</option>
+            <option value="1">1 · Сначала FormulaWeave, A</option>
+            <option value="2">2 · Сначала другой способ, A</option>
+            <option value="3">3 · Сначала FormulaWeave, B</option>
+            <option value="4">4 · Сначала другой способ, B</option>
+          </select>
+        </label>
+        <button id="export" class="secondary-button">Скачать сводку JSON</button>
+      </div>
+      <p id="description" class="aside" hidden>Один человек мог пройти несколько сессий. Отказы до сохранения журнала здесь не видны. В каждой строке сверки показано число подтверждённых попыток из всех начатых с таким способом проверки.</p>
+    </section>
+    <div id="groups"></div>
+  </main>
+</body>
+</html>

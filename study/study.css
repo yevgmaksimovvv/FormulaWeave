@@ -1,0 +1,125 @@
+.bar {height:64px}
+#leave {color:var(--muted);white-space:normal;line-height:1.2}
+#leave:hover {color:#963323;background:#fff2ed}
+main#study {padding-block:24px 20px}
+.prompt,.tray,.phase,.time,.target-math {display:flex;align-items:center}
+.prompt,.tray {justify-content:space-between;gap:18px}
+.prompt {margin-bottom:20px}
+.phase {gap:16px;margin-bottom:8px;font-size:14px;font-weight:560;color:var(--accent-strong)}
+.time {font-variant-numeric:tabular-nums;color:var(--muted);gap:6px}
+.time svg {width:17px;height:17px}
+.prompt h1 {font-size:clamp(23px,2.1vw,30px);letter-spacing:-.7px}
+.target-math {
+  justify-content:center;gap:24px;padding:12px 26px;background:#e8e9fc;
+  border-radius:14px;color:#434592;font-size:14px;font-weight:520;
+}
+.target-math math {font:30px "Cambria Math", math;color:var(--ink)}
+#surface {width:100%;display:block;border:none;height:0}
+.tray {margin-top:20px;flex-wrap:wrap}
+.tray button {min-height:44px;padding:10px 18px;font-size:15px;white-space:normal}
+.tray .stop {color:var(--muted)}
+.tray .primary {gap:14px}
+@media (max-width:740px) {
+  .prompt {align-items:stretch;flex-direction:column;gap:14px;margin-bottom:14px}
+  .target-math {padding:10px 20px}
+  .target-math math {font-size:26px}
+  .tray {gap:6px;margin-top:14px}
+  .tray button {flex-grow:1;padding-inline:12px}
+  .bar {height:auto;padding:10px 0}
+  main#study {padding-block:16px}
+}
+@media (max-width:480px) {
+  .phase {justify-content:space-between;gap:4px;font-size:13px}
+  #leave {font-size:13px;max-width:135px;padding-inline:5px}
+  .tray .primary {flex-basis:100%}
+}
+
+/* The trial uses only the editor's formula entry controls. */
+.embedded :is(.masthead,.titlebar,.export,#examples,#hint,.key-tip,#expand,.zoom .divider,#status.ready) {
+  display:none;
+}
+.embedded .empty span {display:none}
+.embedded .wrap {width:100%;padding:0}
+.embedded .paper {box-shadow:none}
+.embedded .tool-actions .history {margin-right:8px}
+.embedded .controls {justify-content:end;padding-bottom:8px}
+.embedded .canvas {min-height:196px;--size:48px}
+.embedded .tabs button {min-height:50px}
+.embedded .quick {padding-block:14px 18px}
+.embedded #palette {padding-block:13px}
+.embedded .source-line {margin-top:9px;padding-block:10px}
+.embedded .tile:not(.symbol) {height:70px}
+@media (max-width:650px) {
+  .embedded :is(.tool-actions span,.tool-actions .divider) {display:none}
+  .embedded .tool-actions .history {margin:0}
+  .embedded .tool-actions {gap:0}
+  .embedded .tile:not(.symbol) {height:59px}
+}
+@media (max-width:430px) {
+  .embedded .tool-actions {grid-column:1/-1;grid-row:auto;justify-content:space-between;margin:0 10px 4px}
+  .embedded .tool-actions span {display:inline}
+  .embedded .canvas {min-height:164px;--size:40px}
+}
+
+#study h1:focus {outline:none}
+#study .sheet {
+  width:min(770px,100%);margin:clamp(0px,calc((100vh - 760px) * .2),38px) auto 0;padding:clamp(20px,3.8vw,42px);
+  border:1px solid var(--line);border-radius:20px;background:white;
+  box-shadow:0 12px 34px #2c386109;
+}
+#study .sheet h1 {font-size:clamp(25px,3vw,34px);line-height:1.15}
+#study .sheet h2 {margin-top:24px;font-size:20px}
+.sheet p {margin-top:14px;font-size:16px;line-height:1.55;color:#343e59}
+#study .sheet .aside {font-size:14px;color:var(--muted)}
+.sheet .tray {margin-top:24px;border-top:1px solid var(--line);padding-top:20px;gap:8px}
+.sheet .tray span {color:var(--muted)}
+.sheet .secondary-button {margin-top:20px;color:var(--accent-strong);background:var(--tint)}
+.sheet .notice {background:var(--tint);padding:12px 16px;border-radius:10px;font-size:15px}
+#study .external {width:100%;margin:0;padding:32px}
+#study .external h2 {margin:0}
+.sheet input,.sheet select {
+  display:block;width:100%;max-width:100%;margin-top:7px;min-height:44px;
+  border:1px solid #9fa7bd;border-radius:9px;padding:8px 10px;
+  font:400 15px/1.35 Golos,sans-serif;color:var(--ink);background:white;
+}
+.sheet input::placeholder {opacity:1;color:var(--muted)}
+.sheet label,.sheet legend {font-size:15px;font-weight:540;min-width:0}
+.questions,.checks {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-block:22px}
+.questions label {display:flex;flex-direction:column;justify-content:end}
+.effort {padding:0;border:0;margin:20px 0;min-width:0}
+.sheet legend {padding:0}
+.scale {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin:12px 0 5px}
+.scale label {position:relative;cursor:pointer}
+.scale input {margin:0;position:absolute;inset:0;opacity:0;cursor:pointer}
+.scale span {display:grid;place-items:center;min-height:44px;border-radius:9px;border:1px solid #9fa7bd}
+.scale input:hover + span {background:var(--tint)}
+.scale input:checked + span {background:var(--accent);border-color:var(--accent);color:white}
+.scale input:focus-visible + span {outline:3px solid var(--focus);outline-offset:3px}
+.ends {display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+.result {margin-block:24px;padding-top:20px;border-top:1px solid var(--line)}
+#study .sheet .result h2 {margin:0}
+.result p {margin-top:8px}
+.checks > div {
+  display:grid;place-items:center;text-align:center;padding:15px 12px;
+  border-radius:12px;background:#f2f3fc;font-size:14px;color:#434592;
+}
+.checks math {font:28px "Cambria Math", math;color:var(--ink);margin:14px 0}
+.checks select {font-size:14px;min-width:0}
+.sheet summary {padding-block:10px;cursor:pointer;color:var(--accent-strong);font-weight:550}
+.sheet pre {padding:15px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-radius:10px}
+.embedded[data-method="mathlive"] .canvas {min-height:350px;grid-template-rows:1fr}
+@media (max-width:760px) {
+  #study .sheet {padding:22px;margin-top:0}
+  .questions,.checks {grid-template-columns:minmax(0,1fr);gap:14px}
+  .sheet .tray span {width:100%;text-align:center}
+}
+@media (max-width:480px) {
+  #study .sheet {padding:18px 14px}
+  .sheet p {font-size:15px}
+  .scale {gap:4px}
+  .scale span {border-radius:6px}
+  .sheet select {font-size:14px;padding-inline:5px}
+}
+@media (forced-colors:active) {
+  .scale input:checked + span {outline:3px solid Highlight;outline-offset:-3px}
+}
