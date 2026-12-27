@@ -11,6 +11,8 @@ export function startEditor({ installWord, installWordTools } = {}) {
   const editor = createEditor();
   installClipboard(editor);
   const word = installWord?.(editor);
+  // A file opened from the Windows shortcut also runs without a Word host.
+  document.getElementById('word-guide').hidden = Boolean(word);
   const chooseDocx = attachDocx(editor, name => history.remember('docx', name));
   installLibrary(editor);
   if (word) installWordTools(editor, word);

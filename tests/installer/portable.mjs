@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {firstRun} from '../build/first-run.mjs';
 import { isAbsolute, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { strFromU8, strToU8, unzipSync } from 'fflate';
@@ -84,6 +85,8 @@ try {
   }
 
   await page.goto(base + 'index.html');
+  const shortcut = process.argv[3] === '--shortcut';
+  await firstRun(page, shortcut ? 'Windows Shell Link' : 'extracted ZIP');
   await page.locator('#navigation [aria-controls="docx"]').click();
   assert.equal(workers.length, 0);
   await click('demo');
@@ -111,7 +114,7 @@ try {
   assert.equal(downloads.length, 3);
   await context.close();
   assert.deepEqual(errors, []);
-  console.log('Portable ZIP OK: file://, one Blob Worker, four T → τ, export/undo/redo, no external requests');
+  console.log(shortcut ? 'Shortcut target OK' : 'Portable ZIP OK', 'file://, one Blob Worker, four T → τ, export/undo/redo, no external requests');
 } finally {
   await browser.close();
 }
