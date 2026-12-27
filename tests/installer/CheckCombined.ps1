@@ -141,4 +141,34 @@ try {
     Write-Host "Checkout matches exported Word package, 37/37. exchangeSha256=$($record.exchangeSha256)"
 } finally { Pop-Location }
 
+# Feed the already verified first EXE's resources to the real installation
+# engine. Only the test process sees the synthetic profile and registry.
+$setupHash = $manifest.artifacts[[IO.Path]::GetFileName($exe)]
+if ((Get-FileHash -LiteralPath $exe).Hash -cne $setupHash) { throw 'Changed EXE.' }
+$inputs = @{
+    Folder = $Folder
+    Revision = $Revision
+    WordSha256 = $record.wordSha256
+    EditorSha256 = $record.editorSha256
+    ExchangeSha256 = $record.exchangeSha256
+    RequireNet48 = $true
+    ReturnPayload = $true
+}
+$parts = & (Join-Path $PSScriptRoot 'CheckBundle.ps1') @inputs
+if ($parts -isnot [Collections.IDictionary] -or $parts.psbase.Count -ne 2 -or
+    (Get-FileHash -LiteralPath $exe).Hash -cne $setupHash) { throw 'Invalid payload.' }
+$CacheDir = Join-Path $root 'word\.cache'
+$Offline = $true
+$build = New-WindowsBuildDirectory $exports
+Expand-BuildTools $build
+Invoke-WindowsProject (Get-WindowsMSBuild) (Join-Path $PSScriptRoot 'Scenarios.csproj') $build @('/p:Configuration=Release')
+$work = New-WindowsBuildDirectory (Join-Path $PSScriptRoot '.local')
+foreach ($name in 'FormulaWeave.files', 'Payload.zip') {
+    [IO.File]::WriteAllBytes((Join-Path $work $name), $parts[$name])
+}
+$test = Join-Path $work 'Tests.exe'
+[IO.File]::Copy((Join-Path $build 'bin\Tests.exe'), $test)
+& $test --combined $Revision | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'Candidate installation scenario failed.' }
+
 Write-Output $word

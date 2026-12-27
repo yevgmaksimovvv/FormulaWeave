@@ -501,11 +501,47 @@ namespace FormulaWeave.Setup
             Check(before == box.Snapshot(), "render and leave without confirmation");
         }
 
+        // Use the ordinary engine and the exact verified payload, with the
+        // synthetic registration and shortcut adapters used by the fault tests.
+        private static void Candidate(string revision)
+        {
+            string area = AppDomain.CurrentDomain.BaseDirectory;
+            var catalog = new Catalog(File.ReadAllBytes(Path.Combine(area, Catalog.Name)));
+            Check(catalog.Revision == revision && catalog.Files.Count == 38, "candidate revision and size");
+            var bytes = File.ReadAllBytes(Path.Combine(area, "Payload.zip"));
+            var package = new Package(catalog, () => new MemoryStream(bytes, false));
+            string root = Path.Combine(area, "candidate");
+            SafePath.CreateDirectory(root);
+            var box = new Sandbox(root);
+            var engine = box.Engine();
+            string clean = box.Snapshot();
+            Check(engine.Inspect() == null && engine.Apply(package) == "", "install candidate");
+            var state = engine.Inspect();
+            Check(state != null && state.Catalog.Digest == catalog.Digest &&
+                state.Load == 3 && box.Keys.Count == 8, "catalog and registration");
+            catalog.Check(box.Paths.App);
+            Check(File.ReadAllText(box.Paths.Shortcut) ==
+                Path.Combine(box.Paths.App, @"web\index.html"), "shortcut");
+            var keys = Registration.Describe(box.Paths.App, catalog, SafePath.HashFile(box.Paths.Shortcut), 3);
+            Check(keys.Length == 8 && keys.All(k => k.Same(box.Read(k.Path))), "registry");
+            string installed = box.Snapshot();
+            Check(engine.Apply(package) == "" && box.Snapshot() == installed, "repeat");
+            Check(engine.Apply(null) == "" && engine.Inspect() == null &&
+                box.Keys.Count == 0 && box.Snapshot() == clean, "restore");
+            Console.WriteLine("Candidate engine OK {0}, {1} files, 8 simulated keys, shortcut, repeat, restore",
+                catalog.Revision, catalog.Files.Count);
+        }
+
         [STAThread]
         public static int Main(string[] args)
         {
             try
             {
+                if (args.Length == 2 && args[0] == "--combined")
+                {
+                    Candidate(args[1]);
+                    return 0;
+                }
                 work = args[0];
                 initial = Example("0.1.0");
                 next = Example("0.2.0");

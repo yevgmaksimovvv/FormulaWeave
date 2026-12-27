@@ -120,6 +120,9 @@ try {
     await profile(async open => roundtrip(await open(), '\\(' + latex + '\\)'));
     console.log(id, '.tex OK');
   }
+  // Match the visible text control in the document adapter experiment.
+  await profile(async open => roundtrip(await open(), '\\(\\frac{8}{9}\\)'));
+  console.log('Plain LaTeX control .tex OK');
   await profile(async open => {
     const a = await open();
     await press(a, 'Alt+2', 'x');
