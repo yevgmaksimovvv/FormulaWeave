@@ -137,6 +137,16 @@ async function check(scenario, folder = browser) {
     const urls = await page.evaluate(() => window.probe.urls);
     assert.ok(urls.every(url => url.startsWith('blob:')));
     assert.equal(page.workers().length, sync ? 0 : 1);
+    if (scenario === 'commitReply') {
+      // Throw inside the real Worker, after the service advanced the revision.
+      await page.workers()[0].evaluate(() => {
+        const send = self.postMessage.bind(self);
+        self.postMessage = (data, transfer) => {
+          if (data.result?.revision === 1) throw new DOMException('Reply failed', 'DataCloneError');
+          send(data, transfer);
+        };
+      });
+    }
     if (scenario === 'interrupt') {
       await hold('prepare');
       await dw('all').click();
@@ -173,6 +183,39 @@ async function check(scenario, folder = browser) {
       await click('all');
       await click('apply');
     }
+    async function checkLossAndReopen() {
+      await idle();
+      assert.match(await dw('alert').innerText(), /потеряна/);
+      assert.ok(await dw('start').isVisible());
+      assert.ok(await dw('dialog').isHidden());
+      assert.ok(await dw('document').isHidden());
+      assert.ok(await dw('save').isDisabled());
+      assert.equal(await page.locator('#docx').getAttribute('data-processor'), null);
+      assert.equal(downloads.length, 0);
+      await click('demo');
+      assert.equal(await page.locator('#docx').getAttribute('data-processor'), 'worker');
+      assert.equal(page.workers().length, 1);
+      assert.ok(await dw('undo').isDisabled());
+      await click('all');
+      await click('apply');
+    }
+    if (scenario === 'commitReply') {
+      assert.equal(await page.evaluate(() => window.probe.commands.filter(type => type === 'confirm').length), 1);
+      await checkLossAndReopen();
+    }
+    if (scenario === 'switchCrash') {
+      for (const pending of [true, false]) {
+        assert.ok(await dw('undo').isEnabled());
+        await page.evaluate(() => { window.probe.previous = window.probe.crash; });
+        if (pending) await hold('open');
+        await upload(sample(basic), 'replacement.docx');
+        if (pending) await held();
+        else await dw('dialog').waitFor();
+        await page.evaluate(() => window.probe.previous());
+        if (pending) await release();
+        await checkLossAndReopen();
+      }
+    }
     if (scenario === 'crash') {
       await hold('export');
       await dw('save').click();
@@ -203,7 +246,9 @@ async function check(scenario, folder = browser) {
 
 try {
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
-  for (const scenario of ['static', 'policy', 'missing', 'throws', 'silent', 'interrupt', 'crash']) await check(scenario);
+  for (const scenario of ['static', 'policy', 'missing', 'throws', 'silent', 'interrupt', 'crash', 'switchCrash', 'commitReply']) {
+    await check(scenario);
+  }
   await check('shortcut', word);
 } finally {
   server.close();

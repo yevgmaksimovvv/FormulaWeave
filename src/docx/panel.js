@@ -16,7 +16,7 @@ export function attachDocx(editor) {
   const selected = new Set();
   let service, doc, results, plan = null, total = 0, page = 0;
   let operation = 0, saved = -1, requested = -1, batch = false;
-  let opening, lock, update, indicator, exporting;
+  let opening, cancelOffer, lock, update, indicator, exporting;
   const filters = setupFilters(view, search, () => results?.applied ? search() : render());
   const bridge = linkEditor(editor, {
     $, ask, current: () => doc, fileVersion: () => operation,
@@ -82,6 +82,9 @@ export function attachDocx(editor) {
   }
   function failed(owner, error) {
     if (owner !== service) return;
+    // A late open must not replace the warning about losing this session.
+    cancelOffer?.();
+    stopOpening();
     update = service = doc = results = plan = null;
     selected.clear();
     bridge.expire();
@@ -114,6 +117,7 @@ export function attachDocx(editor) {
     const { candidate, name, example } = job;
     function load() {
       if (operation !== job.id || candidate.closed) throw Error('Откройте файл заново.');
+      cancelOffer = null;
       service?.dispose();
       service = candidate;
       panel.dataset.processor = candidate.mode;
@@ -145,12 +149,16 @@ export function attachDocx(editor) {
     }
     if (doc && ((doc.dirty && saved !== doc.revision) || selected.size)) {
       const unverified = doc.dirty && requested === doc.revision;
-      ask({
+      cancelOffer = ask({
         heading: 'Открыть другой документ?',
         content: [el('p', '', unverified
           ? 'Браузер не подтвердил сохранение копии. Проверьте загрузки перед открытием другого файла. История правок и отметки будут удалены.'
           : 'Текущая история правок и отмеченные замены будут удалены. Сначала скачайте копию, если хотите сохранить изменения.')],
-        action: unverified ? 'Убрать историю и открыть' : 'Открыть другой', accept: load, cancel: () => candidate.dispose(),
+        action: unverified ? 'Убрать историю и открыть' : 'Открыть другой', accept: load,
+        cancel() {
+          cancelOffer = null;
+          candidate.dispose();
+        },
       });
     } else load();
   }

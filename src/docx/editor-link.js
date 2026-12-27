@@ -66,6 +66,7 @@ export function createDialog($) {
     dialog.returnValue = '';
     dialog.showModal();
     (choice ?? $('cancel')).focus();
+    return () => finish(false);
   };
 }
 
