@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createWordTools } from '../../src/word-tools/index.js';
 import { createToolsTransport } from '../../src/word-tools/transport.js';
 import { Channel } from '../word/channel.js';
 
@@ -51,7 +52,7 @@ test('Служебное окно, фрейм, чужой экземпляр, п
 
 test('Отказ при потере активности и подмене ответа, сброс и таймаут без повтора записи', async () => {
   const { host, link, status } = setup(15);
-  for (const bad of [{ items: [{}] }, { token: null }, { items: Array(513).fill({}) }, { numbering: null }]) {
+  for (const bad of [{ version: 2 }, { kind: 'new' }, { items: [{}] }, { token: null }, { items: Array(513).fill({}) }, { numbering: null }]) {
     const result = link.request('tools.scan', {});
     host.reply({ ...fixture(), ...bad });
     await assert.rejects(result);
@@ -69,4 +70,42 @@ test('Отказ при потере активности и подмене от
   host.reply({ ok: true, count: 1 });
   assert.equal(host.sent.filter(m => m.action === 'tools.apply').length, 1);
   link.dispose();
+});
+
+test('Неизвестный вариант вложенной записи не даёт разрешения на нумерацию', async t => {
+  const { host, link } = setup();
+  t.after(() => link.dispose());
+  const scan = fixture();
+  scan.items.push({
+    id: 'm1', ordinal: 1, paragraph: 1, table: 0, row: 0, column: 0, place: 'main',
+    section: 'Раздел', sectionId: 's1', readOnly: '', number: null, display: false, omml: 'T',
+    slots: [{ key: 'm1.0', offset: 0, role: 'denominator', symbol: 'T' }],
+  });
+  Object.assign(scan.numbering, { selected: 'm1', placement: 'inline', addError: '' });
+  const control = link.request('tools.scan', {});
+  host.reply(scan);
+  assert.equal((await control).numbering.selected, 'm1');
+  for (const extra of [{ kind: 'future' }, { version: 2 }, { action: 'tools.number' }]) {
+    const plan = link.request('tools.prepare', { token: scan.token, picks: ['m1.0'], text: 'τ' });
+    host.reply({ ok: true, plan: 'plan', count: 1, changes: [{ target: 'm1', before: 'T', after: 'τ', ...extra }] });
+    await assert.rejects(plan);
+    for (const pick of [s => s.items[0], s => s.items[0].slots[0], s => s.numbering,
+      s => (s.numbering.targets[0] = { target: 'm1', number: '1', expected: '1' })]) {
+      const bad = structuredClone(scan);
+      Object.assign(pick(bad), extra);
+      const pending = link.request('tools.scan', {});
+      host.reply(bad);
+      await assert.rejects(pending);
+      const calls = [];
+      const tools = createWordTools(async action => {
+        calls.push(action);
+        return calls.length === 1 ? scan : bad;
+      }, {});
+      await tools.refresh();
+      await assert.rejects(tools.refresh());
+      assert.equal(tools.snapshot, null);
+      await assert.rejects(tools.number());
+      assert.deepEqual(calls, ['tools.scan', 'tools.scan']);
+    }
+  }
 });

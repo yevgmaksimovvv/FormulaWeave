@@ -1,3 +1,4 @@
+import { importWarnings } from './result-messages.js';
 import { checkString, checkTree, diagnostics, limits } from './tree.js';
 import { parseLinear } from './linear-input.js';
 import { writeLatex } from './latex-output.js';
@@ -7,8 +8,7 @@ import { readMathML, writeMathML } from './mathml.js';
 import { readOMML } from './omml-input.js';
 import { writeOMML } from './omml-output.js';
 import { sameOMMLRunStyles } from './omml-styles.js';
-
-const formats = new Set(['latex', 'mathlive', 'ascii', 'unicodemath', 'omml', 'mathml']);
+import { isFormat } from '../contracts/input.js';
 
 function detectLinear(input) {
   if (/^(?:\$|\\[([])/.test(input) || /\\(?:[a-zA-Z]+)\s*(?:\{|\[)/.test(input)) return 'latex';
@@ -32,7 +32,7 @@ function read(source, format, warn) {
   checkString(source);
   const input = source.trim();
   if (!input) throw new Error('Введите формулу.');
-  if (format !== 'auto' && !formats.has(format)) throw new Error('Неизвестный входной формат формулы.');
+  if (format !== 'auto' && format !== 'mathlive' && !isFormat(format)) throw new Error('Неизвестный входной формат формулы.');
   let tree;
   if (format === 'mathml' || format === 'omml' || format === 'auto' && /^<[?!_\p{L}]/u.test(input)) {
     const element = readXML(input);
@@ -86,7 +86,7 @@ function write(tree, format, warn) {
       const parsed = read(output, format, () => { readWarning = true; });
       if (!sameTree(tree, parsed.tree, format === 'ascii' || format === 'unicodemath') &&
           !(format === 'omml' && !readWarning && sameOMMLRunStyles(tree, parsed.tree, output))) {
-        warn('При повторном разборе изменилась структура записи. Сверьте результат с исходником.');
+        warn(importWarnings.structure);
       }
     } catch {
       warn('Не удалось повторно разобрать результат. Проверьте запись перед переносом.');

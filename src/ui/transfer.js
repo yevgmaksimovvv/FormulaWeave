@@ -1,3 +1,4 @@
+import { readFormulaMessage } from '../core/records.js';
 import { makeDraft, prepareCopy, targets, unique } from './model.js';
 import { decorate, fromField } from './appearance.js';
 import { resultKinds } from '../core/result.js';
@@ -106,7 +107,8 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     operation++;
     try {
       if(!data) throw Error('Не удалось прочитать формулу. Вставьте запись в строку ввода.');
-      const incoming=reader?.(data);
+      const message=reader?.(data);
+      const incoming=message==null ? null : readFormulaMessage(message);
       const source=incoming?.source??data.getData('text/plain');
       if(!source?.trim() && !incoming?.tree) {
         throw Error('В буфере нет текстовой записи формулы. Изображения и файлы не поддерживаются.');

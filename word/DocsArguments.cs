@@ -7,15 +7,6 @@ namespace FormulaWeave.Word
 {
     internal static partial class EquationXml
     {
-        private static bool VisiblePart(XElement part)
-        {
-            if (part.Name.Namespace != M || !Expressions.Contains(part.Name.LocalName)) return false;
-            if (part.Name != M + "r") return true;
-            return part.Elements(M + "t").Any(t => t.Value.Any(c =>
-                !Char.IsWhiteSpace(c) && !(c >= '\u200B' && c <= '\u200F') &&
-                !(c >= '\u2060' && c <= '\u2064') && c != '\uFEFF'));
-        }
-
         // Для копирования проверяем OMML, извлечённый из Word. Для вставки —
         // проверенный OMML из локального конвертера. Соседство указывает на
         // риск разрыва связи, но не задаёт границы нового аргумента.

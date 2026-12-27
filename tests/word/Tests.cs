@@ -54,8 +54,34 @@ namespace FormulaWeave.Tests
             Check(EquationXml.Package(source.Replace("<m:deg/>", "")).Contains("degHide"), "Docs hidden degree");
             Check(EquationXml.Package(Wrap("<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:b/><w:i/><w:color w:val=\"12AA34\"/>" +
                 "</w:rPr><m:t xml:space=\"preserve\"> 𝑥 </m:t></m:r>")).Contains("12AA34"), "color, bold, spaces");
-            Check(EquationXml.Package(Wrap("<m:sPre><m:sub/><m:sup/><m:e>" + Run("z") + "</m:e></m:sPre>"))
-                .Contains("sPre"), "prescript");
+            string pre = Wrap("<m:sPre><m:sub/><m:sup/><m:e>" + Run("z") + "</m:e></m:sPre>");
+            Reject(() => EquationXml.Package(pre), "both prescripts blank");
+            const string invisible = "<m:d><m:dPr><m:begChr m:val=\"\"/><m:endChr m:val=\"\"/></m:dPr><m:e/></m:d>";
+            string empty = invisible.Replace("<m:e/>", "<m:e>" + invisible + "</m:e>");
+            Reject(() => EquationXml.Package(pre.Replace("<m:sub/>", "<m:sub>" + empty + "</m:sub>")),
+                "empty group as prescript");
+            string operand = Operator("∑", Run("1"), Run("n"), "");
+            Reject(() => EquationXml.Package(Wrap(operand + empty)), "empty adjacent group after sum");
+            Reject(() => EquationXml.Package(Wrap(Operator("∑", Run("1"), Run("n"), empty))), "empty sum body");
+            string den = Wrap("<m:f><m:num>" + Run("1") + "</m:num><m:den>@</m:den></m:f>");
+            foreach (string value in new[] { invisible, empty, Run("\u202A"), Run("\u2066\u2069"), Run("\u00AD") })
+                Reject(() => EquationXml.Package(den.Replace("@", value)), "blank denominator");
+            foreach (string value in new[] { Run("\u2066x\u2069"), invisible.Replace("<m:e/>", "<m:e>" + Run("x") + "</m:e>"),
+                invisible.Replace("m:begChr m:val=\"\"", "m:begChr m:val=\"(\""),
+                "<m:phant><m:phantPr><m:show m:val=\"0\"/></m:phantPr><m:e>" + Run("x") + "</m:e></m:phant>" })
+                Check(EquationXml.Package(den.Replace("@", value)).Contains("m:den"), "intentional denominator");
+            foreach (string index in new[] { "sub", "sup" })
+            {
+                string one = pre.Replace("<m:" + index + "/>", "<m:" + index + ">" + Run("1") + "</m:" + index + ">");
+                Check(EquationXml.Package(one).Contains("sPre"), "prescript " + index);
+                Reject(() => EquationXml.Package(one.Replace(Run("1"), Run("\u200B"))), "invisible prescript");
+            }
+            foreach (string sum in new[] { Operator("∑", Run("1"), Run("n"), ""), Operator("∑", Run("1"), "", "") })
+            {
+                Reject(() => EquationXml.Package(Wrap(Run("x") + sum)), "missing operand");
+                Reject(() => EquationXml.Package(Wrap(sum + Run("\u2060"))), "invisible operand");
+                Check(EquationXml.Package(Wrap(sum + Run(" ") + Run("x"))).Contains("nary"), "adjacent Docs operand");
+            }
             Check(EquationXml.Package(Wrap("<m:m><m:mr><m:e>" + Run("a") + "</m:e><m:e/></m:mr></m:m>"))
                 .Contains("m:mr"), "matrix");
             const string dPr = "<m:dPr><m:begChr m:val=\"{\"/><m:endChr m:val=\"}\"/></m:dPr>";
@@ -193,8 +219,31 @@ namespace FormulaWeave.Tests
             object earlier = Selection(editor, "caret")["token"];
             object token = Selection(editor, "caret")["token"];
             Insert(editor, earlier, false);
+            Request(editor, new { id = "v2", version = 2, action = "insert", token = token, omml = Fraction("x") }, false);
+            var future = new Target(null, null, 0, 0, 0, 0, 0, "future", null, null, null, false);
+            Check(!future.Writable && !future.Matches(future), "unknown selection kind");
+            Check(doc.Writes == 0 && word.UndoRecord.Starts == 0, "unknown version modified document");
             Request(editor, new { id = "x", action = "insert", token = token, omml = "<malformed" }, false);
             Check(doc.Writes == 0, "bad XML reached Word");
+            string denominator = "<m:den>" + Run("y−2") + "</m:den>";
+            foreach (string invalid in new[] {
+                Fraction("x").Replace(denominator, "<m:den/>"),
+                Fraction("x").Replace(denominator, "<m:den>" + Run(" ") + "</m:den>"),
+                Fraction("x").Replace(denominator, "<m:den>" + Run("\u200B\u2060\uFEFF") + "</m:den>"),
+                Fraction("x").Replace("</m:oMath>", "<m:future/></m:oMath>"),
+                Wrap("<m:f><m:num/><m:den>" + Run("y") + "</m:den></m:f>"),
+                Wrap("<m:sPre><m:sub/><m:sup/><m:e>" + Run("z") + "</m:e></m:sPre>"),
+                Wrap(Operator("∑", Run("1"), Run("n"), "")),
+                Wrap("<m:f><m:den>" + Run("y") + "</m:den><m:num>" + Run("x") + "</m:num></m:f>"),
+                Wrap("<m:m><m:mr m:future=\"2\"><m:e>" + Run("a") + "</m:e></m:mr></m:m>"),
+                Wrap("<m:rad><m:e>" + Run("x") + "</m:e></m:rad>"),
+                Wrap("<m:sSup><m:e>" + Run("x") + "</m:e><m:sup/></m:sSup>"),
+                Wrap("<m:m><m:mr><m:e/><m:e><m:f><m:num>" + Run("x") + "</m:num><m:den/></m:f></m:e></m:mr></m:m>")
+            })
+            {
+                Request(editor, new { id = "invalid", action = "insert", token = token, omml = invalid }, false);
+                Check(doc.Writes == 0 && word.UndoRecord.Starts == 0, "invalid expression reached Word");
+            }
             var inserted = Insert(editor, token, true);
             Check((string)inserted["kind"] == "equation" && ((string)inserted["omml"]).Contains("x+1"), "equation feedback");
             Insert(editor, token, false);

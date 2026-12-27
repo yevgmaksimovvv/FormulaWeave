@@ -19,7 +19,8 @@ test('строгая проверка охватывает исходники Ty
   for (const flag of ['strict', 'allowJs', 'checkJs', 'noEmit']) assert.equal(options[flag], true, flag);
   assert.notEqual(options.noCheck, true);
 
-  const expected = ['src/core/tree.js', 'tests/types/tree.ts'];
+  const expected = ['src/core/tree.js', 'src/core/records.js', 'src/core/result.js', 'src/contracts/input.js',
+    'tests/types/tree.ts', 'tests/types/formula.ts'];
   for (const dir of ['src', 'tests/types']) {
     for (const file of readdirSync(dir, { recursive: true, withFileTypes: true })) {
       if (file.isFile() && /\.(?:[cm]?ts|tsx)$/.test(file.name)) expected.push(resolve(file.parentPath, file.name));

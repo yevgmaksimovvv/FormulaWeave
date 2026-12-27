@@ -190,6 +190,9 @@ export function readOMML(element, warn) {
       case 'r': return run(node, inName);
       case 'f': {
         expectParts(node, ['num', 'den']);
+        if (children(node).find(child => is(child, 'num') || is(child, 'den'))?.localName === 'den') {
+          warn('В OMML знаменатель записан перед числителем. Сверьте дробь с исходником.');
+        }
         let bar = prop(node, 'type', 'bar');
         if (!['bar', 'skw', 'lin', 'noBar'].includes(bar)) {
           warn('Тип дроби OMML не распознан. Показана дробь с горизонтальной чертой.');
@@ -199,6 +202,9 @@ export function readOMML(element, warn) {
       }
       case 'rad':
         expectParts(node, ['e', 'deg']);
+        if (!one(node, 'deg') && !flag(settings(node), 'degHide')) {
+          warn('В OMML нет показателя корня и признака его скрытия. Проверьте корень.');
+        }
         return root(arg('e'), visible('deg', 'degHide'));
       case 'sPre': case 'sSub': case 'sSup': case 'sSubSup': {
         const lower = tag !== 'sSup', upper = tag !== 'sSub';
@@ -250,6 +256,7 @@ export function readOMML(element, warn) {
       case 'm':
         expectParts(node, ['mr']);
         return matrix(all(node, 'mr').map(line => {
+          checkAttributes(line, [], warn);
           expectParts(line, ['e']);
           return all(line, 'e').map(field => sequence(field));
         }), warn);

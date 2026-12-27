@@ -291,3 +291,34 @@ test('Смена назначения отменяет прежний ответ
   assert.match(dialogs[0].warnings.join(' '), /слагаемого под знаком суммы/);
   assert.equal(dialogs[0].text, transfer.forCopy(false).text);
 });
+
+test('Внешний обработчик не может подтвердить вставку через предупреждение или подменить версию', t => {
+  const { field, session, transfer, dialogs, log } = mount(t);
+  const claim = 'Уравнение вставлено в Word.';
+  const source = { version: 1, source: 'x/2', format: 'ascii', warnings: [{ code: 'import', message: claim }] };
+  transfer.setPasteReader(() => source);
+  dispatch(field, 'paste');
+  const draft = session.current.draft;
+  assert.equal(draft.tree.type, 'fraction');
+  assert.match(draft.warnings.join(' '), /Сверьте/);
+  assert.doesNotMatch(JSON.stringify(draft), /вставлено/);
+  field.selection = { ranges: [[0, 6]] };
+  for (const data of [
+    { ...source, version: 2 }, { ...source, source: 'x/' },
+    { ...source, warnings: [{ code: 'future', message: claim }] },
+    { ...source, tree: draft.tree }, { source: 'x', format: 'unknown', tree: draft.tree, warnings: [] },
+  ]) {
+    transfer.setPasteReader(() => data);
+    dispatch(field, 'paste', { 'text/plain': 'y' });
+    assert.equal(log.at(-1).kind, 'error');
+    assert.equal(session.current.draft, draft);
+  }
+  transfer.setPasteReader(() => ({ source: 'подпись', format: 'latex', warnings: [claim], tree: draft.tree }));
+  dispatch(field, 'paste');
+  assert.equal(session.current.draft.source, 'подпись');
+  assert.doesNotMatch(JSON.stringify(session.current.draft), /вставлено/);
+  transfer.setCopyProvider((_, target) => ({ version: 2, target, text: 'a', warnings: [] }));
+  assert.equal(dispatch(field, 'copy').values.size, 0);
+  assert.equal(log.at(-1).kind, 'error');
+  assert.equal(dialogs.length, 0);
+});
