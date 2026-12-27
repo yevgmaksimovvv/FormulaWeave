@@ -49,11 +49,14 @@ export function createEditor(mountField=mountMathField) {
     if(!draftKeys.has(draft)) draftKeys.set(draft,Object.freeze({}));
     return draftKeys.get(draft);
   }
-  function bindDraftContext(revision,context) {
+  function bindDraftContext(revision,context,expected=null) {
+    binding.flush();
     const key=getDraftKey();
-    if(!session.bindDraftContext(revision,context)) return false;
+    if(!session.bindDraftContext(revision,context,expected)) return false;
     // Only the association changed. Keep the identity of this history entry.
     draftKeys.set(session.current.draft,key);
+    // A previous document may still expose a return action for the old link.
+    if(expected!==null) notifyListeners();
     return true;
   }
   function getDraft() {
@@ -227,6 +230,7 @@ export function createEditor(mountField=mountMathField) {
   function command(name) {
     if(session.composing) return false;
     if(name==='copy') return transfer.copy();
+    binding.flush();
     if(!session.run(name)) return false;
     update();
     if(name==='clear' || document.activeElement!==source && !document.activeElement?.closest('.fw-appearance')) focus();
@@ -236,7 +240,7 @@ export function createEditor(mountField=mountMathField) {
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description);
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,
-    syncVisual:binding.flush,load:item=>{session.load(item);update();focus();},
+    checkpoint:binding.checkpoint,load:item=>{session.load(item);update();focus();},
   });
 
   const focusTabs=setupPalette(insert);
@@ -274,6 +278,7 @@ export function createEditor(mountField=mountMathField) {
   }
   let originalSource;
   source.addEventListener('compositionstart',()=>{
+    binding.flush();
     if(!session.beginComposition('source')) return;
     const {value,selectionStart,selectionEnd,selectionDirection}=source;
     originalSource={value,selectionStart,selectionEnd,selectionDirection};
@@ -326,7 +331,7 @@ export function createEditor(mountField=mountMathField) {
   focus();
   return Object.freeze({
     getDraft,getDraftKey,setDraft,setTree,setViewFormat,undo,redo,focus,
-    bindDraftContext,checkpoint:session.checkpoint,
+    bindDraftContext,checkpoint:binding.checkpoint,
     getAppearance:session.getAppearance,
     // Extra warning lines must not scroll the next style button out of reach.
     setAppearance(options) {session.setAppearance(options);update(false);},

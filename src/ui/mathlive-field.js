@@ -77,6 +77,10 @@ export function mountMathField(container, {notify,atLimit}) {
     mathTyping();
   }
 
+  function mirror(value) {
+    if(sink && sink.textContent!==value) sink.textContent=value;
+  }
+
   function show(preview,selection,verify) {
     painting=true;
     warning='';
@@ -101,6 +105,10 @@ export function mountMathField(container, {notify,atLimit}) {
         }
       }
       if(selection && selection.ranges.every(r=>r.every(offset=>offset>=0 && offset<=field.lastOffset))) {
+        // MathLive can still report focus shortly after Alt+2. Its selection
+        // setter would then select the native sink contents and steal focus
+        // from the textarea. Pre-fill the mirror so no native selection moves.
+        if(document.activeElement!==field) mirror(field.getValue(selection,'latex-expanded'));
         field.selection=selection;
       }
       field.disabled=preview===null;
@@ -112,10 +120,7 @@ export function mountMathField(container, {notify,atLimit}) {
       // MathLive mirrors the selection only when the field has focus.
       // Silent setValue also bypasses this mirror. Keep the actual textbox
       // value consistent after loading, clearing or travelling in history.
-      if(sink) {
-        const value=field.selectionIsCollapsed?'':field.getValue(field.selection,'latex-expanded');
-        if(sink.textContent!==value) sink.textContent=value;
-      }
+      mirror(field.selectionIsCollapsed?'':field.getValue(field.selection,'latex-expanded'));
       fieldText=checked && !field.disabled ? checked : readFieldText(field,null,null,projected);
       lastValue=fieldText.latex;
       painting=false;

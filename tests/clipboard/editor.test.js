@@ -46,7 +46,7 @@ function mount(t, clipboard = {}, options = {}) {
   field.transferNodes = [field];
   const dialogs = [], log = [];
   const transfer = attachTransfer({
-    field, session, ...options, refresh() {}, syncVisual() {},
+    field, session, ...options, refresh() {}, checkpoint:session.checkpoint,
     load: item => session.load(item), insert: () => assert.fail('Unexpected partial insertion'),
     notify: (message, kind) => log.push({ message, kind }),
     dialogs: { copyDialog: data => dialogs.push(data) },

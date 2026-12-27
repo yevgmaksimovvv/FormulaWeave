@@ -13,7 +13,7 @@ const storedTarget = () => {
   return 'word';
 };
 
-export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual,onPanelChange}) {
+export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,checkpoint,onPanelChange}) {
   const selector=document.getElementById('target');
   let provider=null, reader=null, operation=0;
   let destination=storedTarget();
@@ -76,9 +76,8 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     // Успех прошлой команды не должен оставаться над сообщением об отказе.
     notify('');
     try {
-      syncVisual();
+      const isCurrent=checkpoint();
       const result=forCopy(true);
-      const isCurrent=session.checkpoint();
       if(result.warnings.length) {
         dialogs.copyDialog({
           title:'Проверьте перед копированием',warnings:result.details,text:result.text,

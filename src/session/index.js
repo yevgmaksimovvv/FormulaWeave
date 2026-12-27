@@ -144,8 +144,8 @@ export function createSession() {
   }
   // Associate a successful external write with the exact current draft. Do
   // not create a text edit, change the original source or disturb undo/redo.
-  function bindDraftContext(revisionAtWrite, context) {
-    if (composing || revision !== revisionAtWrite || !state.draft.ready || state.draft.context != null ||
+  function bindDraftContext(revisionAtWrite, context, expected = null) {
+    if (composing || revision !== revisionAtWrite || !state.draft.ready || state.draft.context !== expected ||
         typeof context !== 'string' || !context) return false;
     const draft = {...state.draft, context};
     let {saved} = state;

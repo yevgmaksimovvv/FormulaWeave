@@ -27,9 +27,12 @@ function mount() {
       return edit;
     },
   },()=>changes.push(session.revision),()=>binding.show());
-  function type(source) {
+  function stage(source) {
     visible = source;
     pending = {source,selection:selection(source.length)};
+  }
+  function type(source) {
+    stage(source);
     events.input();
     events.input();
   }
@@ -38,7 +41,7 @@ function mount() {
     binding.show();
     return changed;
   }
-  return {session,events,type,command,paints,changes,refresh:binding.show,
+  return {session,events,stage,type,command,paints,changes,refresh:binding.show,checkpoint:binding.checkpoint,
     get visible() {return visible;}, get range() {return range;}};
 }
 
@@ -178,4 +181,55 @@ test('Ответ Word во время композиции устарел, от�
   await write.onClick();
   assert.equal(webview.sent.length,3);
   assert.equal(a.visible,'xy');
+});
+
+test('Отказ от композиции не удаляет последнюю правку до отложенного input',()=>{
+  const a=mount();
+  a.type('x');
+  a.stage('xy');
+  a.events.start();
+  a.events.end(true);
+  a.events.input();
+  assert.equal(a.visible,'xy');
+  assert.equal(a.session.current.draft.source,'xy');
+  assert.deepEqual(a.changes,[1,2]);
+  assert.ok(a.command('undo'));
+  assert.equal(a.visible,'x');
+  assert.ok(a.command('redo'));
+  assert.equal(a.visible,'xy');
+});
+
+test('Запрос и ответ сверяют отложенное изменение поля до события input',()=>{
+  const a=mount();
+  a.type('x');
+  a.stage('xy');
+  const current=a.checkpoint();
+  assert.equal(a.session.current.draft.source,'xy');
+  assert.ok(current());
+  a.stage('xyz');
+  assert.equal(current(),false);
+  a.events.input();
+  assert.deepEqual(a.changes,[1,2,3]);
+  assert.equal(a.session.current.draft.source,'xyz');
+});
+
+test('При смене документа привязка требует прежний контекст и меняет только текущий снимок',()=>{
+  const session=createSession();
+  session.setDraft('x','latex',{context:'A'});
+  session.setAppearance({variant:'bold'});
+  const before=session.revision, current=session.checkpoint();
+  assert.equal(session.bindDraftContext(before,'B'),false);
+  assert.equal(session.bindDraftContext(before,'B','other'),false);
+  assert.equal(session.bindDraftContext(before-1,'B','A'),false);
+  assert.ok(session.bindDraftContext(before,'B','A'));
+  assert.equal(current(),false);
+  assert.equal(session.bindDraftContext(before,'C','A'),false);
+  assert.equal(session.revision,before);
+  assert.equal(session.current.draft.context,'B');
+  assert.equal(session.current.draft.appearance.base.context,'B');
+  assert.equal(session.current.saved.context,'B');
+  assert.ok(session.undo());
+  assert.equal(session.current.draft.context,'A');
+  assert.ok(session.redo());
+  assert.equal(session.current.draft.context,'B');
 });

@@ -114,8 +114,121 @@ export async function sessions(browser,browserPage) {
   assert.equal(await b.source(),'b');
   assert.ok(await b.id('word-insert').isDisabled());
   assert.equal(await source(),'x34567');
+  await page.bringToFront();
+  await delayedFieldInput(a);
+  await pendingWrite(a);
+  await changeDocument(a);
+  await quickUndo(a);
   for (const ui of [a,b]) {
     assert.deepEqual(await ui.writes(),[]);
     await ui.finish();
   }
+}
+
+async function delayedFieldInput({page,source,id,press}) {
+  await page.evaluate(async()=>{
+    const {editor,word,webview,original,omml}=window.test;
+    editor.setDraft('x','latex');
+    editor.focus();
+    const pending=word.refresh();
+    original.insert('y',{format:'latex'});
+    webview.select('equation',{omml:omml('z')});
+    await pending;
+  });
+  assert.equal(await source(),'xy');
+  assert.ok(await id('word-insert').isDisabled());
+  assert.match(await id('notification').innerText(),/Черновик изменился/);
+  await press('Control+z');
+  assert.equal(await source(),'x');
+  await press('Control+y');
+  assert.equal(await source(),'xy');
+}
+
+async function pendingWrite({page,source,id,press}) {
+  const valid=await page.evaluate(async()=>{
+    const {editor,word,webview,original,omml}=window.test;
+    editor.setDraft('x','latex');
+    editor.focus();
+    const pending=word.refresh();
+    webview.select('caret');
+    await pending;
+    // Both changes precede their input events. Send the first edit and
+    // preserve the second one when the previous version is acknowledged.
+    original.insert('y',{format:'latex'});
+    document.getElementById('word-insert').click();
+    const sent=webview.sent.at(-1);
+    original.insert('z',{format:'latex'});
+    webview.select('equation',{omml:sent.omml});
+    return sent.action==='insert' && sent.omml===omml('xy');
+  });
+  assert.ok(valid);
+  assert.equal(await source(),'xyz');
+  assert.match(await id('notification').innerText(),/предыдущую версию/);
+  assert.ok(await id('word-insert').isDisabled());
+  assert.equal(await page.evaluate(()=>window.test.editor.getDraft().context),null);
+  await press('Control+z');
+  assert.equal(await source(),'xy');
+}
+
+async function changeDocument({page,click,id,press}) {
+  const snapshot=()=>page.evaluate(()=>window.test.editor.getDraft());
+  const request=()=>page.evaluate(()=>window.test.webview.sent.at(-1));
+  await page.evaluate(async()=>{
+    const {word,webview,omml}=window.test;
+    const pending=word.refresh();
+    webview.select('equation',{documentId:'A',omml:omml('x')});
+    await pending;
+  });
+  const a=await snapshot();
+  await press('End','y');
+  const edited=await snapshot();
+  assert.equal(edited.context,a.context);
+  await page.evaluate(async()=>{
+    const {editor,word,webview}=window.test;
+    window.test.editedKey=editor.getDraftKey();
+    const pending=word.refresh();
+    webview.select('caret',{documentId:'B'});
+    await pending;
+  });
+  await click('word-insert');
+  const sent=await request();
+  assert.equal(sent.action,'insert');
+  assert.equal(sent.documentId,'B');
+  await page.evaluate(omml=>window.test.webview.select('equation',{documentId:'B',omml}),sent.omml);
+  const b=await snapshot();
+  assert.ok(b.context && b.context!==a.context);
+  assert.deepEqual({...b,context:a.context},edited);
+  assert.ok(await page.evaluate(()=>window.test.editedKey===window.test.editor.getDraftKey()));
+  await click('undo');
+  assert.equal((await snapshot()).context,a.context);
+  await click('word-insert');
+  assert.deepEqual(await request(),sent);
+  assert.equal(await id('word-insert').innerText(),'Подтвердить замену');
+  await click('redo');
+  assert.equal((await snapshot()).context,b.context);
+  await click('word-insert');
+  const replace=await request();
+  assert.equal(replace.action,'replace');
+  assert.equal(replace.documentId,'B');
+  await page.evaluate(omml=>window.test.webview.select('equation',{documentId:'B',omml}),replace.omml);
+}
+
+async function quickUndo({page,press,focused,source}) {
+  // Hold MathLive's deferred focus bookkeeping until the quick edit and
+  // Undo are complete. No wall-clock assumptions about keyboard speed.
+  const time=Date.UTC(2026,0,1);
+  await page.clock.install({time:new Date(time)});
+  await page.clock.pauseAt(new Date(time+1000));
+  await press('Alt+2');
+  await page.clock.runFor(100);
+  await page.evaluate(()=>{
+    window.test.editor.setDraft('x2','latex');
+    window.test.editor.focus();
+  });
+  await press('End','Shift+ArrowLeft','Alt+2','End','7','Control+z','8');
+  assert.equal(await focused(),'source');
+  assert.equal(await source(),'x28');
+  await page.clock.runFor(100);
+  assert.equal(await focused(),'source');
+  await page.clock.resume();
 }

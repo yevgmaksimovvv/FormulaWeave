@@ -42,10 +42,23 @@ export function connectField(session, field, changed, refresh) {
     changed(sourceOnly);
   }
 
+  // The field can change synchronously and deliver input in a later task.
+  // Read before taking the snapshot and again before accepting a reply.
+  function checkpoint() {
+    flush();
+    const current = session.checkpoint();
+    return () => {
+      if (!current()) return false;
+      flush();
+      return current();
+    };
+  }
+
   field.listen({
     input:flush,
     select:session.select,
     start() {
+      flush();
       if (session.beginComposition('field')) refresh();
     },
     end(cancelled) {
@@ -59,5 +72,5 @@ export function connectField(session, field, changed, refresh) {
     },
   });
   show();
-  return {show,flush};
+  return {show,flush,checkpoint};
 }
