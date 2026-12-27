@@ -152,27 +152,28 @@ namespace FormulaWeave.Word
         public string GetCustomUI(string ribbonId)
         {
             HostTrace.Record("ribbon");
-            return @"<customUI xmlns=""http://schemas.microsoft.com/office/2009/07/customui"" onLoad=""DocsLoad"">
-                <commands>
-                  <command idMso=""Copy"" onAction=""DocsCopy"" />
-                  <command idMso=""Paste"" onAction=""DocsPaste"" />
-                </commands>
-                <ribbon><tabs><tab id=""FormulaWeaveTab"" label=""FormulaWeave"">
-                  <group id=""FormulaWeaveGroup"" label=""Формулы"">
-                    <button id=""FormulaWeaveEditor"" label=""Открыть редактор"" size=""large""
-                      imageMso=""EquationInsert"" onAction=""OpenEditor""
-                      screentip=""Редактор FormulaWeave""
-                      supertip=""Вставьте новую формулу или откройте выделенное уравнение для правки."" />
-                  </group>
-                  <group id=""FormulaWeaveExchange"" label=""Google Документы"">
-                    <toggleButton id=""FormulaWeaveDocs"" label=""Обмен с Docs""
-                      getPressed=""DocsEnabled"" onAction=""ToggleDocs"" imageMso=""Copy""
-                      screentip=""Копировать одну формулу между Word и Google Документами""
-                      supertip=""Выделите целую формулу и нажмите Ctrl+C. Перед вставкой в Docs дождитесь надписи «Скопировано для Google Docs». Для обычной работы Word выключите режим."" />
-                    <labelControl id=""FormulaWeaveDocsState"" getLabel=""DocsStatus"" />
-                  </group>
-                </tab></tabs></ribbon>
-            </customUI>";
+            // Git exports use LF. Preserve the same Windows ribbon string in every build.
+            return @"<customUI xmlns=""http://schemas.microsoft.com/office/2009/07/customui"" onLoad=""DocsLoad"">" + "\r\n" +
+                @"                <commands>" + "\r\n" +
+                @"                  <command idMso=""Copy"" onAction=""DocsCopy"" />" + "\r\n" +
+                @"                  <command idMso=""Paste"" onAction=""DocsPaste"" />" + "\r\n" +
+                @"                </commands>" + "\r\n" +
+                @"                <ribbon><tabs><tab id=""FormulaWeaveTab"" label=""FormulaWeave"">" + "\r\n" +
+                @"                  <group id=""FormulaWeaveGroup"" label=""Формулы"">" + "\r\n" +
+                @"                    <button id=""FormulaWeaveEditor"" label=""Открыть редактор"" size=""large""" + "\r\n" +
+                @"                      imageMso=""EquationInsert"" onAction=""OpenEditor""" + "\r\n" +
+                @"                      screentip=""Редактор FormulaWeave""" + "\r\n" +
+                @"                      supertip=""Вставьте новую формулу или откройте выделенное уравнение для правки."" />" + "\r\n" +
+                @"                  </group>" + "\r\n" +
+                @"                  <group id=""FormulaWeaveExchange"" label=""Google Документы"">" + "\r\n" +
+                @"                    <toggleButton id=""FormulaWeaveDocs"" label=""Обмен с Docs""" + "\r\n" +
+                @"                      getPressed=""DocsEnabled"" onAction=""ToggleDocs"" imageMso=""Copy""" + "\r\n" +
+                @"                      screentip=""Копировать одну формулу между Word и Google Документами""" + "\r\n" +
+                @"                      supertip=""Выделите целую формулу и нажмите Ctrl+C. Перед вставкой в Docs дождитесь надписи «Скопировано для Google Docs». Для обычной работы Word выключите режим."" />" + "\r\n" +
+                @"                    <labelControl id=""FormulaWeaveDocsState"" getLabel=""DocsStatus"" />" + "\r\n" +
+                @"                  </group>" + "\r\n" +
+                @"                </tab></tabs></ribbon>" + "\r\n" +
+                @"            </customUI>";
         }
 
         public void OpenEditor(object control)

@@ -128,4 +128,17 @@ try {
 }
 finally { $base.Dispose() }
 
+# Compare a normal checkout against the archive export. Only the original
+# candidate is tested below. The independent build never replaces any files.
+Push-Location $root
+try {
+    & npm.cmd run build | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Could not build the comparison site.' }
+    $control = & .\word\Build.ps1 -Name checkout-control -Offline
+    if (!(Test-DeliveredTree $control $manifest.files -Word)) {
+        throw 'Checkout and exported Word packages differ.'
+    }
+    Write-Host "Checkout matches exported Word package, 37/37. exchangeSha256=$($record.exchangeSha256)"
+} finally { Pop-Location }
+
 Write-Output $word

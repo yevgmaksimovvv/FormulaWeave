@@ -460,7 +460,11 @@ namespace FormulaWeave.Tests
             Check(((System.Reflection.AssemblyConfigurationAttribute)configuration).Configuration == "Release",
                 "release build without diagnostic tracing");
             var instance = new AddIn();
-            var xml = XElement.Parse(instance.GetCustomUI("Microsoft.Word.Document"));
+            var ribbon = instance.GetCustomUI("Microsoft.Word.Document");
+            var withoutBreaks = ribbon.Replace("\r\n", "");
+            Check(ribbon.Contains("\r\n") && withoutBreaks.IndexOfAny(new[] { '\r', '\n' }) < 0,
+                "same ribbon line endings for checkout and Git export");
+            var xml = XElement.Parse(ribbon);
             XNamespace ns = "http://schemas.microsoft.com/office/2009/07/customui";
             var button = xml.Descendants(ns + "button").Single();
             Check((string)xml.Descendants(ns + "tab").Single().Attribute("label") == "FormulaWeave", "ribbon tab");
