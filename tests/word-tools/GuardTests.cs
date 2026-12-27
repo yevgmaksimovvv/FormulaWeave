@@ -186,8 +186,9 @@ namespace FormulaWeave.Word
             bool visible = true;
             var router = new EditorBridge(app, sender, app.ActiveDocument, app.ActiveWindow, () => visible, probe);
             string scan = Json.Serialize(new { id = "tools", action = "tools.scan" });
-            string editor = Json.Serialize(new { id = "editor", action = "selection" });
-            foreach (string message in new[] { scan, editor })
+            int sequence = 0;
+            Func<string> editor = () => Json.Serialize(new { version = 1, id = "formulaweave.word." + ++sequence, action = "selection" });
+            foreach (string message in new[] { scan, editor() })
             {
                 Assert(router.Dispatch(new object(), page, page, message) == null &&
                     router.Dispatch(sender, exchange, page, message) == null &&
@@ -203,23 +204,27 @@ namespace FormulaWeave.Word
             visible = true;
             probe.OnRead = delegate { Assert(router.Dispatch(sender, page, page, scan) == null, "Повторный вход через другой мост."); };
             string xml = MathXml(Run("u")).Replace("<m:oMath>", "<m:oMath" + Names + ">");
-            Func<object, string> insert = key => Json.Serialize(new { id = "insert", action = "insert", token = key, omml = xml });
+            Func<Dictionary<string, object>, string> insert = selected => Json.Serialize(new {
+                version = 1, id = "formulaweave.word." + ++sequence, action = "insert", token = selected["token"], omml = xml,
+                windowId = selected["windowId"], documentId = selected["documentId"]
+            });
             Func<Dictionary<string, object>, string> prepare = s => Json.Serialize(new {
                 id = "preview", action = "tools.prepare", token = s["token"],
                 picks = Picks(s, "denominator", "T", true), text = "τ"
             });
-            var first = send(editor);
+            var first = send(editor());
             var prior = send(scan);
-            Assert((bool)send(insert(first["token"]))["ok"] && probe.Writes == 1,
+            Assert((bool)send(insert(first))["ok"] && probe.Writes == 1,
                 "Чтение списка не должно сбрасывать выбор редактора.");
             Assert(!(bool)send(prepare(prior))["ok"], "Снимок не сброшен после вставки.");
-            var next = send(editor);
+            var next = send(Json.Serialize(new { version = 1, id = "formulaweave.word." + ++sequence,
+                action = "selection", windowId = first["windowId"], documentId = first["documentId"] }));
             var plan = send(prepare(send(scan)));
             Assert((bool)send(Json.Serialize(new { id = "write", action = "tools.apply", plan = plan["plan"] }))["ok"],
                 "Маршрутизация групповой правки.");
-            Assert(!(bool)send(insert(next["token"]))["ok"] && probe.Writes == 1, "Осталась старая привязка редактора.");
+            Assert(!(bool)send(insert(next))["ok"] && probe.Writes == 1, "Осталась старая привязка редактора.");
             router.Dispose();
-            Assert(router.Dispatch(sender, page, page, editor) == null && router.Dispatch(sender, page, page, scan) == null,
+            Assert(router.Dispatch(sender, page, page, editor()) == null && router.Dispatch(sender, page, page, scan) == null,
                 "Команды после закрытия панели.");
         }
     }

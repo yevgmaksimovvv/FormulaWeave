@@ -121,7 +121,7 @@ test('обновление привязки, старые id, повторная
   const first = client.selection();
   assert.equal(webview.sent[0].action, 'selection');
   assert.equal(typeof webview.sent[0].id, 'string');
-  assert.deepEqual(Object.keys(webview.sent[0]).sort(), ['action', 'id']);
+  assert.deepEqual(Object.keys(webview.sent[0]).sort(), ['action', 'id', 'version']);
   await assert.rejects(client.selection(), /Дождитесь/);
   webview.select('caret');
   const caret = await first;
@@ -138,7 +138,7 @@ test('обновление привязки, старые id, повторная
   assert.equal(webview.sent.length, 2);
   const write = client.insert({ revision: selected.revision, omml: omml('z'), replaceText: true });
   assert.deepEqual(webview.sent[2], {
-    id: webview.sent[2].id, action: 'insert', token: 'token.2', omml: omml('z'),
+    version: 1, id: webview.sent[2].id, action: 'replace', windowId: 'w1', documentId: 'd1', token: 'token.2', omml: omml('z'),
   });
   await assert.rejects(client.insert({ revision: selected.revision, omml: omml('k') }), /Дождитесь/);
   webview.select('equation', { omml: omml('z') });
@@ -337,7 +337,7 @@ test('Неизвестное содержимое выделения снима�
   }
   assert.ok(webview.sent.every(item => item.action === 'selection'));
   const write = client.insert({ revision: result.revision, omml: xml, confirmWarnings: true });
-  assert.equal(webview.sent.at(-1).action, 'insert');
+  assert.equal(webview.sent.at(-1).action, 'replace');
   assert.equal('confirmWarnings' in webview.sent.at(-1), false);
   webview.select('equation', { omml: annotated });
   await assert.rejects(write, /Не удалось подтвердить вставку/);

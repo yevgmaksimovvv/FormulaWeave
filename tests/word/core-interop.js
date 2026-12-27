@@ -73,7 +73,7 @@ const webview = new Channel();
 webview.postMessage = data => host.stdin.write(JSON.stringify(data) + '\n');
 pipe.on('line', line => {
   const message = JSON.parse(line);
-  webview.reply(message, message.id);
+  webview.deliver(message);
 });
 const client = createWordClient({ webview, timeoutMs: 10000 });
 try {

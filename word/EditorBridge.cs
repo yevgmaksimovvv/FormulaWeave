@@ -58,7 +58,7 @@ namespace FormulaWeave.Word
                 throw new UserError(Bridge.Changed);
             if (Object.ReferenceEquals(window, view) && Object.ReferenceEquals(document, doc)) return;
             tools.Reset();
-            editor.Reset();
+            editor.ChangeAddress();
             Bind(doc, view);
         }
 

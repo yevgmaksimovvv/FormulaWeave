@@ -35,28 +35,33 @@ namespace FormulaWeave.Word
             var session = new EditorBridge(first, core, first.ActiveDocument, first.ActiveWindow, () => visible);
             Func<object, Dictionary<string, object>> send = data =>
                 Dict(Json.DeserializeObject(session.Dispatch(core, Client.Page, Client.Page, Json.Serialize(data))));
-            var read = new { action = "selection", id = "initial" };
-            var refresh = new { action = "selection", id = "explicit", refresh = true };
-            Assert((string)send(read)["text"] == "A", "Исходное выделение активного окна.");
+            int sequence = 0;
+            Func<string> next = () => "formulaweave.word." + ++sequence;
+            Func<object> read = () => new { version = 1, action = "selection", id = next() };
+            Func<object> refresh = () => new { version = 1, action = "selection", id = next(), refresh = true };
+            var initial = send(read());
+            read = () => new { version = 1, action = "selection", id = next(),
+                windowId = initial["windowId"], documentId = initial["documentId"] };
+            Assert((string)initial["text"] == "A", "Исходное выделение активного окна.");
             visible = false;
             session.ResetTools();
             first.ActiveDocument = other.ActiveDocument;
             first.ActiveWindow = other.ActiveWindow;
             int reads = 0;
             other.ActiveDocument.OnRead = delegate { reads++; };
-            Assert(!(bool)send(read)["ok"] && !(bool)send(refresh)["ok"] && reads == 0,
+            Assert(!(bool)send(read())["ok"] && !(bool)send(refresh())["ok"] && reads == 0,
                 "При скрытой панели нельзя получать выделение даже явно.");
             visible = true;
-            Assert(!(bool)send(read)["ok"] && !(bool)send(new { id = "scan", action = "tools.scan" })["ok"] &&
+            Assert(!(bool)send(read())["ok"] && !(bool)send(new { id = "scan", action = "tools.scan" })["ok"] &&
                 reads == 0, "Автоматическая привязка к другому окну запрещена.");
-            Assert(!(bool)send(new { id = "bad", action = "selection", refresh = "true" })["ok"] &&
-                !(bool)send(new { id = "bad", action = "selection", refresh = true, extra = 1 })["ok"] &&
+            Assert(!(bool)send(new { version = 1, id = next(), action = "selection", refresh = "true" })["ok"] &&
+                !(bool)send(new { version = 1, id = next(), action = "selection", refresh = true, extra = 1 })["ok"] &&
                 reads == 0, "Подмена признака явного запроса.");
-            Assert((string)send(refresh)["text"] == "B" && reads > 0, "Получить из Word после смены окна.");
+            Assert((string)send(refresh())["text"] == "B" && reads > 0, "Получить из Word после смены окна.");
             Assert((string)send(new { id = "scan", action = "tools.scan" })["name"] == "Новый.docx",
                 "Новая цель общей сессии.");
             other.ActiveDocument.OnRead = session.ResetTools;
-            var expired = send(refresh);
+            var expired = send(refresh());
             Assert(!(bool)expired["ok"] && !expired.ContainsKey("text") && !expired.ContainsKey("omml"),
                 "Потеря активности во время чтения выделения.");
             session.Dispose();
@@ -81,15 +86,18 @@ namespace FormulaWeave.Word
             var probe = new ProbeSession();
             session = new EditorBridge(first, core, first.ActiveDocument, first.ActiveWindow, () => visible, probe);
             string xml = MathXml(Run("a")).Replace("<m:oMath>", "<m:oMath" + Names + ">");
-            var original = send(read);
-            var write = new { id = "set", action = "insert", token = original["token"], omml = xml };
+            var original = send(new { version = 1, action = "selection", id = next() });
+            Func<Dictionary<string, object>, object> write = selected => new {
+                version = 1, id = next(), action = "insert", token = selected["token"], omml = xml,
+                windowId = selected["windowId"], documentId = selected["documentId"]
+            };
             visible = false;
             session.ResetTools();
-            Assert(!(bool)send(write)["ok"] && probe.Writes == 0, "Вставка в скрытом окне.");
+            Assert(!(bool)send(write(original))["ok"] && probe.Writes == 0, "Вставка в скрытом окне.");
             visible = true;
-            Assert(!(bool)send(write)["ok"] && probe.Writes == 0, "Повтор при повторной активации.");
-            var restored = send(refresh);
-            Assert((bool)send(new { id = "new", action = "insert", token = restored["token"], omml = xml })["ok"] &&
+            Assert(!(bool)send(write(original))["ok"] && probe.Writes == 0, "Повтор при повторной активации.");
+            var restored = send(refresh());
+            Assert((bool)send(write(restored))["ok"] &&
                 probe.Writes == 1, "Явное выделение после активации.");
             session.Dispose();
         }

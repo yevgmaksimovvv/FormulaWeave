@@ -364,6 +364,9 @@ namespace FormulaWeave.Word
         private readonly IWordSession session;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { RecursionLimit = 4, MaxJsonLength = 2 * 1024 * 1024 };
         private Target current;
+        private long lastRequest;
+        private bool addressIssued;
+        private string documentId = Guid.NewGuid().ToString("N"), windowId = Guid.NewGuid().ToString("N");
 
         private readonly Action beforeInsert, rebind;
         private readonly Func<bool> active;
@@ -393,23 +396,90 @@ namespace FormulaWeave.Word
             return (string)value;
         }
 
-        private string Success(string id, Target target)
+        internal void ChangeAddress()
+        {
+            Reset();
+            documentId = Guid.NewGuid().ToString("N");
+            windowId = Guid.NewGuid().ToString("N");
+        }
+
+        private void ValidateEnvelope(Dictionary<string, object> request, string id, string action)
+        {
+            const string prefix = "formulaweave.word.";
+            object version;
+            long sequence;
+            if (!request.TryGetValue("version", out version) || !Object.Equals(version, 1) ||
+                !id.StartsWith(prefix, StringComparison.Ordinal) ||
+                !Int64.TryParse(id.Substring(prefix.Length), System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out sequence) ||
+                sequence <= lastRequest || sequence > 9007199254740991L ||
+                id != prefix + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                throw new UserError(Invalid);
+            lastRequest = sequence;
+            request.Remove("version");
+            if (action == "selection" && !request.ContainsKey("windowId") && !request.ContainsKey("documentId"))
+            {
+                if (addressIssued && !request.ContainsKey("refresh")) throw new UserError(Changed);
+                return;
+            }
+            if (Field(request, "windowId") != windowId || Field(request, "documentId") != documentId)
+                throw new UserError(Changed);
+            request.Remove("windowId");
+            request.Remove("documentId");
+            if (action == "selection" && request.ContainsKey("refresh")) throw new UserError(Invalid);
+        }
+
+        private Dictionary<string, object> Success(Target target)
         {
             RequireActive();
             if (!target.Writable && target.Kind != "unsupported") throw new UserError(Invalid);
             var response = new Dictionary<string, object> {
-                {"id", id}, {"ok", true}, {"token", target.Token}, {"kind", target.Kind}
+                {"ok", true}, {"token", target.Token}, {"kind", target.Kind}
             };
             if (target.Kind == "text") response.Add("text", target.Value);
             if (target.Kind == "equation") response.Add("omml", target.Value);
             if (target.Kind == "unsupported" && target.Value != null) response.Add("reason", target.Value);
             current = target;
-            return json.Serialize(response);
+            addressIssued = true;
+            return response;
+        }
+
+        private Dictionary<string, object> Execute(Dictionary<string, object> request, string action)
+        {
+            if (action == "selection")
+            {
+                current = null;
+                object explicitRequest;
+                bool refresh = request.TryGetValue("refresh", out explicitRequest);
+                if (request.Count != (refresh ? 3 : 2) || refresh && !Object.Equals(explicitRequest, true))
+                    throw new UserError(Invalid);
+                if (refresh && rebind != null) rebind();
+                RequireActive();
+                return Success(session.Capture());
+            }
+            RequireActive();
+            object flag;
+            bool hasFlag = request.TryGetValue("replaceText", out flag);
+            if (request.Count != (hasFlag ? 5 : 4) || (hasFlag && !(flag is bool))) throw new UserError(Invalid);
+            Target target = current;
+            if (target == null || target.Token != Field(request, "token")) throw new UserError(Changed);
+            if (!target.Writable)
+                throw new UserError("Выберите одно уравнение, короткий текст или точку вставки в основном тексте.");
+            if ((action == "insert") != (target.Kind == "caret") || hasFlag && target.Kind != "text")
+                throw new UserError(Invalid);
+            if (target.Kind == "text" && !(hasFlag && (bool)flag))
+                throw new UserError("Подтвердите замену выделенного текста формулой.");
+            string package = EquationXml.Package(Field(request, "omml"));
+            current = null; // consume before COM can re-enter the message pump
+            RequireActive();
+            if (beforeInsert != null) beforeInsert();
+            return Success(session.Insert(target, package));
         }
 
         internal string Dispatch(string message)
         {
-            string id = "";
+            string id = "", action = "", previous = null;
+            Dictionary<string, object> response;
             try
             {
                 var request = json.DeserializeObject(message) as Dictionary<string, object>;
@@ -417,42 +487,31 @@ namespace FormulaWeave.Word
                 string key = Field(request, "id");
                 if (key.Length == 0 || key.Length > 128 || key.Any(Char.IsControl)) throw new UserError(Invalid);
                 id = key;
-                string action = Field(request, "action");
-                if (action == "selection")
-                {
-                    current = null;
-                    object explicitRequest;
-                    bool refresh = request.TryGetValue("refresh", out explicitRequest);
-                    if (request.Count != (refresh ? 3 : 2) || refresh && !Object.Equals(explicitRequest, true))
-                        throw new UserError(Invalid);
-                    if (refresh && rebind != null) rebind();
-                    RequireActive();
-                    return Success(id, session.Capture());
-                }
-                if (action != "insert") throw new UserError("Команда не поддерживается надстройкой Word.");
-                RequireActive();
-                object flag;
-                bool hasFlag = request.TryGetValue("replaceText", out flag);
-                if (request.Count != (hasFlag ? 5 : 4) || (hasFlag && !(flag is bool))) throw new UserError(Invalid);
-                Target target = current;
-                if (target == null || target.Token != Field(request, "token")) throw new UserError(Changed);
-                if (!target.Writable)
-                    throw new UserError("Выберите одно уравнение, короткий текст или точку вставки в основном тексте.");
-                if (target.Kind == "text" && !(hasFlag && (bool)flag))
-                    throw new UserError("Подтвердите замену выделенного текста формулой.");
-                string package = EquationXml.Package(Field(request, "omml"));
-                current = null; // consume before COM can re-enter the message pump
-                RequireActive();
-                if (beforeInsert != null) beforeInsert();
-                return Success(id, session.Insert(target, package));
+                string verb = Field(request, "action");
+                if (verb != "selection" && verb != "insert" && verb != "replace")
+                    throw new UserError("Команда не поддерживается надстройкой Word.");
+                action = verb;
+                ValidateEnvelope(request, id, action);
+                if (action != "selection" && current != null && Field(request, "token") == current.Token)
+                    previous = current.Token;
+                response = Execute(request, action);
             }
-            catch (UserError e) { return json.Serialize(new { id = id, ok = false, error = e.Message }); }
-            catch (Exception)
+            catch (Exception error)
             {
                 // COM and parser diagnostics can contain paths or document text.
-                current = null;
-                return json.Serialize(new { id = id, ok = false, error = "Не удалось выполнить команду. Проверьте выделение в Word." });
+                Reset();
+                response = new Dictionary<string, object> {
+                    {"ok", false}, {"error", error is UserError ? error.Message :
+                        "Не удалось выполнить команду. Проверьте выделение в Word."}
+                };
             }
+            response.Add("id", id);
+            response.Add("version", 1);
+            response.Add("action", action);
+            response.Add("windowId", windowId);
+            response.Add("documentId", documentId);
+            if (previous != null) response.Add("previousToken", previous);
+            return json.Serialize(response);
         }
     }
 }
