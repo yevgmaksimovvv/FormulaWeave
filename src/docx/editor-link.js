@@ -2,7 +2,7 @@ import { parseFormula, serializeFormula } from '../core/index.js';
 import { checkedOMML } from './sample.js';
 import { prepareFormulaExport } from './matrix-export.js';
 import { count } from './vocabulary.js';
-import { inspectTree } from '../ui/model.js';
+import { inspectTree } from '../core/inspection.js';
 import { el } from './panel-view.js';
 import { comparison, expression, position, title } from './results.js';
 import { saveDocx } from './save.js';

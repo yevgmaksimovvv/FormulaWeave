@@ -1,4 +1,4 @@
-import { inspectTree } from '../ui/model.js';
+import { inspectTree } from '../core/inspection.js';
 import { check, limits } from './archive.js';
 import { hidesText, standaloneVisibility } from './visibility.js';
 import { attr, isMath, isWord, M, MS, on, parseXml, serialize, W, WS, walk } from './xml.js';

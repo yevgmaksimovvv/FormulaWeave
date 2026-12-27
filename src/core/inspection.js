@@ -1,7 +1,10 @@
+/** @import { FormulaNode, NodeOf } from '../contracts/tree.js' */
+/** @typedef {{ rows: FormulaNode[][], left: string | undefined, right: string | undefined }} MatrixInfo */
 import { blank } from './tree.js';
 
 // A trailing binary operator may be deliberate. Look only at the top line
 // of a fraction argument, never at a charge in a superscript or a text run.
+/** @param {FormulaNode} part @param {string} label */
 function fractionHint(part, label) {
   while (part.type === 'style') part = part.body;
   if (part.type !== 'row') return '';
@@ -21,33 +24,49 @@ function fractionHint(part, label) {
   return '';
 }
 
+/** @param {FormulaNode} tree @param {boolean} [supplied] */
 export function inspectTree(tree, supplied=false) {
+  /** @type {string[]} */
   const missing = [];
+  /** @type {MatrixInfo[]} */
   const matrices = [];
   let advisory = '';
+  /** @type {Set<FormulaNode['type']>} */
   const kinds = new Set();
   let cells = 0, count = 0, emptyCell = false, emptyLastLine = false, separateBody = false;
   let fieldSign = false;
+  /**
+   * @param {FormulaNode} node
+   * @param {boolean} [followed]
+   * @param {NodeOf<'fence'> | null} [fence]
+   */
   function visit(node, followed=false, fence=null) {
     if (!node) return;
     count++;
     kinds.add(node.type);
+    /**
+     * @param {FormulaNode} item
+     * @param {string} message
+     * @param {NodeOf<'fence'> | null} [fence]
+     */
     const required = (item, message, fence=null) => {
       if (blank(item)) missing.push(message);
       visit(item, false, fence);
     };
-    function requiredBody(message) {
+    /** @param {FormulaNode} body @param {string} message */
+    function requiredBody(body, message) {
       // Сосед после обязательного, но пустого аргумента, как и прежде,
       // требует подтверждения. Подсказка об остальных узлах его не добавляет.
-      if (supplied && followed && blank(node.body)) separateBody=true;
-      else required(node.body,message);
+      if (supplied && followed && blank(body)) separateBody=true;
+      else required(body,message);
     }
     switch (node.type) {
       case 'symbol':
         if (node.kind==='operator' && ['°','″'].includes(node.value)) fieldSign=true;
         break;
       case 'row': {
-        const last=node.children.findLastIndex(child=>!blank(child));
+        let last = node.children.length - 1;
+        while (last >= 0 && blank(node.children[last])) last--;
         node.children.forEach((child,i)=>visit(child,i<last));
         break;
       }
@@ -62,14 +81,14 @@ export function inspectTree(tree, supplied=false) {
         break;
       case 'script': case 'nary':
         if (node.type === 'script') required(node.base, 'Заполните основание индекса или степени.');
-        else if (node.sub || node.sup) requiredBody('Введите выражение после знака оператора.');
+        else if (node.sub || node.sup) requiredBody(node.body, 'Введите выражение после знака оператора.');
         else visit(node.body);
         if (node.sub) required(node.sub, 'Заполните нижний индекс.');
         if (node.sup) required(node.sup, 'Заполните верхний индекс.');
         break;
       case 'matrix':
         if (node.layout === 'matrix') matrices.push({ rows:node.rows, left:fence?.left, right:fence?.right });
-        if (node.layout==='equations' && blank(node.rows.at(-1)[0])) emptyLastLine=true;
+        if (node.layout==='equations' && blank(node.rows[node.rows.length - 1][0])) emptyLastLine=true;
         for (const [index,line] of node.rows.entries()) for (const item of line) {
           cells++;
           if (node.layout==='equations') required(item, `Заполните строку ${index+1} многострочного выражения.`);
@@ -82,7 +101,7 @@ export function inspectTree(tree, supplied=false) {
       case 'function':
         visit(node.name);
         if (node.body.type==='fence') required(node.body.body, 'Заполните аргумент функции.',node.body);
-        else if (node.name.type==='script') requiredBody('Заполните аргумент функции.');
+        else if (node.name.type==='script') requiredBody(node.body, 'Заполните аргумент функции.');
         else visit(node.body);
         break;
       case 'accent': case 'enclosure':

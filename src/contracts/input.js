@@ -1,4 +1,4 @@
-/** @import { FormulaFormat, FormulaWarning, Template } from './formula.js' */
+/** @import { FormulaFormat, InputFormat, FormulaWarning, Template } from './formula.js' */
 
 export const formats = Object.freeze(/** @type {const} */ (['latex', 'unicodemath', 'ascii', 'mathml', 'omml']));
 export const faces = Object.freeze(/** @type {const} */ (['normal', 'bold', 'italic', 'bold-italic']));
@@ -10,6 +10,11 @@ export const risks = Object.freeze(/** @type {const} */ ([
 /** @param {unknown} value @returns {value is FormulaFormat} */
 export function isFormat(value) {
   return formats.some(format => format === value);
+}
+
+/** @param {unknown} value @returns {value is InputFormat} */
+export function isInputFormat(value) {
+  return value === 'auto' || value === 'mathlive' || isFormat(value);
 }
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
