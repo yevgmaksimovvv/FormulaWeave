@@ -127,6 +127,39 @@
 #dw-dialog-body .dw-math {padding:14px 0}
 #dw-dialog-body .dw-math math {font-size:32px}
 #dw-dialog-body>.dw-math {margin-bottom:12px}
+.dw-grid-preview {margin:0 0 16px;text-align:center}
+.dw-grid-preview figcaption {color:var(--muted);font-size:14px;margin-top:3px}
+.dw-grid-scroll {display:block;margin-top:4px;font-size:13px;font-weight:510}
+.dw-blank-cell {background:#f1f0ff;outline:1.5px dashed #7b73d9;border-radius:4px}
+.dw-writer-option {border:1px solid var(--line);border-radius:11px;padding:12px 15px;background:#f8f9fd}
+.dw-writer-label {display:flex;align-items:center;gap:10px;font-weight:580;cursor:pointer;min-height:28px}
+.dw-writer-option:has(input:checked) {background:#f4f3ff;border-color:#938cf6}
+#dw-grid-help {margin:3px 0 0 27px;color:var(--muted);font-size:14px}
+@media (max-width:540px) {
+  .dw-writer-option {padding:10px 12px}
+  .dw-grid-preview figcaption,#dw-grid-help {font-size:13px}
+  .dw-writer-label {font-size:14px}
+}
+@media (max-width:255px) {
+  #dw-dialog:has(.dw-grid-preview) {width:calc(100vw - 10px);max-width:calc(100vw - 10px);padding:8px}
+  #dw-dialog:has(.dw-grid-preview) header {gap:3px;margin-bottom:8px}
+  #dw-dialog:has(.dw-grid-preview) h2 {font-size:15px}
+  #dw-dialog:has(.dw-grid-preview) #dw-cancel-x {margin:0;min-width:28px;min-height:32px}
+  #dw-dialog-body .dw-grid-preview .dw-math {padding-block:7px}
+  .dw-grid-preview {margin-bottom:10px}
+  .dw-writer-option {padding:8px}
+  .dw-writer-label {gap:6px;font-size:13px}
+  #dw-grid-help {margin:6px 0 0}
+  #dw-dialog:has(.dw-grid-preview) .dw-dialog-actions {margin-top:10px}
+  #dw-dialog:has(.dw-grid-preview) .dw-dialog-actions button {width:100%}
+}
+@media (forced-colors:active) {
+  #dw-dialog:has(.dw-grid-preview) {--muted:CanvasText;color:CanvasText;background:Canvas;color-scheme:light dark}
+  #dw-dialog:has(.dw-grid-preview) button {color:ButtonText;background:ButtonFace}
+  .dw-writer-option,.dw-writer-option:has(input:checked) {color:CanvasText;background:Canvas;border-color:CanvasText}
+  .dw-blank-cell {outline-color:CanvasText;background:Canvas}
+  .dw-writer-label input:focus-visible {outline:3px solid Highlight}
+}
 .dw-comparison {display:grid;grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr);align-items:center;gap:7px;margin:10px 0;background:#f8f9fd;border-radius:12px}
 .dw-comparison .dw-math::before {content:"До";display:block;text-align:center;color:var(--muted);font-size:13px;margin-bottom:8px}
 .dw-comparison .dw-math:last-child::before {content:"После"}

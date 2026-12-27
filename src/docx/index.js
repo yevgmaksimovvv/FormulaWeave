@@ -7,6 +7,7 @@ import { search } from './search.js';
 import { isMath, parseXml } from './xml.js';
 
 export { demoDocx, formulaDocx } from './sample.js';
+export { prepareFormulaExport } from './matrix-export.js';
 export { limits } from './archive.js';
 
 function standalone(omml) {
