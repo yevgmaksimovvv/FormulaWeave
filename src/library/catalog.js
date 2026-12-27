@@ -1,9 +1,10 @@
 import {isTemplate} from '../contracts/input.js';
+import {digest, limits} from './snapshot.js';
+export {limits} from './snapshot.js';
 export {faces} from '../contracts/input.js';
 
 // The file is a versioned set of recipes, never a second, potentially
 // contradictory tree. Rebuild every expression with the editor's input checks.
-export const limits = Object.freeze({items: 200, name: 72, bytes: 2 * 1024 * 1024, source: 262144});
 const encoder = new TextEncoder();
 const invalid = 'Проверьте файл библиотеки. Нужен JSON, сохранённый в FormulaWeave.';
 const oversized = 'В библиотеке может быть до 200 формул и 262 144 знаков исходного текста. Размер JSON ограничен 2 МБ.';
@@ -98,14 +99,6 @@ export function planMerge(current, incoming) {
     additions.push({item: {...item, name}, renamedFrom: old ? item.name : ''});
   }
   return {next: checked([...additions.map(change => change.item), ...current]), additions, skipped};
-}
-
-async function digest(payload) {
-  // Integrity against accidental edits only. The checksum does not authenticate
-  // a sender, so a valid file still goes through full parsing and a preview.
-  const bytes = encoder.encode(JSON.stringify(payload));
-  const result = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(result)].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 
 function payload(items) {
