@@ -24,13 +24,20 @@ document = "word/document.xml"
 assert before.keys() == after.keys()
 notes = "word/footnotes.xml"
 scenario = sys.argv[1]
-assert scenario in ("single", "stories")
-changed = {document} if scenario == "single" else {document, notes}
+assert scenario in ("single", "stories", "series")
+changed = {document, notes} if scenario == "stories" else {document}
 for name in before.keys() - changed:
     assert before[name] == after[name], name
 math = {"m": "http://schemas.openxmlformats.org/officeDocument/2006/math"}
 root = ElementTree.fromstring(after[document])
-if scenario == "single":
+if scenario == "series":
+    count = int(sys.argv[2])
+    old = b"<m:den><m:r><m:t>T<"
+    assert before[document].count(old) == count
+    assert after[document] == before[document].replace(old, old.replace(b">T<", ">τ<".encode()))
+    assert [n.text for n in root.findall(".//m:f/m:den/m:r/m:t", math)] == ["τ"] * count
+    assert [n.text for n in root.findall(".//m:f/m:num/m:r/m:t", math)] == [str(i + 1) for i in range(count)]
+elif scenario == "single":
     assert before[document].count(b">x+1<") == 1
     assert after[document] == before[document].replace(b">x+1<", b">z+1<")
     assert root.findtext(".//m:f/m:num/m:r/m:t", namespaces=math) == "z+1"
