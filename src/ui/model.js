@@ -1,8 +1,8 @@
 import { isFormat, readWarnings, recordVersion } from '../contracts/input.js';
 import { importWarningText } from '../core/records.js';
 import { mathLiveDraftSource, parseFormula, serializeFormula } from '../core/index.js';
-import { blank, inspectTree } from '../core/inspection.js';
-import { checkString, checkTree } from '../core/tree.js';
+import { inspectTree } from '../core/inspection.js';
+import { blank, checkString, checkTree } from '../core/tree.js';
 import { copyOutcome } from '../core/result.js';
 import { copyHints, docsWarnings, wordWarnings } from '../core/result-messages.js';
 import { argumentAdvice } from '../clipboard/arguments.js';

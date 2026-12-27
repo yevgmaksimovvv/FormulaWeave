@@ -56,6 +56,20 @@ namespace FormulaWeave.Tests
                 "</w:rPr><m:t xml:space=\"preserve\"> 𝑥 </m:t></m:r>")).Contains("12AA34"), "color, bold, spaces");
             string pre = Wrap("<m:sPre><m:sub/><m:sup/><m:e>" + Run("z") + "</m:e></m:sPre>");
             Reject(() => EquationXml.Package(pre), "both prescripts blank");
+            const string invisible = "<m:d><m:dPr><m:begChr m:val=\"\"/><m:endChr m:val=\"\"/></m:dPr><m:e/></m:d>";
+            string empty = invisible.Replace("<m:e/>", "<m:e>" + invisible + "</m:e>");
+            Reject(() => EquationXml.Package(pre.Replace("<m:sub/>", "<m:sub>" + empty + "</m:sub>")),
+                "empty group as prescript");
+            string operand = Operator("∑", Run("1"), Run("n"), "");
+            Reject(() => EquationXml.Package(Wrap(operand + empty)), "empty adjacent group after sum");
+            Reject(() => EquationXml.Package(Wrap(Operator("∑", Run("1"), Run("n"), empty))), "empty sum body");
+            string den = Wrap("<m:f><m:num>" + Run("1") + "</m:num><m:den>@</m:den></m:f>");
+            foreach (string value in new[] { invisible, empty, Run("\u202A"), Run("\u2066\u2069"), Run("\u00AD") })
+                Reject(() => EquationXml.Package(den.Replace("@", value)), "blank denominator");
+            foreach (string value in new[] { Run("\u2066x\u2069"), invisible.Replace("<m:e/>", "<m:e>" + Run("x") + "</m:e>"),
+                invisible.Replace("m:begChr m:val=\"\"", "m:begChr m:val=\"(\""),
+                "<m:phant><m:phantPr><m:show m:val=\"0\"/></m:phantPr><m:e>" + Run("x") + "</m:e></m:phant>" })
+                Check(EquationXml.Package(den.Replace("@", value)).Contains("m:den"), "intentional denominator");
             foreach (string index in new[] { "sub", "sup" })
             {
                 string one = pre.Replace("<m:" + index + "/>", "<m:" + index + ">" + Run("1") + "</m:" + index + ">");
@@ -220,6 +234,9 @@ namespace FormulaWeave.Tests
                 Wrap("<m:f><m:num/><m:den>" + Run("y") + "</m:den></m:f>"),
                 Wrap("<m:sPre><m:sub/><m:sup/><m:e>" + Run("z") + "</m:e></m:sPre>"),
                 Wrap(Operator("∑", Run("1"), Run("n"), "")),
+                Wrap("<m:f><m:den>" + Run("y") + "</m:den><m:num>" + Run("x") + "</m:num></m:f>"),
+                Wrap("<m:m><m:mr m:future=\"2\"><m:e>" + Run("a") + "</m:e></m:mr></m:m>"),
+                Wrap("<m:rad><m:e>" + Run("x") + "</m:e></m:rad>"),
                 Wrap("<m:sSup><m:e>" + Run("x") + "</m:e><m:sup/></m:sSup>"),
                 Wrap("<m:m><m:mr><m:e/><m:e><m:f><m:num>" + Run("x") + "</m:num><m:den/></m:f></m:e></m:mr></m:m>")
             })

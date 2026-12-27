@@ -1,12 +1,4 @@
-// A matrix may have intentionally empty cells. A fraction or root inside a cell
-// still needs its mandatory arguments. Never infer this from rendered glyphs.
-export function blank(node) {
-  if (!node) return true;
-  if (node.type === 'row') return node.children.every(blank);
-  if (node.type === 'style') return blank(node.body);
-  return (node.type === 'symbol' || node.type === 'text') &&
-    !node.value.replace(/[\s\u200B-\u200F\u2060-\u2064\uFEFF]/gu, '');
-}
+import { blank } from './tree.js';
 
 // A trailing binary operator may be deliberate. Look only at the top line
 // of a fraction argument, never at a charge in a superscript or a text run.

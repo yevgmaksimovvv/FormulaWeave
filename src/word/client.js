@@ -1,5 +1,6 @@
-import { checkWordInsert, inspectWordSelection, wordMatch } from './verify.js';
+import { checkWordInsert, inspectWordSelection, ommlTooLong, wordMatch } from './verify.js';
 import { wordReadback } from '../core/result.js';
+import { limits } from '../core/tree.js';
 import { parseFormula } from '../core/index.js';
 import { isRecord } from '../contracts/input.js';
 
@@ -83,7 +84,10 @@ function decode(message, writing) {
   if (message.ok !== true || !safeString(token, 128) || (writing && kind !== 'equation')) invalid();
   switch (kind) {
     case 'equation':
-      if (typeof omml !== 'string' || !omml.trim() || omml.length > 262144) invalid();
+      if (typeof omml !== 'string' || !omml.trim()) invalid();
+      if (omml.length > limits.source) {
+        throw new Error((writing ? unknown : 'Word вернул некорректное выделение.') + ' ' + ommlTooLong);
+      }
       if (!writing) {
         try { return { kind, omml, warnings: inspectWordSelection(omml) }; } catch { invalid(); }
       }
@@ -209,8 +213,8 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
     if (state.status === 'review' && options.confirmWarnings !== true) {
       throw new Error('Проверьте предупреждения и подтвердите замену формулы.');
     }
-    if (typeof omml !== 'string' || !omml.trim() || omml.length > 262144) {
-      throw new Error('Для вставки нужна непустая формула OMML длиной не более 262144 символов.');
+    if (typeof omml !== 'string' || !omml.trim()) {
+      throw new Error('Для вставки нужна непустая формула OMML.');
     }
     if (state.kind === 'text' && replaceText !== true) throw new Error('Подтвердите замену выделенного текста.');
     checkWordInsert(omml);

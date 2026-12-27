@@ -9,6 +9,7 @@ import { createFormatting } from '../../src/library/format.js';
 import { createStore } from '../../src/library/storage.js';
 import { makeDraft, prepareCopy } from '../../src/ui/model.js';
 import { createSession } from '../../src/ui/session.js';
+import { checkWordInsert } from '../../src/word/verify.js';
 import { createWordClient } from '../../src/word/client.js';
 import { Channel } from '../word/channel.js';
 
@@ -160,4 +161,35 @@ test('Прямая запись v1 отклоняет незаполненные
   const matrix = '\\begin{matrix}1&\\\\&4\\end{matrix}';
   assert.equal(copyFormula(event, { version: 1, target: 'latex', format: 'latex', text: matrix, warnings: [] }), true);
   assert.deepEqual(writes, [matrix]);
+});
+
+test('Пустая невидимая группа или знаки форматирования не заполняют знаменатель', () => {
+  const writes = [];
+  const event = {
+    type: 'copy', cancelable: true, preventDefault() { this.defaultPrevented = true; },
+    clipboardData: { types: [], setData: (_, text) => writes.push(text) },
+  };
+  for (const value of [
+    '\\left.\\right.', '\\mleft.\\mright.', '\\left.\\left.\\right.\\right.',
+    ...['\u0085', '\u202A', '\u2066\u2069', '\u00AD', '\u200B \u2069'].map(sign => '\\text{' + sign + '}'),
+  ]) {
+    const text = '\\frac{x}{' + value + '}';
+    const draft = makeDraft(text, 'latex');
+    assert.equal(draft.source, text);
+    assert.equal(draft.ready, false);
+    assert.match(draft.warnings.join(' '), /знаменател/);
+    assert.throws(() => library.capture(draft));
+    assert.equal(copyFormula(event, { version: 1, format: 'latex', target: 'latex', text, warnings: [] }), false);
+    const xml = serializeFormula(draft.tree, 'omml').text;
+    assert.throws(() => checkWordInsert(xml), /структура/);
+  }
+  assert.deepEqual(writes, []);
+  assert.equal(event.defaultPrevented, undefined);
+  for (const value of ['\\left.y\\right.', '\\left(\\right)', '\\phantom{y}', '\\text{\u2066y\u2069}']) {
+    const source = '\\frac{x}{' + value + '}';
+    const draft = makeDraft(source, 'latex');
+    assert.equal(draft.source, source);
+    assert.equal(draft.ready, true);
+    checkWordInsert(serializeFormula(draft.tree, 'omml').text);
+  }
 });

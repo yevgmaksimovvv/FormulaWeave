@@ -138,6 +138,22 @@ function requireValue(test) {
   if (!test) throw new Error('Некорректный узел дерева формулы. Проверьте тип, свойства и аргументы.');
 }
 
+// Служебные знаки форматирования сохраняются в исходнике, но сами
+// по себе не заполняют аргумент. Учитываем содержимое невидимых групп.
+/** @param {string} value */
+export function hasVisibleText(value) {
+  return /[^\p{White_Space}\p{Cf}]/u.test(value);
+}
+
+/** @param {Expr | null | undefined} node @returns {boolean} */
+export function blank(node) {
+  if (!node) return true;
+  if (node.type === 'row') return node.children.every(blank);
+  if (node.type === 'style') return blank(node.body);
+  if (node.type === 'fence') return !hasVisibleText(node.left) && !hasVisibleText(node.right) && blank(node.body);
+  return (node.type === 'text' || node.type === 'symbol') && !hasVisibleText(node.value);
+}
+
 // Сериализатор принимает в том числе JSON из редактора. Проверяем его до обхода,
 // включая размеры повторно использованных поддеревьев и все значения атрибутов.
 /**
@@ -146,15 +162,6 @@ function requireValue(test) {
  */
 export function checkTree(tree, warn) {
   let count = 0, characters = 0, cells = 0;
-  /**
-   * @param {Expr} node
-   * @returns {boolean}
-   */
-  function blank(node) {
-    if (node.type === 'row') return node.children.every(blank);
-    if (node.type === 'style') return blank(node.body);
-    return (node.type === 'text' || node.type === 'symbol') && !/[^\s\u200B-\u200F\u2060-\u2064\uFEFF]/u.test(node.value);
-  }
   /** @param {string} value */
   function string(value) {
     checkString(value);

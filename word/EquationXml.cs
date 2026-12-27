@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Xml;
@@ -99,17 +100,33 @@ namespace FormulaWeave.Word
             Require(index == children.Length);
         }
 
-        // Match the editor's blank runs, including invisible Unicode separators.
+        // Ignore whitespace and Unicode formatting controls, including surrogate pairs.
         private static bool Visible(string value)
         {
-            return value.Any(c => !Char.IsWhiteSpace(c) && c != '\uFEFF' &&
-                !(c >= '\u200B' && c <= '\u200F') && !(c >= '\u2060' && c <= '\u2064'));
+            for (int i = 0; i < value.Length; i++)
+            {
+                if (!Char.IsWhiteSpace(value, i) &&
+                    CharUnicodeInfo.GetUnicodeCategory(value, i) != UnicodeCategory.Format) return true;
+                if (Char.IsSurrogatePair(value, i)) i++;
+            }
+            return false;
         }
 
         private static bool VisiblePart(XElement part)
         {
-            if (part.Name.Namespace != M || !Expressions.Contains(part.Name.LocalName)) return false;
-            return part.Name != M + "r" || part.Elements(M + "t").Any(t => Visible(t.Value));
+            return VisiblePart(part, 0);
+        }
+
+        private static bool VisiblePart(XElement part, int depth)
+        {
+            if (depth > 80 || part.Name.Namespace != M || !Expressions.Contains(part.Name.LocalName)) return false;
+            if (part.Name == M + "r") return part.Elements(M + "t").Any(t => Visible(t.Value));
+            if (part.Name != M + "d") return true;
+            var pr = part.Element(M + "dPr");
+            if (Visible(Property(pr, M + "begChr", "(")) || Visible(Property(pr, M + "endChr", ")"))) return true;
+            var fields = part.Elements(M + "e");
+            if (fields.Skip(1).Any() && Visible(Property(pr, M + "sepChr", "|"))) return true;
+            return fields.Elements().Any(child => VisiblePart(child, depth + 1));
         }
 
         // A matrix cell may be empty. Docs can place an operand next to its

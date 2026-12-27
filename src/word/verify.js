@@ -1,6 +1,6 @@
 import { readOMML } from '../core/omml-input.js';
 import { inspectTree } from '../core/inspection.js';
-import { checkString, checkTree } from '../core/tree.js';
+import { checkString, checkTree, hasVisibleText, limits } from '../core/tree.js';
 import { children, office, readXML, strictOffice, strictWord, word } from '../core/xml.js';
 
 // Word добавляет описание столбцов при сохранении матрицы. Ядро читает
@@ -36,7 +36,6 @@ function checkWarning(warning) {
 
 // Пустые m:e матрицы и отдельные аргументы из Docs допустимы.
 // Для обязательной позиции проверяем сам аргумент, а не текст всей формулы.
-const visible = /[^\s\u0085\u200B-\u200F\u2060-\u2064\uFEFF]/u;
 const requiredBody = new Set([
   'rad', 'sSub', 'sSup', 'sSubSup', 'sPre', 'limLow', 'limUpp',
   'eqArr', 'bar', 'acc', 'groupChr', 'phant', 'borderBox',
@@ -64,9 +63,9 @@ function checkedTree(xml, forEdit = false, warn = checkWarning) {
   let hasContent = false;
   for (const el of Array.from(root.getElementsByTagName('*'))) {
     if (forEdit && el.namespaceURI === ns) {
-      if (el.localName === 'm' || el.localName === 't' && visible.test(el.textContent)) hasContent = true;
+      if (el.localName === 'm' || el.localName === 't' && hasVisibleText(el.textContent)) hasContent = true;
       if (requiredArgument(el) && !children(el).some(item =>
-        item.localName !== 'r' || visible.test(item.textContent))) throw Error();
+        item.localName !== 'r' || hasVisibleText(item.textContent))) throw Error();
     }
     if (el.namespaceURI !== ns && el.namespaceURI !== w) throw Error();
     if (el.namespaceURI === ns && el.localName === 'argPr') {
@@ -95,7 +94,10 @@ export function inspectWordSelection(xml) {
   return Object.freeze([...warnings]);
 }
 
+export const ommlTooLong = `Разметка OMML слишком длинная. Редактор принимает до ${limits.source} кодовых единиц UTF-16.`;
+
 export function checkWordInsert(xml) {
+  if (typeof xml === 'string' && xml.length > limits.source) throw Error(ommlTooLong);
   try { checkedTree(xml, true); }
   catch {
     throw Error('Повреждённая или неподдерживаемая структура формулы Office Math. Проверьте обязательные аргументы.');
