@@ -1,4 +1,4 @@
-import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
+import { parseRoot } from '../core/xml-dom.js';
 import { check, limits } from './archive.js';
 
 export const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -32,7 +32,7 @@ export function ambiguous(parent, nodes) {
   return nodes.length > 1 || (nodes.length === 1 && nodes[0].parentNode !== parent);
 }
 export const on = el => !!el && !['false', 'off', '0'].includes(attr(el));
-export const serialize = el => new XMLSerializer().serializeToString(el);
+export { serialize } from '../core/xml-dom.js';
 export const escapeText = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 export function* walk(root) {
@@ -132,7 +132,7 @@ function scan(text, budget) {
       check(name && name.length <= 512 && (stack.length || !tags.length), invalid);
       check(++budget.count <= limits.elements && stack.length < limits.depth,
         'Слишком много элементов XML или слишком глубокая вложенность.');
-      const span = { name, start, openEnd, contentEnd: openEnd, end: openEnd };
+      const span = { name, attributes, start, openEnd, contentEnd: openEnd, end: openEnd };
       tags.push(span);
       if (!tag.endsWith('/>')) stack.push(span);
     }
@@ -144,18 +144,14 @@ function scan(text, budget) {
 export function parseXml(text, budget = { count: 0 }) {
   check(typeof text === 'string' && text.length <= limits.xml, 'Превышен размер XML.');
   const tags = scan(text, budget);
-  let root;
-  try {
-    root = new DOMParser({ locator: false, onError() { throw new Error(invalid); } })
-      .parseFromString(text.replace(/^\ufeff/, ''), 'application/xml').documentElement;
-  } catch {
-    throw new Error(invalid);
-  }
+  const root = parseRoot(text.replace(/^\ufeff/, ''), invalid);
   const spans = new WeakMap();
   let i = 0;
   for (const el of walk(root)) {
     const tag = tags[i++];
     check(tag?.name === el.nodeName && (!el.prefix || el.namespaceURI), invalid);
+    // A parser may collapse attributes with different prefixes but the same expanded name.
+    check(tag.attributes === el.attributes.length, invalid);
     const names = new Set();
     for (const a of el.attributes) {
       if (a.name === 'xmlns' || a.prefix === 'xmlns')

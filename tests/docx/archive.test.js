@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { deflateRawSync } from 'node:zlib';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { openDocx } from '../../src/docx/index.js';
-import { limits, unpack } from '../../src/docx/archive.js';
+import { limits, pack, unpack } from '../../src/docx/archive.js';
+import { readPackage } from '../../src/docx/package.js';
+import { decodeXml, parseXml, serialize } from '../../src/docx/xml.js';
 import { basic, links, main, modify, sample, types } from './fixtures.js';
 
 function directory(bytes) {
@@ -20,7 +23,7 @@ test('проверяются оба заголовка, флаг шифрова�
   for (const [offset, value] of [[6, 1], [8, 0], [14, 17], [18, 30], [22, 42], [26, 0], [30, 65]]) {
     const input = archived();
     input[offset] = value;
-    assert.throws(() => unpack(input));
+    assert.throws(() => unpack(input), offset === 6 ? /Зашифрованные/ : /расходятся заголовки/);
   }
   for (const size of [0, 1, payload.length - 1, payload.length + 1, limits.entry + 1]) {
     const input = archived();
@@ -59,7 +62,7 @@ test('корректный дескриптор размера разрешён,
   input.fill(0, 14, 26);
   assert.deepEqual(unpack(input).get('item.bin'), payload);
   input[central - 1] ^= 1;
-  assert.throws(() => unpack(input));
+  assert.throws(() => unpack(input), /расходятся заголовки/);
   const tail = addBeforeDirectory(archived(), 1);
   assert.throws(() => unpack(tail), /скрытые/);
   const next = directory(tail);
@@ -72,7 +75,7 @@ test('корректный дескриптор размера разрешён,
 test('подмена имени, неоднозначные дубликаты и выход за пределы пакета отклоняются', () => {
   for (const name of ['../test', 'word/../test', 'word/%2e%2e/test', '/absolute', 'folder\\item',
     'volume:label', 'package//part', 'x%2fy', 'name.']) {
-    assert.throws(() => unpack(zipSync({ [name]: payload })));
+    assert.throws(() => unpack(zipSync({ [name]: payload })), /путь в DOCX|имя части DOCX/);
   }
   for (const second of ['WORD/document.xml', 'word/%64ocument.xml']) {
     assert.throws(() => unpack(zipSync({ [main]: payload, [second]: payload })), /неоднозначное/);
@@ -122,4 +125,90 @@ test('большая несжимаемая часть проходит пото
   });
   const doc = sample(basic, { extra: { 'data/body.bin': bytes } });
   assert.deepEqual(unzipSync(openDocx(doc).exportCopy())['data/body.bin'], bytes);
+});
+
+// One part, unchanged CRC and output size. Both headers and the directory
+// location describe the replacement stream, including any extra bytes.
+function replaceDeflate(bytes, stream) {
+  const input = zipSync({ 'item.bin': bytes });
+  const { central, view } = directory(input);
+  const start = central - view.getUint32(18, true);
+  const next = start + stream.length;
+  const result = new Uint8Array(next + input.length - central);
+  result.set(input.subarray(0, start));
+  result.set(stream, start);
+  result.set(input.subarray(central), next);
+  const updated = new DataView(result.buffer);
+  updated.setUint32(result.length - 6, next, true);
+  updated.setUint32(18, stream.length, true);
+  updated.setUint32(next + 20, stream.length, true);
+  return result;
+}
+
+test('обрыв Deflate и второй поток до, на и после границы порции', () => {
+  for (const length of [4095, 4096, 4097]) {
+    const bytes = new Uint8Array(length - 5).fill(42);
+    const stream = deflateRawSync(bytes, { level: 0 });
+    assert.equal(stream.length, length);
+    const read = data => unpack(replaceDeflate(bytes, data)).get('item.bin');
+    assert.deepEqual(read(stream), bytes);
+    assert.throws(() => read(stream.subarray(0, -1)), /Незавершённый поток/);
+    assert.throws(() => read(Buffer.concat([stream, deflateRawSync('')])), /лишние данные/);
+  }
+  const coded = deflateRawSync(payload);
+  assert.throws(() => unpack(replaceDeflate(payload, coded.subarray(0, -1))), /Незавершённый поток/);
+  assert.throws(() => unpack(replaceDeflate(payload, new Uint8Array())), /Незавершённый поток/);
+});
+
+test('Store, смещение Buffer, пустой файл и имена после нормализации', () => {
+  const stored = zipSync({ 'файл.bin': payload, 'empty.bin': new Uint8Array() }, { level: 0 });
+  const view = Buffer.alloc(stored.length + 2).subarray(1, -1);
+  view.set(stored);
+  const parts = unpack(view);
+  view.fill(0);
+  assert.deepEqual(parts.get('файл.bin'), payload);
+  assert.deepEqual(unpack(pack(parts).buffer), parts);
+  const duplicate = zipSync({ 'é.xml': payload, 'e\u0301.xml': payload });
+  assert.throws(() => unpack(duplicate), /неоднозначное имя/);
+});
+
+test('пределы XML проверяются до разбора и учитывают другие части', () => {
+  const nested = n => '<n>'.repeat(n) + '</n>'.repeat(n);
+  parseXml(nested(limits.depth));
+  assert.throws(() => parseXml(nested(limits.depth + 1)), /глубокая вложенность/);
+  const budget = { count: limits.elements - 2 };
+  parseXml('<a><b/></a>', budget);
+  assert.throws(() => parseXml('<c/>', budget), /много элементов/);
+  assert.throws(() => decodeXml(new Uint8Array(limits.xml + 1)), /больше 12 МиБ/);
+  assert.throws(() => parseXml('<!DOCTYPE a><a/>'), /DTD/);
+  assert.throws(() => parseXml('<a xmlns:x="urn:t" xmlns:y="urn:t" x:b="1" y:b="2"/>'), /Некорректная разметка/);
+  assert.throws(() => parseXml('<a key=unquoted/>'), /Некорректная разметка/);
+});
+
+test('позиции исходной строки и пространства имён сохраняются при разборе XML', () => {
+  const text = '\ufeff<d xmlns:x="urn:t">\r\n<x:a b=">">&#x78;</x:a></d>';
+  const { root, span } = parseXml(text);
+  const child = root.children[0];
+  const { start, end } = span(child);
+  assert.equal(text.slice(start, end), '<x:a b=">">&#x78;</x:a>');
+  const { root: reopened } = parseXml(serialize(child));
+  assert.equal(reopened.namespaceURI, 'urn:t');
+  assert.equal(reopened.textContent, 'x');
+});
+
+test('размеры архива, распакованных частей и всех XML ограничены отдельно', () => {
+  assert.throws(() => unpack(new Uint8Array(limits.archive + 1)), /превышает 50 МиБ/);
+  const bytes = zipSync({ a: payload, b: payload, c: payload });
+  const { view, central } = directory(bytes);
+  for (let at = central; at < bytes.length - 22; at += 46 + view.getUint16(at + 28, true)) {
+    const local = view.getUint32(at + 42, true);
+    view.setUint32(local + 22, limits.entry, true);
+    view.setUint32(at + 24, limits.entry, true);
+  }
+  assert.throws(() => unpack(bytes), /объём распакованных данных/);
+
+  const parts = unpack(sample());
+  const xml = strToU8('<a>' + 'x'.repeat(Math.floor(limits.xmlTotal / 3)) + '</a>');
+  for (const name of ['a.xml', 'b.xml', 'c.xml']) parts.set(name, xml);
+  assert.throws(() => readPackage(parts), /Суммарный размер XML/);
 });
