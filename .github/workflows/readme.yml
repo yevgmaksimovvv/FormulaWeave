@@ -1,0 +1,33 @@
+name: README examples
+on:
+  pull_request:
+    branches: [main]
+    paths: &paths
+      - '.github/workflows/readme.yml'
+      - 'README.md'
+      - 'docs/images/editor.png'
+      - 'tests/docs/**'
+  push:
+    branches: [main]
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/node
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - uses: ./.github/actions/chromium
+      - run: node tests/docs/example.mjs
+      - run: node tests/docs/readme.mjs
+      - name: Check anonymous GitHub rendering without credentials
+        if: github.repository == 'yevgmaksimovvv/FormulaWeave' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          README_REVISION: ${{ github.event.pull_request.head.sha || 'main' }}
+        run: node tests/docs/readme.mjs --public
