@@ -208,8 +208,9 @@ try {
   assert.equal(partial.tasks.length, 1);
   assert.deepEqual([partial.tasks[0].completed, partial.tasks[0].firstMs, partial.tasks[0].stopReason], [false, null, 'technical']);
   await click('discard');
-  await keyboard(page);
   await clipboard(page, start);
+  // Run last in this context because the focus regression installs a virtual clock.
+  await keyboard(page);
   assert.equal(downloads.length, 1);
   assert.deepEqual(errors, []);
   await context.close();

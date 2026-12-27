@@ -57,10 +57,10 @@ export async function keyboard(page) {
     assert.equal(row.actions.focus, expectedFocus);
   }
 
-  for (const order of [4, 3]) {
+  async function complete(order, delayed = false) {
     // The same variant in MathLive and FormulaWeave. Leave and re-enter both ways.
-    await page.setViewportSize({ width: 1366, height: 768 });
     await start(order);
+    if (delayed) await page.clock.runFor(100);
     await press('ArrowLeft');
     assert.equal(await active(), 'frame/editor');
     await press(...'sqrtm+2', 'ArrowRight', ...'/n-5');
@@ -75,10 +75,18 @@ export async function keyboard(page) {
     await press('ArrowLeft', 'Backspace', '7');
     assert.equal(await field.evaluate(node => node.value), '\\frac{\\sqrt{m+2}}{n-7}');
     await tabTo('checkpoint');
+    if (delayed) await page.clock.runFor(100);
+    assert.equal(await active(), 'checkpoint');
     await press('Enter');
+    assert.equal(await page.locator('#surface').count(), 0);
     await checkReport(true);
+  }
 
-    await page.setViewportSize({ width: 320, height: 700 });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  for (const order of [4, 3]) await complete(order);
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  for (const order of [4, 3]) {
     await start(order);
     await press(...'frac');
     const before = await field.evaluate(node => node.position);
@@ -97,4 +105,12 @@ export async function keyboard(page) {
     await press('Enter');
     assert.equal(await page.locator('iframe, form, #download, #preview, #time').count(), 0);
   }
+
+  // Repeat on the narrow screen. Settle the initial field focus, then let
+  // MathLive's 60 ms restore timer run only after Tab reaches the final button.
+  const time = Date.UTC(2026, 0, 1);
+  await page.clock.install({ time: new Date(time) });
+  await page.clock.pauseAt(new Date(time + 1000));
+  for (const order of [4, 3]) await complete(order, true);
+  await page.clock.resume();
 }
