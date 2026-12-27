@@ -83,21 +83,35 @@ export function createDocxService(core) {
     check(omml, staleTarget);
     // Keep at most one editor target across filter changes, until the next revision.
     binding = { id: uniqueId(), hit, scope };
+    if (pending?.bindingId) pending = null;
     return { bindingId: binding.id, omml, restriction };
   }
 
   function prepare({ edits }) {
     pending = null;
     check(Array.isArray(edits) && edits.length && edits.length <= limits.edits, 'Выберите от 1 до 5000 совпадений.');
-    const plan = doc.plan(edits.map(({ targetId, bindingId, scope, text, omml }) => {
+    // A bound target may be outside the current search. Its single comparison
+    // must describe the entire transaction, including after a filter change.
+    const changes = [];
+    let editorBinding;
+    const count = edits.length;
+    for (let i = 0; i < count; i++) {
+      const { targetId, bindingId, scope, text, omml } = edits[i];
       if (bindingId !== undefined) {
+        check(count === 1, 'Через редактор можно внести только одну правку за раз.');
         check(binding && bindingId === binding.id && scope === binding.scope && targetId === undefined, staleTarget);
-        return { target: binding.hit, scope, text, omml };
+        check(text === undefined && typeof omml === 'string', 'Для замены в редакторе нужна формула OfficeMath.');
+        editorBinding = bindingId;
+        changes.push({ target: binding.hit, scope: binding.scope, omml });
+      } else {
+        check((scope === undefined || scope === 'symbol') && omml === undefined,
+          'По совпадению можно заменить только символ. Для правки формулы откройте её в редакторе.');
+        changes.push({ target: target(targetId), text });
       }
-      return { target: target(targetId), scope, text, omml };
-    }));
+    }
+    const plan = doc.plan(changes);
     const planId = uniqueId();
-    pending = { planId, plan, preview: preview(plan) };
+    pending = { planId, plan, bindingId: editorBinding, preview: preview(plan) };
     return { planId, total: plan.total, warnings: plan.warnings,
       change: plan.total === 1 ? comparison(plan.changes[0]) : null };
   }

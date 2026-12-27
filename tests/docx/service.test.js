@@ -161,3 +161,85 @@ test('ошибка подготовки отзывает старый план, 
   assert.throws(() => send('prepare', edit(locked.id)), /исправлений/);
   assert.throws(() => send('export'), /исправлений/);
 });
+
+test('план редактора не объединяет привязку в таблице с результатом поиска в сноске', () => {
+  const table = '<w:tbl><w:tr><w:tc>' + basic + '</w:tc></w:tr></w:tbl>';
+  const notes = '<w:footnote w:id="7">' + basic + '</w:footnote>';
+  const bytes = sample(table, { related: [['footnotes', 'footnotes', notes]] });
+  const { send, search } = client(bytes);
+  const [cell] = search({ place: 'table', role: 'denominator' }).groups[0];
+  const { bindingId } = send('bind', { targetId: cell.id, scope: 'fragment' });
+  const note = search({ story: 'footnote', symbol: 'y' });
+  assert.equal(note.groups.length, 1);
+  const bound = { bindingId, scope: 'fragment', omml: formula(run('k')) };
+  const symbol = { targetId: note.groups[0][0].id, text: 'z' };
+  for (const edits of [[bound, symbol], [symbol, bound], [bound, bound]]) {
+    assert.throws(() => send('prepare', { edits }), /одну правку/);
+  }
+  assert.deepEqual(unzipSync(send('export').bytes), unzipSync(bytes));
+  const plan = send('prepare', { edits: [bound] });
+  assert.equal(plan.total, 1);
+  assert.equal(plan.change.objectId, cell.objectId);
+  assert.match(plan.change.before.omml, />y</);
+  assert.match(plan.change.after.omml, />k</);
+  assert.equal(send('confirm', { planId: plan.planId }).results.applied, 1);
+  const saved = openDocx(send('export').bytes);
+  assert.equal(saved.search({ place: 'table', role: 'denominator', symbol: 'k' }).length, 1);
+  assert.equal(saved.search({ story: 'footnote', role: 'denominator', symbol: 'y' }).length, 1);
+});
+
+test('новая привязка отзывает план прежней формулы и сохраняет независимый план замены символов', () => {
+  const bytes = sample(basic.repeat(2));
+  const { send, search } = client(bytes);
+  const { searchId, groups } = search({ symbol: 'y', role: 'denominator' });
+  const [a, b] = groups.flat();
+  const scope = 'fragment';
+  const { bindingId } = send('bind', { targetId: a.id, scope });
+  const bound = { bindingId, scope, omml: formula(run('k')) };
+  const { planId } = send('prepare', { edits: [bound] });
+  send('bind', { targetId: b.id, scope });
+  assert.throws(() => send('confirm', { planId }), /План/);
+  assert.throws(() => send('page', { searchId, planId }), /План/);
+  assert.throws(() => send('prepare', { edits: [bound] }), /Совпадение/);
+  assert.deepEqual(unzipSync(send('export').bytes), unzipSync(bytes));
+  const edits = [a, b].map(hit => ({ targetId: hit.id, text: 'z' }));
+  const batch = send('prepare', { edits });
+  send('bind', { targetId: a.id, scope: 'formula' });
+  assert.equal(send('page', { searchId, planId: batch.planId }).changes.length, 2);
+  assert.equal(send('confirm', { planId: batch.planId }).results.applied, 2);
+  assert.equal(search({ symbol: 'z', role: 'denominator' }).groups.length, 2);
+});
+
+test('совпадение в числителе разрешает только знак, структурная замена требует точной привязки', () => {
+  const bytes = sample();
+  const { send, search } = client(bytes);
+  const [hit] = search({ symbol: 'y', role: 'denominator' }).groups[0];
+  const [num] = search(query).groups[0];
+  const omml = formula(run('k'));
+  for (const scope of ['formula', 'fragment', 'symbol', undefined]) {
+    assert.throws(() => send('prepare', { edits: [{ targetId: num.id, scope, omml }] }), /символ/);
+  }
+  const { bindingId } = send('bind', { targetId: num.id, scope: 'formula' });
+  const bound = { bindingId, scope: 'formula', omml };
+  for (const invalid of [
+    { ...bound, targetId: hit.id }, { ...bound, targetId: num.id }, { ...bound, text: 'z' },
+    { ...bound, scope: 'fragment' }, { ...bound, scope: undefined }, { bindingId, scope: 'symbol', text: 'z' },
+  ]) assert.throws(() => send('prepare', { edits: [invalid] }));
+  assert.deepEqual(unzipSync(send('export').bytes), unzipSync(bytes));
+  const plan = send('prepare', { edits: [bound] });
+  send('confirm', { planId: plan.planId });
+  assert.equal(search({ symbol: 'k' }).groups.length, 1);
+  assert.equal(search({ role: 'denominator' }).groups.length, 0);
+});
+
+test('редактор получает копию защищённой формулы для просмотра, привязка не снимает запрет записи', () => {
+  const bytes = sample(p('<w:fldSimple w:instr=" REF Source ">' + formula(run('x')) + '</w:fldSimple>'));
+  const { send, search } = client(bytes);
+  const [hit] = search({ symbol: 'x' }).groups[0];
+  const scope = 'formula';
+  const { bindingId, restriction } = send('bind', { targetId: hit.id, scope });
+  assert.match(restriction, /поле/);
+  const edits = [{ bindingId, scope, omml: formula(run('z')) }];
+  assert.throws(() => send('prepare', { edits }), /поле/);
+  assert.deepEqual(unzipSync(send('export').bytes), unzipSync(bytes));
+});
