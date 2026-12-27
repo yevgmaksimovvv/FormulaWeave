@@ -4,6 +4,7 @@
 import { importWarnings } from './result-messages.js';
 import { checkString, checkTree, diagnostics, limits } from './tree.js';
 import { readXML } from './xml.js';
+import { unboxLatex } from './latex-box.js';
 import {
   parseLinear, readMathML, readOMML, sameOMMLRunStyles,
   writeKeyboard, writeLatex, writeMathML, writeOMML,
@@ -12,8 +13,8 @@ import { isFormat, isInputFormat } from '../contracts/input.js';
 
 /** @type {Readers<ReturnType<typeof readXML>>} */
 const readers = {
-  latex: (input, warn) => parseLinear(unboxLatex(input), 'latex', warn),
-  mathlive: (input, warn) => parseLinear(unboxLatex(input), 'mathlive', warn),
+  latex: (input, warn) => parseLinear(unboxLatex(input).expression, 'latex', warn),
+  mathlive: (input, warn) => parseLinear(unboxLatex(input).expression, 'mathlive', warn),
   ascii: (input, warn) => parseLinear(input, 'ascii', warn),
   unicodemath: (input, warn) => parseLinear(input, 'unicodemath', warn),
   mathml: readMathML,
@@ -36,20 +37,6 @@ function detectLinear(input) {
   if (/\\(?:matrix|sqrt|pmatrix|eqarray)\s*\(/.test(input) || /[√∛∜■█▒⁡〖〗]/.test(input)) return 'unicodemath';
   if (/\\[a-zA-Z]+/.test(input)) return 'latex';
   return /[^\x00-\x7F]/.test(input) ? 'unicodemath' : 'ascii';
-}
-
-/** @param {string} input */
-function unboxLatex(input) {
-  for (const [open, close] of [['$$', '$$'], ['$', '$'], ['\\(', '\\)'], ['\\[', '\\]']]) {
-    if (!input.startsWith(open)) continue;
-    if (input.length < open.length + close.length || !input.endsWith(close)) {
-      throw new Error(`Не найден закрывающий разделитель LaTeX «${close}».`);
-    }
-    const expression = input.slice(open.length, -close.length).trim();
-    if (!expression) throw new Error('Между разделителями нет формулы.');
-    return expression;
-  }
-  return input;
 }
 
 /**
@@ -149,7 +136,7 @@ export function mathLiveDraftSource(source, tree) {
   const ends = [];
   let input;
   try {
-    input = unboxLatex(source.trim());
+    input = unboxLatex(source.trim()).expression;
     const parsed = parseLinear(input, 'mathlive', () => {}, ends);
     // У переданного извне дерева может быть собственная текстовая подпись.
     if (!ends.length || !sameTree(tree, parsed)) return source;

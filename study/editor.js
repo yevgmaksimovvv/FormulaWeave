@@ -34,6 +34,9 @@ delete window.mathVirtualKeyboard;
 MathfieldElement.fontsDirectory = null;
 MathfieldElement.soundsDirectory = null;
 MathfieldElement.locale = 'ru';
+// Re-entering the iframe by Tab looks like switching browser tabs to MathLive.
+// Its delayed focus restoration can steal focus back from a study button.
+MathfieldElement.restoreFocusWhenDocumentFocused = false;
 const field = new MathfieldElement({ mathVirtualKeyboardPolicy: 'sandboxed' });
 
 function comparison() {
