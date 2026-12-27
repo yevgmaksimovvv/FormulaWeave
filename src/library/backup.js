@@ -2,7 +2,8 @@ import {encodeLibrary} from './catalog.js';
 import {element} from './components.js';
 
 const types = [{description:'Библиотека FormulaWeave', accept:{'application/json':['.json']}}];
-export const inHost = () => location.origin === 'https://formulaweave.invalid' || !!window.chrome?.webview;
+export const wordProfile = () => location.origin === 'https://formulaweave.invalid';
+const inHost = () => wordProfile() || !!window.chrome?.webview;
 
 // Each browser picker owns its input, so an old change event cannot be
 // delivered to a later selection after leaving and reopening the library.

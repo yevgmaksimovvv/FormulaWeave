@@ -98,6 +98,27 @@ export async function palette(browser,browserPage) {
   await setTarget('mathml');
   for(const [group,count] of [['templates',10],['symbols',30],['functions',10]]) {
     await click(group);
+    const more=id('moreTemplates');
+    assert.equal(await more.isVisible(),group==='templates');
+    if(group==='templates') {
+      const current=()=>page.evaluate(()=>document.activeElement.title);
+      assert.equal(await more.getAttribute('aria-expanded'),'false');
+      await press('ArrowDown','End');
+      assert.equal(await current(),'Индекс');
+      await press('ArrowRight');
+      assert.equal(await current(),'Дробь');
+      await press('Tab');
+      assert.ok(await more.evaluate(b=>b===document.activeElement));
+      await press('Enter');
+      assert.equal(await current(),'Скобки');
+      assert.equal(await more.getAttribute('aria-expanded'),'true');
+      await press('End');
+      assert.equal(await current(),'Матрица');
+      await press('Tab','Space','Shift+Tab');
+      assert.equal(await current(),'Дробь');
+      assert.equal(await page.locator('#palette button').count(),4);
+      await click('moreTemplates');
+    }
     const tiles=await page.locator('#palette button').all();
     assert.equal(tiles.length,count);
     for(const [i,tile] of tiles.entries()) {

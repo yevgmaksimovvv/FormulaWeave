@@ -5,7 +5,7 @@ import {createFormatting} from './format.js';
 import {installToolbar} from './toolbar.js';
 import {button, element, glyph, labelButton, preview} from './components.js';
 import {createDialog, details, nameField, savedFormula} from './dialog.js';
-import {chooseBackup, exportBackup, inHost} from './backup.js';
+import {chooseBackup, exportBackup, wordProfile} from './backup.js';
 
 const pageSize = 12;
 const note = text => element('p', 'fw-muted', text);
@@ -72,7 +72,7 @@ function assertDraft(editor, expected) {
 
 export function installLibrary(editor) {
   const panel = editor.addPanel({id:'library', label:'Библиотека'});
-  const profile = inHost() ? 'Профиль надстройки Word' : 'Профиль браузера';
+  const profile = wordProfile() ? 'Профиль надстройки Word' : 'Профиль браузера';
   const ui = layout(panel, profile);
   const format = createFormatting(editor, makeDraft);
   // Only immutable records from the fully accepted snapshot can hit this
