@@ -146,8 +146,10 @@ export function parseXml(text, budget = { count: 0 }) {
   const tags = scan(text, budget);
   const root = parseRoot(text.replace(/^\ufeff/, ''), invalid);
   const spans = new WeakMap();
+  let nodes = root.ownerDocument.childNodes.length;
   let i = 0;
   for (const el of walk(root)) {
+    nodes += el.childNodes.length + el.attributes.length;
     const tag = tags[i++];
     check(tag?.name === el.nodeName && (!el.prefix || el.namespaceURI), invalid);
     // A parser may collapse attributes with different prefixes but the same expanded name.
@@ -163,5 +165,5 @@ export function parseXml(text, budget = { count: 0 }) {
     spans.set(el, tag);
   }
   check(i === tags.length, invalid);
-  return { text, root, span: node => spans.get(node) };
+  return { text, root, nodes, span: node => spans.get(node) };
 }

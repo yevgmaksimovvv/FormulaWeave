@@ -1,6 +1,6 @@
 import * as formulaCore from '../core/index.js';
-import { check, limits, packVerified, unpack } from './archive.js';
-import { prepare, transact, verifyPlan } from './edit.js';
+import { check, packVerified, unpack } from './archive.js';
+import { prepare, takeCandidate, transact, verifyPlan } from './edit.js';
 import { inventory } from './inventory.js';
 import { readPackage } from './package.js';
 import { search } from './search.js';
@@ -29,8 +29,14 @@ export function openDocx(input, core = formulaCore) {
   let volume = 0;
   let revision = 0;
 
-  function commit({ patches, volume }) {
-    const next = transact(model, index, patches);
+  function commit({ patches, volume }, plan) {
+    const next = takeCandidate(owner, plan) ?? transact(model, index, patches);
+    if (plan) {
+      for (const { objectId, after } of plan.changes) {
+        check(next.index.records.get(objectId)?.item.omml === after.omml,
+          'Результат отличается от предпросмотра. Проверьте замену заново.');
+      }
+    }
     model = next.model;
     index = next.index;
     for (const [part, { doc }] of model.sources) {
@@ -53,7 +59,7 @@ export function openDocx(input, core = formulaCore) {
     search(query = {}) { return search(index, query, core, owner, revision); },
     plan(edits) { return prepare(model, index, edits, core, owner, revision); },
     apply(plan) {
-      const inverse = commit(verifyPlan(plan, owner, revision));
+      const inverse = commit(verifyPlan(plan, owner, revision), plan);
       future.length = 0;
       past.push(inverse);
       volume += inverse.volume;

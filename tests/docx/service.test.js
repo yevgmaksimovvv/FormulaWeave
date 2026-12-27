@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { unzipSync } from 'fflate';
+import * as core from '../../src/core/index.js';
 import { demoDocx, openDocx } from '../../src/docx/index.js';
 import { createDocxService, pageSize } from '../../src/docx/processor-entry.js';
 import { basic, formula, p, run, sample } from './fixtures.js';
@@ -25,6 +26,45 @@ function client(bytes = sample(), core) {
 
 const query = { symbol: 'x', role: 'numerator' };
 const edit = (targetId, text = 'z') => ({ edits: [{ targetId, text }] });
+
+test('до показа последней страницы видны предупреждения чтения и записи, отмена отзывает всю группу', () => {
+  const bytes = sample(basic.repeat(pageSize) + p(formula(run('x+777'))));
+  const { send } = client(bytes, {
+    parseFormula(source, format) {
+      const read = core.parseFormula(source, format);
+      if (source.includes('x+777')) return { ...read, warnings: ['До замены'] };
+      return read;
+    },
+    serializeFormula(tree, format) {
+      const output = core.serializeFormula(tree, format);
+      if (format === 'mathml' && output.text.includes('777') && output.text.includes('>z<'))
+        return { ...output, warnings: ['После замены'] };
+      return output;
+    },
+  });
+  const { searchId } = send('search', { query: { symbol: 'x' } });
+  const { targetIds } = send('all', { searchId });
+  const edits = targetIds.map(targetId => ({ targetId, text: 'z' }));
+  const first = send('prepare', { edits });
+  assert.deepEqual(first.warnings, ['До замены', 'После замены']);
+  const { planId, warnings } = send('prepare', { edits: edits.slice(0, -1) });
+  assert.deepEqual(warnings, []);
+  assert.throws(() => send('confirm', { planId: first.planId }), /План/);
+  assert.deepEqual(send('page', { searchId, planId, page: 1 }).changes, []);
+  send('cancel', { planId });
+  assert.throws(() => send('confirm', { planId }), /План/);
+  assert.deepEqual(unzipSync(send('export').bytes), unzipSync(bytes));
+  const pending = send('prepare', { edits });
+  const last = send('page', { searchId, planId: pending.planId, page: 1 }).changes;
+  assert.deepEqual(last[0].before.warnings, ['До замены']);
+  assert.deepEqual(last[0].after.warnings, ['После замены']);
+  const applied = send('confirm', { planId: pending.planId });
+  assert.deepEqual(send('page', { searchId: applied.results.searchId, page: 1 }).changes, last);
+  send('undo');
+  assert.deepEqual(unzipSync(send('export').bytes), unzipSync(bytes));
+  const again = send('redo');
+  assert.deepEqual(send('page', { searchId: again.results.searchId, page: 1 }).changes, last);
+});
 
 test('одинаковые копии на ревизии 0 не принимают чужие совпадения и планы', () => {
   const bytes = sample();

@@ -1,5 +1,7 @@
 import { check, limits } from './archive.js';
 import { openDocx } from './document.js';
+import { discardPlan } from './edit.js';
+import { reviewPlan } from './review.js';
 
 export const pageSize = 12;
 const staleTarget = 'Совпадение устарело или относится к другому документу. Повторите поиск.';
@@ -28,14 +30,6 @@ function results(hits, review = null) {
   };
 }
 
-function comparison({ objectId, before, after }) {
-  return Object.freeze({ objectId, before, after });
-}
-
-function preview(plan) {
-  return { total: plan.total, changes: new Map(plan.changes.map(change => [change.objectId, comparison(change)])) };
-}
-
 // Only the first occurrence needs the formula markup. A fragment's OMML is
 // requested separately when the editor binds to that exact occurrence.
 function occurrence(hit, id, first) {
@@ -54,8 +48,14 @@ export function createDocxService(core) {
     return { documentId, revision: doc.revision, dirty: doc.dirty, canUndo: doc.canUndo, canRedo: doc.canRedo };
   }
 
+  function cancel() {
+    if (pending) discardPlan(pending.plan);
+    pending = null;
+  }
+
   function reset() {
-    found = binding = pending = null;
+    cancel();
+    found = binding = null;
   }
 
   function open(bytes) {
@@ -83,12 +83,12 @@ export function createDocxService(core) {
     check(omml, staleTarget);
     // Keep at most one editor target across filter changes, until the next revision.
     binding = { id: uniqueId(), hit, scope };
-    if (pending?.bindingId) pending = null;
+    if (pending?.bindingId) cancel();
     return { bindingId: binding.id, omml, restriction };
   }
 
   function prepare({ edits }) {
-    pending = null;
+    cancel();
     check(Array.isArray(edits) && edits.length && edits.length <= limits.edits, 'Выберите от 1 до 5000 совпадений.');
     // A bound target may be outside the current search. Its single comparison
     // must describe the entire transaction, including after a filter change.
@@ -111,9 +111,10 @@ export function createDocxService(core) {
     }
     const plan = doc.plan(changes);
     const planId = uniqueId();
-    pending = { planId, plan, bindingId: editorBinding, preview: preview(plan) };
+    const preview = reviewPlan(plan);
+    pending = { planId, plan, bindingId: editorBinding, preview };
     return { planId, total: plan.total, warnings: plan.warnings,
-      change: plan.total === 1 ? comparison(plan.changes[0]) : null };
+      change: plan.total === 1 ? preview.comparison(plan.changes[0].item) : null };
   }
 
   function checkedPlan(id) {
@@ -128,7 +129,7 @@ export function createDocxService(core) {
     const start = page * pageSize;
     const groups = found.groups.slice(start, start + pageSize).map(ids =>
       ids.map((id, i) => occurrence(target(id), id, i === 0)));
-    const changes = review ? groups.map(([hit]) => review.changes.get(hit.objectId)).filter(Boolean) : [];
+    const changes = review ? groups.map(([hit]) => review.comparison(hit)).filter(Boolean) : [];
     return { groups, changes };
   }
 
@@ -145,7 +146,7 @@ export function createDocxService(core) {
     redoPreview = type === 'undo' ? found?.review : null;
     reset();
     if (review) {
-      const hits = doc.search({ kind: 'formula' }).filter(hit => review.changes.has(hit.objectId));
+      const hits = doc.search({ kind: 'formula' }).filter(review.has);
       found = results(hits, review);
     }
     return { ...status(), results: found ? { ...found.summary } : null };
@@ -159,7 +160,8 @@ export function createDocxService(core) {
     const version = { documentId, revision: doc.revision };
     switch (type) {
       case 'search':
-        found = pending = null;
+        cancel();
+        found = null;
         found = results(doc.search(command.query));
         return { ...version, ...found.summary };
       case 'page':
@@ -174,7 +176,7 @@ export function createDocxService(core) {
         return { ...version, ...prepare(command) };
       case 'cancel':
         checkedPlan(command.planId);
-        pending = null;
+        cancel();
         return version;
       case 'confirm':
       case 'undo':
