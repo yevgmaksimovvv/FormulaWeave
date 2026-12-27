@@ -3,6 +3,7 @@ param(
     [string] $CacheDir = (Join-Path $PSScriptRoot '..\..\word\.cache'),
     [switch] $Offline,
     [switch] $Live,
+    [switch] $MeasureExchange,
     [switch] $CompareBuilds,
     [string] $ReleasePackage
 )
@@ -39,6 +40,12 @@ if ($Live) {
     & $tests
 }
 if ($LASTEXITCODE -ne 0) { throw 'Проверка надстройки не прошла.' }
+if ($MeasureExchange) {
+    foreach ($mode in '--measure-exchange', '--measure-with-editor') {
+        & $tests $mode
+        if ($LASTEXITCODE -ne 0) { throw 'Ошибка измерения службы обмена.' }
+    }
+}
 & node (Join-Path $PSScriptRoot 'core-interop.js') $tests
 if ($LASTEXITCODE -ne 0) { throw 'Нарушена совместимость конвертера и надстройки.' }
 & node (Join-Path $PSScriptRoot 'docs-interop.js') $tests

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'">
+<title>Проверка формулы · FormulaWeave</title>
+<link rel="stylesheet" href="../../dist/mathlive-fonts.css">
+<style>
+@font-face {font-family:Golos;src:url(../../dist/golos-latin.woff2);font-weight:400 900}
+@font-face {font-family:Golos;src:url(../../dist/golos-cyrillic.woff2);font-weight:400 900;unicode-range:U+0400-04FF}
+body {font:15px/1.45 Golos,sans-serif;color:#192036;background:#f4f6fb;margin:0;padding:20px 16px}
+h1,h2 {font-size:21px;margin:0}
+#hint {color:#505a73;margin:4px 0 16px}
+section {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#field,select,pre,dialog {background:white;border:1px solid #8791ab;border-radius:10px;padding:12px}
+#field {display:grid;align-items:center;min-height:74px}
+math-field {font-size:30px;display:block;width:100%;border:none;outline:none}
+math-field::part(virtual-keyboard-toggle),math-field::part(menu-toggle) {display:none}
+math-field::part(content) {justify-content:safe center}
+#field:focus-within,button:focus-visible,select:focus-visible {outline:3px solid #4d43d9;outline-offset:2px}
+#warning:not(:empty) {background:#fff1e9;color:#822e19;padding:12px;border-radius:8px}
+#warning:empty {position:absolute}
+button,select {font:inherit;width:100%;color:inherit}
+select {display:block;margin-top:6px}
+pre {margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px}
+button {border:none;color:white;background:#483dcf;padding:12px;border-radius:9px;font-weight:600}
+dialog {width:calc(100% - 72px);color:inherit;padding:18px}
+dialog::backdrop {background:#19203677}
+</style>
+<main>
+  <h1>Проверка формулы</h1>
+  <p id="hint">Alt + 4 откроет структуру формулы</p>
+  <span id="formulaDescription" hidden></span>
+  <section></section>
+</main>
+<script src="panel.js"></script>
+</html>

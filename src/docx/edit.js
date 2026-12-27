@@ -1,12 +1,57 @@
 import { check, limits } from './archive.js';
 import { inventory } from './inventory.js';
 import { replacementContent } from './math.js';
+import { preview } from './review.js';
 import { resolve, verifySymbol } from './search.js';
 import { escapeText, parseXml } from './xml.js';
 
 const plans = new WeakMap();
+const candidates = new WeakMap();
+const lifetime = 30_000;
 const stale = 'Целевой фрагмент изменился. Повторите поиск и проверьте замену.';
 const maxEditBytes = 4 * 1024 * 1024;
+const maxPreviewUnits = 16 * 1024 * 1024;
+
+// Bound both the DOM (including non-element children and attributes) and
+// the serialized index. XML length alone is a poor predictor of heap size.
+function fits({ model, index }) {
+  let nodes = 0, xml = 0, markup = 0;
+  for (const { doc } of model.sources.values()) {
+    nodes += doc.nodes;
+    xml += doc.text.length;
+  }
+  for (const item of index.objects) markup += (item.omml?.length ?? 0) + item.text.length;
+  return nodes <= 65_536 && xml <= 1024 * 1024 && markup <= 4 * 1024 * 1024;
+}
+
+// A timer must not keep an abandoned document alive. Check the deadline
+// again on access because a background tab can delay the timer.
+function expire(ref, token) {
+  const owner = ref.deref();
+  if (owner && candidates.get(owner)?.token === token) candidates.delete(owner);
+}
+
+function retain(owner, token, candidate) {
+  if (!fits(candidate) || typeof WeakRef === 'undefined') return;
+  const entry = { token, candidate, until: performance.now() + lifetime };
+  entry.timer = setTimeout(expire, lifetime, new WeakRef(owner), token);
+  entry.timer.unref?.();
+  candidates.set(owner, entry);
+}
+
+export function takeCandidate(owner, plan) {
+  const entry = candidates.get(owner);
+  if (!entry) return null;
+  clearTimeout(entry.timer);
+  candidates.delete(owner);
+  return entry.token === plans.get(plan)?.token && performance.now() < entry.until ? entry.candidate : null;
+}
+
+export function discardPlan(plan) {
+  const saved = plans.get(plan);
+  if (saved && candidates.get(saved.owner)?.token === saved.token) takeCandidate(saved.owner);
+  plans.delete(plan);
+}
 
 function collect(index, edits, core, owner, revision) {
   check(!index.readOnly, index.readOnly);
@@ -101,32 +146,18 @@ export function transact(model, index, patches) {
   return { model: next, index: reviewed, inverse };
 }
 
-function preview(item, core) {
-  const { omml, text } = item;
-  let mathml = null;
-  const warnings = [];
-  try {
-    if (core?.parseFormula && core?.serializeFormula) {
-      const input = core.parseFormula(omml, 'omml');
-      const output = core.serializeFormula(input.tree, 'mathml');
-      mathml = output.text;
-      warnings.push(...input.warnings, ...output.warnings);
-    } else warnings.push('Для предварительного просмотра MathML нужен редактор формул.');
-  } catch {
-    warnings.push('Предпросмотр недоступен. Проверьте исходную разметку формулы.');
-  }
-  return Object.freeze({ omml, mathml, text, warnings: Object.freeze(warnings) });
-}
-
 export function prepare(model, index, edits, core, owner, revision) {
+  takeCandidate(owner);
   const { patches, volume } = collect(index, edits, core, owner, revision);
   const candidate = transact(model, index, patches);
   const changes = [];
   const warnings = new Set(model.warnings);
+  const budget = { units: 0 };
   for (const [id, updates] of group(patches, 'objectId')) {
     const { item, math } = index.records.get(id);
-    const before = preview(item, core);
-    const after = preview(candidate.index.records.get(id).item, core);
+    const before = preview(item, core, budget);
+    const after = preview(candidate.index.records.get(id).item, core, budget);
+    check(budget.units <= maxPreviewUnits, 'Предпросмотр слишком велик. Разделите замену на несколько групп.');
     for (const message of [...before.warnings, ...after.warnings]) warnings.add(message);
     if (math.formatWarning && updates.some(patch => patch.scope !== 'symbol'))
       warnings.add('При структурной замене оформление выбранного участка задаёт редактор.');
@@ -138,7 +169,10 @@ export function prepare(model, index, edits, core, owner, revision) {
   const plan = Object.freeze({
     revision, total: patches.length, changes: Object.freeze(changes), warnings: Object.freeze([...warnings]),
   });
-  plans.set(plan, { patches, owner, revision, volume });
+  const token = {};
+  plans.set(plan, { patches, owner, revision, volume, token });
+  // A standalone OMML string has no mutable document session.
+  if (typeof owner === 'object') retain(owner, token, candidate);
   return plan;
 }
 

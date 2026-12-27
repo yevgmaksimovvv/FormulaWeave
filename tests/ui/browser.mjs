@@ -11,6 +11,7 @@ import { textRoundtrip } from './text-roundtrip.mjs';
 import { textPositions } from './text-positions.mjs';
 import { copyAdvice } from './copy-advice.mjs';
 import { sessions } from './session.mjs';
+import { referencePanel } from './panel.mjs';
 import { notation } from './notation.mjs';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
 import { DOCS_MIME } from '../../src/clipboard/index.js';
@@ -442,6 +443,7 @@ if(evidence) await mkdir(evidence,{recursive:true});
 const browser=await chromium.launch({headless:true});
 report.browser=browser.version();
 try {
+  await referencePanel(browser);
   await sessions(browser,browserPage);
   await textPositions(browser,browserPage);
   await textRoundtrip(browser,browserPage);
