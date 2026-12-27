@@ -231,6 +231,9 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
       if (layout === 'equations' && (peek() === '[' || peek() === '*')) {
         error('Неоднозначный перенос строки. Заключите начало следующей строки в группу или уберите параметр переноса.');
       }
+      // Начало строки может быть параметром переноса. Смотрим на исходный
+      // знак, чтобы сохранить привязку для явной скобки \lbrack.
+      if (trace && layout === 'matrix' && ['[', '*'].includes(input[token()?.start])) opaqueEnd = input.length;
     }
     return matrix(rows, warn, layout);
   }

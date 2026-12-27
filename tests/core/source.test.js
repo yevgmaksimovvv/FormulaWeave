@@ -116,8 +116,8 @@ test('неизвестные фрагменты, метки и неполные 
   }
 });
 
-function checkOpaque(fragment) {
-  const source = '\\label{first}𝑥^2+' + fragment;
+function checkOpaque(fragment, before = '\\label{first}𝑥^2+') {
+  const source = before + fragment;
   const parsed = parseFormula(source, 'latex');
   const snapshot = parseLatexSource(source);
   assert.deepEqual(snapshot.tree, parsed.tree);
@@ -135,7 +135,7 @@ function checkOpaque(fragment) {
     for (const node of hidden) assert.equal(snapshot.rangeOf(node.sup, unit), null, fragment);
     const target = snapshot.rangeOf(valid.sup, unit);
     const edit = snapshot.replaceExponent(target, '2', '3');
-    assert.equal(edit.snapshot.source, '\\label{first}𝑥^3+' + fragment);
+    assert.equal(edit.snapshot.source, before.replace('^2', '^3') + fragment);
     assert.equal(edit.undo(edit.snapshot).snapshot.source, source);
   }
 }
@@ -148,6 +148,22 @@ test('определения, неизвестные аргументы и ок�
     '\\begin{verbatim}\r\nx^2\r\n\\end{verbatim}',
     '\\begin{custom}x^2+\\begin{equation}z^2\\end{equation}\\end{custom}',
   ]) checkOpaque(fragment);
+});
+
+test('неоднозначный перенос матрицы ограничивает привязку, обычная строка остаётся доступной', () => {
+  const first = '\\begin{matrix}x^2\\\\';
+  const end = '\\end{matrix}';
+  for (const row of ['[y^2]z^2', '*y^2+z^2', '* [y^2]z^2', '% строка\r\n [y^2]z^2']) {
+    checkOpaque(row + end, first);
+  }
+  for (const row of ['y^2', '{[y^2]}', '\\lbrack y^2\\rbrack']) {
+    const snapshot = parseLatexSource(first + row + end);
+    const cell = snapshot.tree.rows[1][0];
+    const power = cell.type === 'fence' ? cell.body : cell;
+    const target = snapshot.rangeOf(power.sup, 'utf8');
+    const edit = snapshot.replaceExponent(target, '2', '3');
+    assert.equal(edit.snapshot.source, first + row.replace('^2', '^3') + end);
+  }
 });
 
 test('после удаления комментариев склеенное имя команды не подтверждает диапазоны', () => {
