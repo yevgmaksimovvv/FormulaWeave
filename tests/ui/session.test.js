@@ -233,3 +233,24 @@ test('При смене документа привязка требует пр�
   assert.ok(session.redo());
   assert.equal(session.current.draft.context,'B');
 });
+
+test('Одна отмена доступна даже при замене текста, превышающего лимит истории',()=>{
+  const text = 'x'.repeat(800001);
+  for (const replace of [
+    session => session.recover({source:'x+1',format:'latex',variant:null,color:null}),
+    session => session.setDraft('x+1','latex',{context:null}),
+  ]) {
+    const session = createSession();
+    session.edit('before');
+    session.edit(text);
+    assert.equal(session.current.draft.ready,false);
+    assert.equal(session.current.draft.source,text);
+    replace(session);
+    assert.equal(session.current.draft.source,'x+1');
+    assert.equal(session.undo(),true);
+    assert.equal(session.current.draft.source,text);
+    assert.equal(session.canUndo,false);
+    assert.equal(session.redo(),true);
+    assert.equal(session.current.draft.source,'x+1');
+  }
+});

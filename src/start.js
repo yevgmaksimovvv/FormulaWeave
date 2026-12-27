@@ -1,3 +1,4 @@
+import { installHistory } from './ui/history.js';
 import { installRecovery } from './ui/recovery.js';
 import { createEditor } from './ui/editor.js';
 import { installClipboard } from './clipboard/index.js';
@@ -12,10 +13,11 @@ export function startEditor({ installWord, installWordTools } = {}) {
   const word = installWord?.(editor);
   // A file opened from the Windows shortcut also runs without a Word host.
   document.getElementById('word-guide').hidden = Boolean(word);
-  attachDocx(editor);
+  const chooseDocx = attachDocx(editor, name => history.remember('docx', name));
   installLibrary(editor);
   if (word) installWordTools(editor, word);
-  installFormulaFiles(editor);
-  installRecovery(editor, word);
+  const chooseFormula = installFormulaFiles(editor, name => history.remember('formula', name));
+  const recovery = installRecovery(editor, word);
+  const history = installHistory(editor, recovery, { docx:chooseDocx, formula:chooseFormula });
   return editor;
 }

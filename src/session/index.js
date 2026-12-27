@@ -41,7 +41,9 @@ export function createSession() {
     for (let i=past.length-1; i>=0; i--) {
       chars += past[i].draft.source.length;
       if (past.length-i > 160 || chars > 800000) {
-        past.splice(0,i+1);
+        // A single invalid paste can itself exceed the aggregate budget.
+        // Keep one undo for a confirmed replacement, never the older entries.
+        past.splice(0,Math.min(i+1,past.length-1));
         break;
       }
     }
