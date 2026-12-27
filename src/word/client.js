@@ -1,8 +1,8 @@
+import { createDocumentAdapter } from '../hosts/adapter.js';
 import { checkWordInsert, inspectWordSelection, ommlTooLong, wordMatch } from './verify.js';
 import { wordReadback } from '../core/result.js';
 import { limits } from '../core/tree.js';
 import { parseFormula } from '../core/index.js';
-import { isRecord } from '../contracts/input.js';
 
 const entry = 'https://formulaweave.invalid/index.html';
 const unavailable = 'Связь с Word доступна только в установленной надстройке.';
@@ -10,7 +10,6 @@ const refresh = 'Заново получите выделение из Word.';
 const unknown = 'Не удалось подтвердить вставку. Сначала проверьте документ и историю отмены Word. ' +
   'Нажмите Ctrl+Z в Word, только если верхняя команда в списке — эта правка FormulaWeave.';
 const controlCodes = /[\u0000-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
-let nextId = 0;
 
 // В действующем протоколе WordSession и WordRecord передают текст без
 // кода ошибки. До перехода на коды принимаем только известные сообщения.
@@ -68,14 +67,11 @@ export function inspectEquation(omml) {
   return warnings;
 }
 
-// Действующая надстройка не передаёт версию. Версия 1 сообщения
-// с исходником не устанавливает совместимость с командами Word.
 function decode(message, writing) {
   const { kind, token, omml, text, reason, error } = message;
   const invalid = () => { throw new Error(writing ? unknown : 'Word вернул некорректное выделение. ' + refresh); };
-  if (!isRecord(message) || 'version' in message) invalid();
   if (message.ok === false && errors.has(error)) throw new Error(error);
-  const fields = ['id', 'ok', 'token', 'kind'];
+  const fields = ['ok', 'token', 'kind'];
   if (kind === 'equation') fields.push('omml');
   if (kind === 'text') fields.push('text');
   if (kind === 'unsupported') fields.push('reason');
@@ -105,134 +101,50 @@ function decode(message, writing) {
   }
 }
 
-// A selection token stays inside this closure. The editor sees a local revision
-// and must provide it on insert so a stale click cannot use a later selection.
-export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, onState = () => {} } = {}) {
-  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 120000) {
-    throw new Error('Время ожидания Word должно быть от 1 до 120000 мс.');
+function encodeWrite(options, state) {
+  if (Object.keys(options).some(key => !['revision', 'omml', 'replaceText', 'confirmWarnings'].includes(key))) {
+    throw Error(refresh);
   }
-  let revision = 0;
-  let token = null;
-  let pending = null;
-  let state = Object.freeze({ status: webview ? 'idle' : 'unavailable', kind: null, revision,
-    message: webview ? '' : unavailable });
-
-  function publish(status, kind, message = '') {
-    state = Object.freeze({ status, kind, revision, message });
-    try { onState(state); return true; }
-    catch { return false; }
+  const { omml, replaceText = false } = options;
+  if (state.status === 'review' && options.confirmWarnings !== true) {
+    throw Error('Проверьте предупреждения и подтвердите замену формулы.');
   }
+  if (typeof omml !== 'string' || !omml.trim()) throw Error('Для вставки нужна непустая формула OMML.');
+  if (state.kind === 'text' && replaceText !== true) throw Error('Подтвердите замену выделенного текста.');
+  checkWordInsert(omml);
+  return { omml, ...(state.kind === 'text' ? { replaceText: true } : {}) };
+}
 
-  function fail(error) {
-    const current = pending;
-    if (!current) return;
-    pending = null;
-    clearTimeout(current.timer);
-    token = null;
-    current.reject(error);
-    publish('error', null, error.message);
+function readWord(body, write) {
+  const result = decode(body, !!write);
+  if (write) {
+    const match = wordMatch(write.omml, result.omml);
+    if (!match) throw Error(unknown);
+    result.outcome = wordReadback(match);
+    if (match === 'asterisk') result.normalizedAsterisk = true;
   }
+  return result;
+}
 
-  function invalidate() {
-    if (state.status === 'closed') return;
-    revision++;
-    token = null;
-    if (pending) fail(new Error(pending.writing ? unknown : refresh));
-    else publish('idle', null, refresh);
-  }
-
-  function receive({ data }) {
-    if (data?.action === 'tools.invalidated' && data.id == null) return invalidate();
-    if (!pending || !data || data.id !== pending.id) return;
-    let result;
-    try {
-      result = decode(data, pending.writing);
-      if (pending.writing) {
-        const match = wordMatch(pending.omml, result.omml);
-        if (!match) throw new Error(unknown);
-        // Только ответ на текущую запись после сверки OMML. Повторную
-        // правку после сохранения и открытия этот запрос не проверяет.
-        result.outcome = wordReadback(match);
-        if (match === 'asterisk') result.normalizedAsterisk = true;
-      }
-    } catch (error) {
-      fail(error);
-      return;
-    }
-    const current = pending;
-    pending = null;
-    clearTimeout(current.timer);
-    token = result.kind === 'unsupported' ? null : data.token;
-    revision++;
-    current.resolve(Object.freeze({ ...result, revision }));
-    const status = token ? result.warnings?.length ? 'review' : 'ready' : 'unsupported';
-    publish(status, result.kind, result.reason);
-  }
-
-  function checkIdle() {
-    if (!webview || state.status === 'closed') throw new Error(unavailable);
-    if (pending) throw new Error('Дождитесь ответа Word.');
-  }
-
-  function request(payload) {
-    const id = 'formulaweave.word.' + (++nextId);
-    const writing = payload.action === 'insert';
-    token = null;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (pending?.id === id) fail(new Error(writing ? unknown + ' ' + refresh : 'Word не ответил вовремя. ' + refresh));
-      }, timeoutMs);
-      pending = { id, writing, omml: payload.omml, resolve, reject, timer };
-      if (!publish(writing ? 'inserting' : 'reading', null)) {
-        if (pending?.id === id) fail(new Error('Не удалось показать состояние Word. Команда не отправлена.'));
-        return;
-      }
-      if (pending?.id !== id) return;
-      try {
-        webview.postMessage({ id, ...payload });
-      } catch {
-        if (pending?.id === id) fail(new Error(writing ? unknown : 'Не удалось связаться с Word. ' + refresh));
-      }
-    });
-  }
-
-  async function selection(options = {}) {
-    checkIdle();
-    if (!isRecord(options) || Object.keys(options).some(key => key !== 'explicit')) throw Error(refresh);
-    const { explicit = false } = options;
-    return request({ action: 'selection', ...(explicit === true ? { refresh: true } : {}) });
-  }
-
-  async function insert(options = {}) {
-    checkIdle();
-    if (!isRecord(options) || Object.keys(options).some(key => !['revision', 'omml', 'replaceText', 'confirmWarnings'].includes(key))) {
-      throw Error(refresh);
-    }
-    const { revision: target, omml, replaceText = false } = options;
-    if (!token || target !== revision || !['ready', 'review'].includes(state.status)) throw new Error(refresh);
-    if (state.status === 'review' && options.confirmWarnings !== true) {
-      throw new Error('Проверьте предупреждения и подтвердите замену формулы.');
-    }
-    if (typeof omml !== 'string' || !omml.trim()) {
-      throw new Error('Для вставки нужна непустая формула OMML.');
-    }
-    if (state.kind === 'text' && replaceText !== true) throw new Error('Подтвердите замену выделенного текста.');
-    checkWordInsert(omml);
-    return request({ action: 'insert', token, omml, ...(state.kind === 'text' ? { replaceText: true } : {}) });
-  }
-
-  function dispose() {
-    if (state.status === 'closed') return;
-    webview?.removeEventListener('message', receive);
-    if (pending) {
-      clearTimeout(pending.timer);
-      pending.reject(new Error(pending.writing ? unknown : 'Подключение к Word закрыто.'));
-      pending = null;
-    }
-    token = null;
-    publish('closed', null);
-  }
-
-  webview?.addEventListener('message', receive);
-  return Object.freeze({ selection, insert, invalidate, dispose, get state() { return state; } });
+// Сохраняем прежние вызовы редактора. Вид команды определяет только
+// подтверждённая цель. Автоматического перехода на старый мост нет.
+export function createWordClient({ webview = wordWebView(), timeoutMs, onState } = {}) {
+  const adapter = createDocumentAdapter({
+    host: 'word', channel: webview, timeoutMs, onState, encodeWrite, decode: readWord,
+    invalidated: data => data?.action === 'tools.invalidated' && data.id == null,
+    messages: {
+      refresh, unavailable, unknown, invalid: 'Word вернул некорректное выделение. ' + refresh,
+      busy: 'Дождитесь ответа Word.', closed: 'Подключение к Word закрыто.',
+      offline: 'Не удалось связаться с Word. ' + refresh, timeout: 'Word не ответил вовремя. ' + refresh,
+      render: 'Не удалось показать состояние Word. Команда не отправлена.',
+    },
+  });
+  return Object.freeze({
+    get capabilities() { return adapter.capabilities; },
+    execute: adapter.execute,
+    selection: options => adapter.execute('read', options),
+    insert: options => adapter.execute(adapter.state.kind === 'caret' ? 'insert' : 'replace', options),
+    invalidate: adapter.invalidate, dispose: adapter.dispose,
+    get state() { return adapter.state; },
+  });
 }

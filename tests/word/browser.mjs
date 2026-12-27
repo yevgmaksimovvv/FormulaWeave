@@ -68,7 +68,11 @@ async function check(browser, width, height, fromCaret = false) {
       const request = await page.evaluate(({ n, result }) => {
         const channel = window.chrome.webview;
         const message = channel.requests[n];
-        channel.dispatchEvent(new MessageEvent('message', { data: { id: message.id, ...result } }));
+        const { id, action, token } = message;
+        const data = { version: 1, id, action, windowId: 'w1', documentId: 'd1',
+          ...(token ? { previousToken: token } : {}), ...result };
+        if (!result.ok) delete data.token;
+        channel.dispatchEvent(new MessageEvent('message', { data }));
         return message;
       }, { n: index, result: { ok: true, token: 'test-' + (++index), ...fields } });
       assert.equal(request.action, action);
@@ -99,12 +103,12 @@ async function check(browser, width, height, fromCaret = false) {
       assert.equal(await source.inputValue(), 'x');
       await source.fill('z');
       await apply.click();
-      const request = await reply('insert', { kind: 'equation', omml: omml('z') });
+      const request = await reply('replace', { kind: 'equation', omml: omml('z') });
       assert.equal(request.omml, omml('z'));
       assert.equal(request.token, 'test-2');
       await source.fill('w');
       await apply.click();
-      await reply('insert', { kind: 'equation', omml: omml('z') });
+      await reply('replace', { kind: 'equation', omml: omml('z') });
       assert.ok(await apply.isDisabled());
       assert.equal(await source.inputValue(), 'w');
       assert.match(await notice.innerText(), /проверьте документ/);
@@ -140,7 +144,7 @@ async function check(browser, width, height, fromCaret = false) {
       assert.equal(await apply.innerText(), 'Подтвердить замену');
       await apply.click();
       const filled = omml(stacked.replace('w', 'h'));
-      const repaired = await reply('insert', { kind: 'equation', omml: filled });
+      const repaired = await reply('replace', { kind: 'equation', omml: filled });
       assert.equal(repaired.omml, filled);
       assert.match(repaired.omml, /<m:sub><m:eqArr>.*<\/m:e><m:e>.*<\/m:eqArr><\/m:sub>/);
 
@@ -159,7 +163,7 @@ async function check(browser, width, height, fromCaret = false) {
     }
 
     const first = await reply('selection', { kind: 'equation', omml: omml(original) });
-    assert.deepEqual(Object.keys(first).sort(), ['action', 'id']);
+    assert.deepEqual(Object.keys(first).sort(), ['action', 'id', 'version']);
     assert.equal(await source.inputValue(), original);
     assert.equal(await apply.innerText(), 'Заменить формулу');
     assert.ok(await apply.isEnabled());
@@ -178,7 +182,7 @@ async function check(browser, width, height, fromCaret = false) {
     await source.fill(edited);
     await apply.click();
     assert.ok(await apply.isDisabled());
-    const edit = await reply('insert', { kind: 'equation', omml: omml(edited) });
+    const edit = await reply('replace', { kind: 'equation', omml: omml(edited) });
     assert.equal(edit.omml, omml(edited));
     assert.equal(edit.token, 'test-1');
     assert.equal(edit.replaceText, undefined);
@@ -202,7 +206,7 @@ async function check(browser, width, height, fromCaret = false) {
     assert.equal(await apply.innerText(), 'Заменить текст');
     await apply.click();
     await apply.click();
-    const text = await reply('insert', { ok: false, error: 'Документ или выделение изменилось.' });
+    const text = await reply('replace', { ok: false, error: 'Документ или выделение изменилось.' });
     assert.equal(text.replaceText, true);
     assert.equal(text.omml, omml('r'));
     assert.ok(await apply.isDisabled());

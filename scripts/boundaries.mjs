@@ -13,11 +13,12 @@ const allowed = {
   storage: ['contracts', 'library'],
   io: ['contracts', 'files', 'docx'],
   clipboard: ['contracts', 'core'],
-  word: ['contracts', 'core'],
+  hosts: ['contracts', 'core'],
+  word: ['contracts', 'core', 'hosts'],
   exchange: ['contracts', 'core', 'clipboard'],
   ui: ['contracts', 'core', 'session', 'files', 'io', 'docx', 'library', 'storage'],
   wordPanel: ['contracts', 'ui', 'word', 'docx'],
-  app: ['ui', 'clipboard'],
+  app: ['ui', 'clipboard', 'hosts'],
   wordApp: ['app', 'word', 'wordPanel'],
 };
 

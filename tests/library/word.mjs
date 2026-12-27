@@ -9,7 +9,8 @@ export function installHost() {
   channel.postMessage = message => {
     channel.calls.push(structuredClone(message));
     const reply = message.action === 'selection' ? {kind:'caret'} : {kind:'equation', omml:message.omml};
-    const data = {id:message.id, ok:true, token:'test-token-' + channel.calls.length, ...reply};
+    const data = {version:1, id:message.id, action:message.action, windowId:'w1', documentId:'d1',
+      ...(message.token ? {previousToken:message.token} : {}), ok:true, token:'test-token-' + channel.calls.length, ...reply};
     queueMicrotask(() => channel.dispatchEvent(new MessageEvent('message', {data})));
   };
   window.chrome ??= {};

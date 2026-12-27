@@ -300,6 +300,7 @@ namespace FormulaWeave.Word
             if (!Object.ReferenceEquals(owner, sender) || source != Page || activeSource != Page || busy)
                 return json.Serialize(new { id = "", ok = false, error = BatchRules.WrongWindow });
             string id = "";
+            bool toolsCommand = false;
             busy = true;
             invocation = ++generation;
             try
@@ -307,8 +308,15 @@ namespace FormulaWeave.Word
                 BatchRules.Require(message != null && message.Length <= 2 * 1024 * 1024, BatchRules.Invalid);
                 var request = json.DeserializeObject(message) as Dictionary<string, object>;
                 BatchRules.Require(request != null, BatchRules.Invalid);
+                // Route the editor envelope before reading its possibly malformed
+                // action. Only Bridge can reject it with the original id and revoke
+                // the selection. A tools.* action cannot override that envelope.
+                object key;
+                if (request.ContainsKey("version") || (request.TryGetValue("id", out key) && key is string &&
+                    ((string)key).StartsWith(Bridge.IdPrefix, StringComparison.Ordinal))) return null;
                 string action = StringField(request, "action");
                 if (!action.StartsWith("tools.", StringComparison.Ordinal)) return null;
+                toolsCommand = true;
                 id = StringField(request, "id");
                 BatchRules.Require(message.Length <= 16384, BatchRules.Invalid);
                 // Only an explicit refresh may switch this visible editor to
@@ -334,6 +342,8 @@ namespace FormulaWeave.Word
                 if (Diagnostics && !(error is ToolError)) Console.Error.WriteLine(error.GetType().Name + " " + error.StackTrace);
 #endif
                 Reset();
+                // Unparseable messages cannot be attributed to either channel.
+                if (!toolsCommand) invalidateEditor();
                 return json.Serialize(new {
                     id = id, ok = false, error = error is ToolError ? error.Message :
                         "Не удалось сверить диапазоны Word. Обновите список или откройте копию DOCX."
