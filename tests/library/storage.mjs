@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
 import {freshProfile, run} from './driver.mjs';
 import {encodeLibrary} from '../../src/library/catalog.js';
@@ -19,7 +20,7 @@ const fixture = await build({
   }}],
   stdin:{resolveDir:process.cwd(), contents:`
     import {createStore as legacy} from 'release';
-    import {createStore} from './src/library/storage.js';
+    import {createStore, Conflict} from './src/library/storage.js';
     import {createFormatting} from './src/library/format.js';
     import {createSession} from './src/ui/session.js';
     import {makeDraft} from './src/ui/model.js';
@@ -27,7 +28,7 @@ const fixture = await build({
     const session = createSession();
     const format = createFormatting(session, makeDraft);
     window.testStorage = {
-      session, format, openDocumentScope,
+      session, format, openDocumentScope, Conflict,
       async open(old = false) {
         const store = (old ? legacy : createStore)(format.read);
         await store.load();
@@ -286,7 +287,7 @@ await freshProfile(async profile => {
     await assert.rejects(page.evaluate(() => stale.clear()), /изменился/);
     await page.evaluate(async id => (await left.draft(id)).clear(), a);
     await assert.rejects(page.evaluate(draft => stale.save(draft), draft), /изменился/);
-    assert.deepEqual(await records(page), {});
+    assert.equal(await page.evaluate(async id => (await left.draft(id)).value, a), null);
     await page.evaluate(async ([id, draft]) => (await left.draft(id)).save(draft), [a, draft]);
     const [[key, text]] = Object.entries(await records(page));
     for (const value of [text.replace('frac', 'sqrt'), JSON.stringify({...JSON.parse(text), context:'word.old'})]) {
@@ -297,3 +298,50 @@ await freshProfile(async profile => {
   }, {init});
 });
 console.log('Черновик переживает перезапуск, разделён по профилям, документам и окнам, без права записи в Word OK');
+
+await freshProfile(profile => run(profile, async ({page}, open) => {
+  const peer = (await open()).page;
+  await page.evaluate(scopes);
+  await peer.evaluate(scopes);
+  await page.evaluate(async ([a, b]) => {
+    window.otherWindow = await left.draft(b);
+    window.otherDocument = await right.draft(a);
+  }, [a, b]);
+  // Start with a missing key, repeat with an already cleared revision.
+  let previous;
+  for (let cycle = 0; cycle < 2; cycle++) {
+    assert.equal(await page.evaluate(async id => {
+      window.first = await left.draft(id);
+      return first.value;
+    }, a), null);
+    await peer.evaluate(async ([id, draft]) => {
+      await (await left.draft(id)).save(draft);
+      await (await left.draft(id)).clear();
+    }, [a, draft]);
+    assert.equal(await page.evaluate(async draft => {
+      try { await first.save(draft); }
+      catch (error) { return error instanceof testStorage.Conflict; }
+      return false;
+    }, draft), true);
+    assert.equal(await peer.evaluate(async id => (await left.draft(id)).value, a), null);
+    const rows = Object.entries(await records(peer));
+    assert.equal(rows.length, 1);
+    const [[key, text]] = rows;
+    assert.match(key, /^draft:[0-9a-f]{64}$/u);
+    const {revision} = JSON.parse(text);
+    assert.match(revision, /^[0-9a-f-]{36}$/u);
+    assert.notEqual(revision, previous);
+    previous = revision;
+    const data = {version:1, revision, value:null};
+    const checksum = createHash('sha256').update(JSON.stringify({key, data})).digest('hex');
+    assert.deepEqual(JSON.parse(text), {...data, checksum});
+  }
+  await page.evaluate(async draft => {
+    await otherWindow.save(draft);
+    await otherDocument.save(draft);
+  }, draft);
+  assert.deepEqual(await peer.evaluate(async ([a, b]) => [
+    (await left.draft(a)).value, (await left.draft(b)).value, (await right.draft(a)).value,
+  ], [a, b]), [null, draft, draft]);
+}, {init}));
+console.log('Два окна не могут вернуть удалённый черновик через прежний пустой снимок OK');

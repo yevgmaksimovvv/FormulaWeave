@@ -27,7 +27,7 @@ function detached(value) {
   return Object.freeze({source, format, variant:face ?? null, color});
 }
 
-/** @param {string} key @param {string} revision @param {Draft} value */
+/** @param {string} key @param {string} revision @param {Draft | null} value */
 async function encode(key, revision, value) {
   const data = {version:1, revision, value};
   return JSON.stringify({...data, checksum:await digest({key, data})});
@@ -41,37 +41,35 @@ async function decode(key, text) {
   catch { throw new InvalidRecord(); }
   if (data?.version !== 1) throw new InvalidRecord();
   checkId(data.revision);
-  const value = detached(data.value);
+  const value = data.value === null ? null : detached(data.value);
   if (await encode(key, data.revision, value) !== text) throw new InvalidRecord();
   return value;
 }
 
-// No automatic writes. A successful load returns the only handle that may
-// replace or remove that exact revision. An old handle cannot revive a deletion.
+// Compare the entire record, including the revision of an empty slot.
+// Deleting the key would let an old reader mistake a cleared slot for a new one.
 /** @param {string} key @param {AbortSignal} signal */
 async function load(key, signal) {
   signal.throwIfAborted();
   const [before] = await access([key]);
   const value = before === undefined ? null : await decode(key, before);
   signal.throwIfAborted();
-  let used = false;
 
-  /** @param {string} [next] */
-  async function change(next) {
+  /** @param {Draft | null} value */
+  async function change(value) {
+    const next = await encode(key, crypto.randomUUID(), value);
     await access([key], ([current], table) => {
       signal.throwIfAborted();
-      if (used || current !== before) throw new Conflict('Черновик изменился. Откройте его заново.');
-      if (next === undefined) table.delete(key);
-      else table.put(next, key);
+      if (current !== before) throw new Conflict('Черновик изменился. Откройте его заново.');
+      table.put(next, key);
     });
-    used = true;
   }
 
   return Object.freeze({
     value,
     /** @param {Draft} draft */
-    async save(draft) { await change(await encode(key, crypto.randomUUID(), detached(draft))); },
-    clear:() => change(),
+    async save(draft) { await change(detached(draft)); },
+    clear:() => change(null),
   });
 }
 
