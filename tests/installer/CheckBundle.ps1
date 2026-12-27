@@ -60,27 +60,36 @@ foreach ($item in $manifest.files.GetEnumerator()) {
     if (($item.Value + [char] 9 + $item.Key) -cnotin $lines) { throw "Нет записи $($item.Key)." }
 }
 
-function Test-Archive([IO.Stream] $Stream, [string] $Prefix, [int] $Count) {
+function Test-Archive([IO.Stream] $Stream, [System.Collections.IDictionary] $Expected) {
     $zip = [IO.Compression.ZipArchive]::new($Stream, [IO.Compression.ZipArchiveMode]::Read)
     try {
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        if ($zip.Entries.Count -ne $Count) { throw 'Неверное количество файлов архива.' }
+        if ($zip.Entries.Count -ne $Expected.Count) { throw 'Неверное количество файлов архива.' }
         $remaining = 48MB
         foreach ($entry in $zip.Entries) {
-            $name = $Prefix + $entry.FullName
-            if (!$seen.Add($name) -or $name -cnotin $manifest.files.Keys -or
+            $name = $entry.FullName
+            if (!$seen.Add($name) -or $name -cnotin $Expected.Keys -or
                 $entry.Length -lt 1 -or $entry.Length -gt $remaining) { throw "Недопустимая запись $name." }
             $remaining -= $entry.Length
             $inputStream = $entry.Open()
             try { $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputStream)) }
             finally { $inputStream.Dispose() }
-            if ($digest -cne $manifest.files[$name]) { throw "Контрольная сумма $name не совпала." }
+            if ($digest -cne $Expected[$name]) { throw "Контрольная сумма $name не совпала." }
         }
     }
     finally { $zip.Dispose() }
 }
 
 $webCount = @($manifest.files.Keys | Where-Object { $_.StartsWith('web/') }).Count
-Test-Archive ([IO.MemoryStream]::new($embedded['Payload.zip'], $false)) '' $manifest.files.Count
-Test-Archive ([IO.File]::OpenRead((Join-Path $root $portable))) 'web/' $webCount
+if ($manifest.portableFiles.Count -ne $webCount -or
+    $manifest.portableFiles['app.js'] -eq $manifest.files['web/app.js']) { throw 'Проверьте версию ZIP.' }
+foreach ($item in $manifest.portableFiles.GetEnumerator()) {
+    $path = 'web/' + $item.Key
+    if ($path -cnotin $manifest.files.Keys -or
+        ($item.Key -cnotin 'app.js','app.css' -and $item.Value -cne $manifest.files[$path])) {
+        throw "Неверная запись ZIP $path."
+    }
+}
+Test-Archive ([IO.MemoryStream]::new($embedded['Payload.zip'], $false)) $manifest.files
+Test-Archive ([IO.File]::OpenRead((Join-Path $root $portable))) $manifest.portableFiles
 Write-Host "EXE $($manifest.files.Count)/$($manifest.files.Count), ZIP $webCount/$webCount, $Revision"

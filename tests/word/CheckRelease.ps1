@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $project = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..\..')).FullName
-$site = Join-Path $project 'dist'
+$site = Join-Path $project 'word\.cache\build\web'
 $word = Join-Path $project 'word'
 $cache = Join-Path $word '.cache\build'
 $Package = (Get-Item -LiteralPath $Package).FullName
@@ -85,12 +85,12 @@ $probe = Join-Path $testDir 'probe'
 [void](New-Item -ItemType Directory -Path $probe)
 $probeScript = Join-Path $probe 'word-exchange.js'
 $probeStamp = Join-Path $probe 'word-exchange.build.json'
-$probeApp = Join-Path $probe 'app.js'
-Copy-Item -LiteralPath (Join-Path $site 'index.html') -Destination $probe
-Copy-Item -LiteralPath (Join-Path $site 'app.js') -Destination $probe
+$probeWeb = Join-Path $probe 'web'
+$probeApp = Join-Path $probeWeb 'app.js'
+Copy-Item -LiteralPath $site -Destination $probeWeb -Recurse
 function Assert-WebBuildRejected([string] $Case) {
     try {
-        & (Join-Path $word 'Build.ps1') -WebRoot $probe -ExchangeScript $probeScript -CacheDir $CacheDir -Offline | Out-Null
+        & (Join-Path $word 'Build.ps1') -WebRoot $probeWeb -ExchangeScript $probeScript -CacheDir $CacheDir -Offline | Out-Null
     } catch {
         if (!$_.Exception.Message.Contains('npm run build')) { throw }
         return
@@ -102,15 +102,22 @@ Copy-Item -LiteralPath $manifest -Destination $probe
 Set-Content -LiteralPath $probeScript -Value 'void 0;' -Encoding UTF8
 Assert-WebBuildRejected 'подмена скрипта'
 Copy-Item -LiteralPath $worker -Destination $probeScript -Force
+& node (Join-Path $project 'scripts\check-build.mjs') $probeWeb $probeScript | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Проверка отклонила точную копию сборки.' }
 Set-Content -LiteralPath $probeApp -Value 'void 0;' -Encoding UTF8
 Assert-WebBuildRejected 'подмена редактора'
+Copy-Item -LiteralPath (Join-Path $project 'dist\app.js') -Destination $probeApp -Force
+Assert-WebBuildRejected 'подмена скриптом переносимой версии'
 Copy-Item -LiteralPath (Join-Path $site 'app.js') -Destination $probeApp -Force
+[IO.File]::Delete((Join-Path $probeWeb 'golos-cyrillic.woff2'))
+Assert-WebBuildRejected 'нет шрифта'
+Copy-Item -LiteralPath (Join-Path $site 'golos-cyrillic.woff2') -Destination $probeWeb
 foreach ($source in 'src/app.js','src/contracts/tree.ts','tsconfig.typecheck.json') {
     $receipt = Get-Content -LiteralPath $manifest -Encoding UTF8 -Raw | ConvertFrom-Json
     $receipt.sources.$source = '0' * 64
-    $receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $probeStamp -Encoding UTF8
+    $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $probeStamp -Encoding UTF8
     Assert-WebBuildRejected "изменился файл $source"
 }
 Set-Content -LiteralPath $probeStamp -Value '{"version":0}' -Encoding UTF8
 Assert-WebBuildRejected 'сборка не завершена'
-Write-Output "OK. Файлов редактора проверено — $($files.Count). Пройдены 7 проверок отказа."
+Write-Output "OK. Файлов редактора проверено — $($files.Count). Пройдены 9 проверок отказа."

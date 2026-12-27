@@ -76,6 +76,8 @@ test('неизвестный путь, вычисляемый импорт ил�
 
 test('положение панели рядом с моделью не разрешает импорт', () => {
   for (const [file, target] of [
+    ['src/app.js', 'src/word/index.js'],
+    ['src/start.js', 'src/word-tools/panel.js'],
     ['src/docx/edit.js', 'src/docx/panel.js'],
     ['src/files/model.js', 'src/files/index.js'],
     ['src/library/catalog.js', 'src/library/dialog.js'],
@@ -84,7 +86,7 @@ test('положение панели рядом с моделью не разр
     ['src/core/tree.js', 'src/ui/session.js'],
     ['src/contracts/tree.ts', 'src/core/tree.js'],
   ]) {
-    const path = '../' + target.slice(4);
+    const path = (file.slice(4).includes('/') ? '../' : './') + target.slice(4);
     assert.throws(() => check(sample("import '" + path + "'", file, target)), /запрещён импорт/);
   }
 });

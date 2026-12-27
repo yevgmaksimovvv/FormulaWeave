@@ -117,13 +117,11 @@ function Get-PayloadFiles([string] $Root, [System.Collections.IDictionary] $Pins
     $files
 }
 
-function Write-PackageZip([string] $Path, [System.Collections.IDictionary] $Files, [switch] $Browser) {
+function Write-PackageZip([string] $Path, [System.Collections.IDictionary] $Files) {
     $archive = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($name in ($Files.Keys | Sort-Object -CaseSensitive -Culture en-US)) {
-            if ($Browser -and !$name.StartsWith('web/')) { continue }
-            $relative = if ($Browser) { $name.Substring(4) } else { $name }
-            $item = $archive.CreateEntry($relative, [IO.Compression.CompressionLevel]::Optimal)
+            $item = $archive.CreateEntry($name, [IO.Compression.CompressionLevel]::Optimal)
             $item.LastWriteTime = [DateTimeOffset]::new(2000, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
             $stream = $item.Open()
             try { $stream.Write($Files[$name], 0, $Files[$name].Length) }
@@ -151,13 +149,27 @@ function New-FormulaBundle {
         [System.Collections.IDictionary] $Files,
         [string] $Output,
         [ValidatePattern('\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z')] [string] $Version,
-        [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $Revision
+        [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $Revision,
+        [System.Collections.IDictionary] $BrowserFiles
     )
 
     Assert-PlainPath $Output
     if (Test-Path -LiteralPath $Output) { throw 'Выберите новый выходной каталог.' }
     if (!$Files.Contains('web/licenses/fflate.txt') -or !$Files['web/licenses/fflate.txt'].Length) {
         throw 'Нет обязательного уведомления web/licenses/fflate.txt.'
+    }
+    $webNames = @($Files.Keys | Where-Object { $_.StartsWith('web/') })
+    if (!$BrowserFiles -or $webNames.Count -ne $BrowserFiles.Count) { throw 'Проверьте состав переносимой версии.' }
+    $browserHashes = [ordered] @{}
+    foreach ($name in $webNames) {
+        $relative = $name.Substring(4)
+        if ($relative -cnotin $BrowserFiles.Keys) { throw "Нет файла $relative." }
+        $digest = Get-BytesHash $BrowserFiles[$relative]
+        $same = $digest -ceq (Get-BytesHash $Files[$name])
+        if (($relative -ceq 'app.js' -and $same) -or ($relative -cnotin 'app.js','app.css' -and !$same)) {
+            throw "Проверьте версию $relative для ZIP."
+        }
+        $browserHashes.Add($relative, $digest)
     }
     $work = Join-Path $PSScriptRoot ('.local\' + [Guid]::NewGuid().ToString('N'))
     Assert-PlainPath $work
@@ -194,7 +206,7 @@ using System.Reflection;
         $catalogHash = (Get-FileHash -LiteralPath $list -Algorithm SHA256).Hash
         [IO.File]::AppendAllText($metadata, [Environment]::NewLine + '[assembly: AssemblyMetadata("Catalog","' + $catalogHash + '")]')
 
-        Write-PackageZip $portable $Files -Browser
+        Write-PackageZip $portable $BrowserFiles
         Write-PackageZip $payload $Files
         Invoke-SetupCompiler $setup ($parameters + @("/resource:$list,FormulaWeave.files", "/resource:$payload,Payload.zip"))
         $check = Start-Process -FilePath $setup -ArgumentList '--verify' -WindowStyle Hidden -Wait -PassThru
@@ -210,7 +222,8 @@ using System.Reflection;
             revision = $Revision
             signed = $false
             requirements = @('Windows 11 x64', 'Word x64', '.NET Framework 4.8', 'Microsoft Edge WebView2 Runtime')
-            portable = 'Распакуйте ZIP и откройте index.html в современном браузере. В ZIP входят файлы web/ без префикса.'
+            portable = 'Распакуйте ZIP и откройте index.html в современном браузере.'
+            portableFiles = $browserHashes
             limitations = @('Установка только для текущего пользователя.', 'Перед изменениями полностью закройте Word.',
                 'Установщик без подписи издателя. Сверьте SHA-256 с доверенным источником.',
                 'Профиль WebView2 и данные браузера сохраняются отдельно.')

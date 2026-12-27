@@ -115,7 +115,13 @@ finally { Pop-Location }
 
 # Freeze every web file before copying to Word. A mixed CSS, template,
 # license or script must not pass even if the primary JS hash still matches.
-$site = Join-Path $source 'dist'
+$site = Join-Path $source 'word\.cache\build\web'
+$portableSite = Join-Path $source 'dist'
+$browser = @{}
+foreach ($item in Get-ChildItem -LiteralPath $portableSite -Recurse -File -Force) {
+    $relative = [IO.Path]::GetRelativePath($portableSite, $item.FullName).Replace('\', '/')
+    $browser.Add($relative, (Get-FileHash -LiteralPath $item.FullName).Hash)
+}
 $web = @{}
 foreach ($item in Get-ChildItem -LiteralPath $site -Recurse -File -Force) {
     $relative = [IO.Path]::GetRelativePath($site, $item.FullName).Replace('\', '/')
@@ -147,6 +153,10 @@ if (@($manifest.files.Keys | Where-Object { $_.StartsWith('web/') }).Count -ne $
 }
 foreach ($item in $web.GetEnumerator()) {
     if ($manifest.files[$item.Key] -cne $item.Value) { throw "При упаковке изменился файл $($item.Key)." }
+}
+if ($manifest.portableFiles.Count -ne $browser.Count) { throw 'Изменился состав ZIP.' }
+foreach ($item in $browser.GetEnumerator()) {
+    if ($manifest.portableFiles[$item.Key] -cne $item.Value) { throw "При упаковке ZIP изменился файл $($item.Key)." }
 }
 foreach ($dependency in $package.dependencies.GetEnumerator()) {
     if ($manifest.components[$dependency.Key] -cne $dependency.Value) { throw "Проверьте версию $($dependency.Key) в манифесте." }

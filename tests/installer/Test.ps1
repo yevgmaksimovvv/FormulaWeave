@@ -109,7 +109,13 @@ Assert-Rejection { & $build @options } 'FormulaWeave.Word.dll'
 
 $files = Get-PayloadFiles $source $pins
 if ($files.Contains('Setup.ps1')) { throw 'Developer tool included in distribution.' }
-New-FormulaBundle $files $destination '0.1.0' $revision | Out-Null
+$browser = @{}
+foreach ($name in $files.Keys) {
+    if ($name.StartsWith('web/')) { $browser[$name.Substring(4)] = $files[$name] }
+}
+Assert-Rejection { New-FormulaBundle $files $destination '0.1.0' $revision $browser } 'app.js'
+$browser['app.js'] = [Text.Encoding]::UTF8.GetBytes('synthetic browser entry')
+New-FormulaBundle $files $destination '0.1.0' $revision $browser | Out-Null
 Assert-Rejection { New-FormulaBundle $files $destination '0.1.0' $revision } 'новый выходной каталог'
 $manifest = Get-Content -LiteralPath (Join-Path $destination 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
 if ($manifest.revision -cne $revision -or $manifest.files.Count -ne $files.Count -or $manifest.signed -or

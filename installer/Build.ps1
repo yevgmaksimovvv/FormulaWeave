@@ -43,4 +43,23 @@ if ($digest -cne 'C014431D2030C416E8FACEDE074A463C2609A9AE845BA7FB4C10CC12E0C908
     throw 'Изменился проверенный набор шрифтов Golos и KaTeX.'
 }
 Assert-ReleaseHost $files['FormulaWeave.Word.dll']
-New-FormulaBundle $files $OutDir $Version $Revision.ToLowerInvariant()
+# Freeze both variants against the same source receipt. Only take names
+# already checked by the payload allowlist. Never follow paths from JSON.
+$root = Split-Path -Parent $PSScriptRoot
+$site = Join-Path $root 'dist'
+Assert-PlainPath $site
+$json = & node (Join-Path $root 'scripts\check-build.mjs') (Join-Path $WordRoot 'web') 2>&1
+if ($LASTEXITCODE -ne 0) { throw "Соберите обе версии редактора командой npm run build. $json" }
+$web = ($json | ConvertFrom-Json -AsHashtable).files
+$browserFiles = [ordered] @{}
+foreach ($name in $files.Keys) {
+    if (!$name.StartsWith('web/')) { continue }
+    $relative = $name.Substring(4)
+    $data = [IO.File]::ReadAllBytes((Join-Path $site $relative))
+    if ((Get-BytesHash $data) -ne $web.browser[$relative] -or
+        (Get-BytesHash $files[$name]) -ne $web.word[$relative]) {
+        throw "Изменился файл редактора $relative."
+    }
+    $browserFiles.Add($relative, $data)
+}
+New-FormulaBundle $files $OutDir $Version $Revision.ToLowerInvariant() $browserFiles
