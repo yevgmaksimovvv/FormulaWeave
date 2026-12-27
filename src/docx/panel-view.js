@@ -50,7 +50,7 @@ export function createPanel(editor) {
         </div>
         <input type="file" id="dw-file" accept=".docx" hidden>
         <button id="dw-open">${glyph('folder')}Открыть DOCX</button>
-        <button id="dw-save" class="primary">${glyph('download')}Скачать копию</button>
+        <button id="dw-save" aria-describedby="dw-name dw-copy" class="primary">${glyph('download')}Сохранить копию DOCX</button>
       </div>
     </div>
     <div id="dw-progress" hidden>
@@ -122,7 +122,7 @@ export function createPanel(editor) {
         <section class="dw-results" aria-labelledby="dw-count">
           <div class="dw-summary">
             <h3 id="dw-count" aria-live="polite" aria-atomic="true"></h3>
-            <button id="dw-apply" class="primary"></button>
+            <button id="dw-apply" aria-describedby="dw-name dw-copy dw-hint" class="primary"></button>
             <button id="dw-continue" hidden>${glyph('reset')}К поиску</button>
           </div>
           <p id="dw-warning" class="dw-warning" role="status" hidden></p>

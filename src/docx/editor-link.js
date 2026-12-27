@@ -210,7 +210,8 @@ export function linkEditor(editor, { $, ask, current, fileVersion, command, onAp
       ask({
         heading: fragment ? 'Замена фрагмента' : 'Замена формулы',
         action: fragment ? 'Заменить фрагмент' : 'Заменить формулу',
-        content: [el('p', '', `${title(hit)} · ${position(hit)}`), compare, el('p', 'dw-context', hit.context)],
+        content: [el('p', '', $('name').textContent + ' · Копия №' + $('copy').dataset.number + ' · 1 формула'),
+          el('p', '', `${title(hit)} · ${position(hit)}`), compare, el('p', 'dw-context', hit.context)],
         warnings: notes,
         async accept() {
           const latest = editor.getDraft();

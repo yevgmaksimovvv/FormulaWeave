@@ -72,7 +72,7 @@ export function installToolbar(editor, format, saveDraft) {
   toggle.onclick = () => expand(box.hidden);
   expand(false);
 
-  const save = button('Сохранить', 'fw-save', 'bookmark');
+  const save = button('В библиотеку', 'fw-save', 'bookmark');
   save.setAttribute('aria-haspopup', 'dialog');
   save.title = 'Сохранить в библиотеке';
   save.onclick = saveDraft;

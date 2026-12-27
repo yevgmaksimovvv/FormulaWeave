@@ -31,7 +31,7 @@ function controls() {
   modes.setAttribute('role','group');
   modes.setAttribute('aria-label','Действие с файлом');
   const open = button('Открыть', '', 'upload');
-  const save = button('Сохранить', '', 'download');
+  const save = button('В файл', '', 'download');
   modes.append(open, save);
 
   const input = element('div', 'ff-input');
@@ -139,7 +139,7 @@ export function installFormulaFiles(editor) {
       ui.close.disabled = ui.cancel.disabled = !!pending?.committing;
       if (consent) consent.disabled = busy;
       ui.submit.disabled = busy || !record || !!consent && !consent.checked;
-      ui.submit.textContent = mode === 'open' ? 'Открыть в редакторе' : 'Сохранить ' + types[saving].suffix;
+      ui.submit.textContent = mode === 'open' ? 'Открыть в редакторе' : 'Сохранить файл';
       ui.submit.hidden = mode === 'open' && !selected;
       ui.output.setAttribute('aria-busy',String(busy));
     }
@@ -187,7 +187,7 @@ export function installFormulaFiles(editor) {
         const box = element('div', 'ff-expression');
         box.append(preview(data.tree));
         const source = element('div', 'ff-source');
-        const label = mode === 'open' ? 'Содержимое файла' : 'Запись в файле';
+        const label = mode === 'open' ? 'Содержимое файла' : '1 формула · ' + types[saving].suffix;
         const caption = element('div', 'ff-caption');
         caption.append(element('strong', '', label), element('span', '', 'UTF-8'));
         source.append(caption, textBox(label, data.text));

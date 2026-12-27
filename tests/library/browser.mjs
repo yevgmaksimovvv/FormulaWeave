@@ -1,3 +1,4 @@
+import './destinations.mjs';
 import assert from 'node:assert/strict';
 import {freshProfile, run} from './driver.mjs';
 import {appearanceChecks} from './appearance.mjs';
@@ -22,6 +23,8 @@ async function author(ui) {
   assert.equal(await page.evaluate(() => window.testEditor), undefined);
   assert.deepEqual(await ui.names(), []);
   assert.ok(await find('.fw-save').isDisabled());
+  assert.equal(await page.getByRole('button', { name: 'В библиотеку', exact: true })
+    .and(page.locator('.fw-save')).innerText(), 'В библиотеку');
   await find('#format').selectOption('latex');
   await set(source);
   await click('.fw-style-toggle');

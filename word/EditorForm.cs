@@ -193,6 +193,7 @@ namespace FormulaWeave.Word
                 };
                 bridge = new EditorBridge(application, core, document, wordWindow,
                     delegate { return active && CurrentPage(core); });
+                Text = bridge.Caption;
                 core.ProcessFailed += delegate { if (bridge != null) bridge.Dispose(); };
                 core.WebMessageReceived += Message;
                 core.Navigate(OfflineSite.Entry);
@@ -229,7 +230,11 @@ namespace FormulaWeave.Word
                 if (bridge == null || core == null || !Object.ReferenceEquals(sender, core) ||
                     e.Source != OfflineSite.Entry || !CurrentPage(core)) return;
                 string result = bridge.Dispatch(sender, e.Source, core.Source, e.WebMessageAsJson);
-                if (result != null && CurrentPage(core)) core.PostWebMessageAsJson(result);
+                if (result != null && CurrentPage(core))
+                {
+                    core.PostWebMessageAsJson(result);
+                    if (bridge != null && Text != bridge.Caption) Text = bridge.Caption;
+                }
             }
             // A close or a renderer failure can race with the Word call. Do not
             // retry the write or propagate a dead WebView exception into Office.

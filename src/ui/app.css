@@ -531,6 +531,7 @@ dialog header {gap:8px;margin-bottom:16px}
 #navigation {margin-inline:32px auto}
 #navigation button {color:var(--muted)}
 #navigation button[aria-current="page"] {color:var(--accent-strong);background:var(--tint)}
+#word-target {order:1;flex:1 0 100%;min-width:0;color:var(--muted);overflow-wrap:anywhere}
 #extensionActions button:not(.primary) {color:var(--accent-strong);background:var(--tint)}
 #extensionActions button.primary {min-height:46px;border-radius:11px}
 #editorPanel:has(#extensionActions:not([hidden])) .titlebar {flex-wrap:wrap}

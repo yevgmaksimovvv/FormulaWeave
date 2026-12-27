@@ -56,7 +56,7 @@ export async function wordAndLibrary(ui) {
   const before = await draft();
   await page.evaluate(() => {window.initialKey = window.testEditor.getDraftKey();});
   assert.equal(before.context, null);
-  assert.equal(await action.innerText(), 'Вставить в Word');
+  assert.equal(await action.innerText(), 'Применить в Word');
   assert.deepEqual(before.warnings, []);
   assert.equal((await calls()).length, 1);
   await action.click();

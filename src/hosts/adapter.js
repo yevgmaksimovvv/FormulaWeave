@@ -5,6 +5,17 @@ import { localAdapter } from './local.js';
 let nextId = 0;
 let nextRevision = 0;
 
+// Только подпись. Для команд по-прежнему используется полный проверенный адрес.
+function wordMark({ windowId, documentId }) {
+  const pattern = /^[a-f0-9]{32}\.([A-F0-9]{10})$/;
+  const mark = pattern.exec(windowId)?.[1];
+  if (mark && pattern.exec(documentId)?.[1] === mark) return mark;
+  // Прежние клиенты v1 передают непрозрачную пару без метки.
+  let value = 2166136261;
+  for (const c of windowId + '/' + documentId) value = Math.imul(value ^ c.charCodeAt(0), 16777619);
+  return (value >>> 0).toString(16).padStart(8, '0').toUpperCase();
+}
+
 // Состояние одного подключения. Только здесь хранятся адрес и одноразовый
 // токен. Редактор передаёт номер ревизии, общий счётчик разделяет клиентов.
 export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onState = () => {},
@@ -62,7 +73,7 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
     address = reply.address;
     token = result.kind === 'unsupported' ? null : reply.body.token;
     revision = ++nextRevision;
-    current.resolve(Object.freeze({ ...result, revision }));
+    current.resolve(Object.freeze({ ...result, revision, ...(host === 'word' ? { bindingMark: wordMark(address) } : {}) }));
     const status = token ? result.warnings?.length ? 'review' : 'ready' : 'unsupported';
     publish(status, result.kind, result.reason);
   }

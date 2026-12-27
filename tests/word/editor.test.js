@@ -99,7 +99,7 @@ test('Выход из редактора и возврат отзывают за
   await apply.click();
   assert.equal(webview.sent.length, 2);
   view.openPanel('editor');
-  assert.equal(apply.textContent, 'Заменить формулу');
+  assert.equal(apply.textContent, 'Применить в Word');
   await apply.click();
   assert.equal(apply.textContent, 'Подтвердить замену');
   assert.equal(webview.sent.length, 2);
@@ -169,7 +169,7 @@ test('После замены звёздочки Word показывает пр�
   assert.equal(editor.getDraft().source, source);
   assert.equal(editor.notices.at(-1).kind, 'warning');
   assert.match(editor.notices.at(-1).message, /∗ как \*/);
-  assert.equal(apply.textContent, 'Заменить формулу');
+  assert.equal(apply.textContent, 'Применить в Word');
   controller.dispose();
 });
 
@@ -253,7 +253,7 @@ test('в браузере команд нет, в Word при открытии �
   assert.equal(apply.disabled, true);
   editor.edit('x');
   assert.equal(apply.disabled, false);
-  assert.equal(apply.textContent, 'Вставить в Word');
+  assert.equal(apply.textContent, 'Применить в Word');
   editor.change({ ready: false, error: 'Ошибка' });
   assert.equal(apply.disabled, true);
   await apply.click();
@@ -270,7 +270,7 @@ test('выделенное уравнение сразу редактирует�
   await controller.ready;
   assert.equal(editor.getDraft().format, 'omml');
   assert.ok(editor.focused);
-  assert.equal(apply.textContent, 'Заменить формулу');
+  assert.equal(apply.textContent, 'Применить в Word');
   editor.edit('\\frac{z+3}{2}');
   const before = editor.getDraft();
   const first = apply.click();
@@ -321,11 +321,11 @@ test('выделенный текст открывается явно, подт�
   webview.select('text', { text: 'a+b' });
   await load;
   assert.equal(editor.getDraft().source, 'a+b');
-  assert.equal(apply.textContent, 'Заменить текст');
+  assert.equal(apply.textContent, 'Применить в Word');
   await apply.click();
   assert.equal(apply.textContent, 'Подтвердить замену');
   editor.edit('z');
-  assert.equal(apply.textContent, 'Заменить текст');
+  assert.equal(apply.textContent, 'Применить в Word');
   await apply.click();
   assert.equal(webview.sent.length, 2);
   const reload = read.click();
@@ -338,7 +338,7 @@ test('выделенный текст открывается явно, подт�
   assert.equal(webview.sent.at(-1).token, 'token.3');
   webview.select('equation', { omml: omml('c+d') });
   await write;
-  assert.equal(apply.textContent, 'Заменить формулу');
+  assert.equal(apply.textContent, 'Применить в Word');
   controller.dispose();
 });
 

@@ -110,7 +110,12 @@ test('одинаковые копии на ревизии 0 не принима�
   b.send('cancel', { planId: other.planId });
   assert.throws(() => b.send('confirm', { planId: other.planId }), /План/);
   assert.deepEqual(unzipSync(b.send('export').bytes), unzipSync(bytes));
-  assert.equal(a.send('confirm', { planId }).revision, 1);
+  const saved = a.send('confirm', { planId });
+  assert.equal(saved.revision, 1);
+  assert.equal(saved.changedFormulas, 1);
+  assert.deepEqual(unzipSync(b.send('export').bytes), unzipSync(bytes));
+  assert.equal(a.send('undo').changedFormulas, 0);
+  assert.equal(a.send('redo').changedFormulas, 1);
 });
 
 test('смена файла и новый поиск отзывают предыдущие страницы, цели и подтверждения', () => {
@@ -188,6 +193,7 @@ test('панель получает страницу, а предупрежде�
   assert.throws(() => send('prepare', edit(locked.id)), /поле/);
   const plan = send('prepare', { edits: all.targetIds.map(targetId => ({ targetId, text: 'z' })) });
   assert.equal(plan.total, summary.available);
+  assert.equal(plan.affectedFormulas, pageSize + 1);
   assert.match(plan.warnings.join(' '), /MathML/);
   assert.doesNotMatch(JSON.stringify({ opened, summary, all, plan }), /<m:|<w:|bytes|objects/);
   const first = send('page', { searchId, planId: plan.planId });
@@ -199,6 +205,7 @@ test('панель получает страницу, а предупрежде�
   const after = send('page', { searchId: next.results.searchId, page: 1 });
   assert.equal(after.changes[0].after.text, 'z+z');
   assert.equal(after.groups.length, 1);
+  assert.equal(next.changedFormulas, pageSize + 1);
   const saved = openDocx(send('export').bytes);
   assert.equal(saved.search({ symbol: 'z' }).length, plan.total);
   assert.equal(saved.search({ symbol: 'x' }).length, 1);
