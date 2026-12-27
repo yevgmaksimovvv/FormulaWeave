@@ -57,6 +57,7 @@ export function inspectTree(tree, supplied=false) {
   let advisory = '';
   const kinds = new Set();
   let cells = 0, count = 0, emptyCell = false, emptyLastLine = false, separateBody = false;
+  let fieldSign = false;
   function visit(node, followed=false, fence=null) {
     if (!node) return;
     count++;
@@ -72,6 +73,9 @@ export function inspectTree(tree, supplied=false) {
       else required(node.body,message);
     }
     switch (node.type) {
+      case 'symbol':
+        if (node.kind==='operator' && ['°','″'].includes(node.value)) fieldSign=true;
+        break;
       case 'row': {
         const last=node.children.findLastIndex(child=>!blank(child));
         node.children.forEach((child,i)=>visit(child,i<last));
@@ -120,7 +124,7 @@ export function inspectTree(tree, supplied=false) {
   }
   visit(tree);
   if (!missing.length && blank(tree)) missing.push('Введите выражение.');
-  return { missing, advisory, emptyCell, emptyLastLine, separateBody, kinds, cells, count, matrices };
+  return { missing, advisory, emptyCell, emptyLastLine, separateBody, fieldSign, kinds, cells, count, matrices };
 }
 
 export function emptyDraft(context = null) {
@@ -241,11 +245,11 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
       (parsed.format==='mathlive' || provided && ['auto','latex'].includes(parsed.format))) {
     source=mathLiveDraftSource(source,tree);
   }
-  // Keep the field's one-sided matrix spelling local to the renderer. As
-  // for omitted script braces and final gathered rows, show ordinary LaTeX.
+  // Show ordinary LaTeX for one-sided matrices, omitted script braces,
+  // final empty rows and field-only signs such as \degree and \doubleprime.
   const explicitCases = source.includes('\\left\\{') &&
     inspection.matrices.some(({left,right})=>left==='{' && right==='');
-  if (visual && (group || inspection.emptyLastLine || explicitCases || !slots && /[\^_]/.test(source))) {
+  if (visual && (group || inspection.emptyLastLine || explicitCases || !slots && (inspection.fieldSign || /[\^_]/.test(source)))) {
     const canonical=serializeFormula(tree,'latex');
     source=slots?restoreSlots(tree,canonical.text):canonical.text;
     if (!slots) extra.push(...canonical.warnings);

@@ -1,6 +1,6 @@
 import { defaultPosition, empty } from './tree.js';
 import {
-  checkDelimiter, delimiters, environments, functions, marks, reverse, signs, spaces, styles, withLimits,
+  checkDelimiter, delimiters, environments, functions, isBinaryMod, isPrime, marks, reverse, signs, spaces, styles, withLimits,
 } from './notation.js';
 
 const signNames = reverse(signs), markNames = reverse(marks), styleNames = reverse(styles);
@@ -22,12 +22,13 @@ const escapeText = value => value.replace(/[\\{}%$&_#^~]/g, c => {
 });
 const compound = node => node.type === 'symbol' && Array.from(node.value).length > 1;
 function join(parts) {
-  let word = false, output = '';
+  let word = false, output = '', binaryMod = false;
   for (const part of parts) {
     if (!part) continue;
-    if (word && /^[A-Za-z]/.test(part)) output += ' ';
+    if (binaryMod || word && /^[A-Za-z]/.test(part)) output += ' ';
     output += part;
     word = /\\[A-Za-z]+$/.test(part);
+    binaryMod = part === '\\bmod';
   }
   return output;
 }
@@ -39,6 +40,10 @@ function sign(value) {
 
 export function writeLatex(tree, warn, mathlive) {
   const braced = item => '{' + write(item) + '}';
+  function member(item, index) {
+    // XML может задавать отдельный символ штриха вместо верхнего индекса.
+    return index > 0 && item.type === 'symbol' && isPrime(item.value) ? braced(item) : write(item);
+  }
   function bound(item) {
     if (item.type === 'matrix' && item.layout === 'equations') {
       if (!mathlive) return '{\\substack{' + rowsOf(item) + '}}';
@@ -79,8 +84,12 @@ export function writeLatex(tree, warn, mathlive) {
   }
   function write(node) {
     switch (node.type) {
-      case 'row': return join(node.children.map(write));
+      case 'row': return join(node.children.map(member));
       case 'symbol': {
+        if (isBinaryMod(node)) return '\\bmod';
+        if (node.kind === 'identifier' && node.value === 'mod') return '{mod}';
+        if (node.value === '°') return mathlive ? '\\degree' : '°';
+        if (node.value === '″' && mathlive) return '\\doubleprime';
         if (node.kind === 'identifier' && functions.has(node.value)) return '\\' + node.value;
         if (/^[()[\]{}]$/.test(node.value)) warn('В LaTeX обычные скобки из текстового фрагмента могут стать группой.');
         return sign(node.value);
@@ -116,7 +125,10 @@ export function writeLatex(tree, warn, mathlive) {
         const position = defaultPosition(node.operator) === node.position ? '' : node.position === 'limits' ? '\\limits' : '\\nolimits';
         return join([operator + position + bounds(node), argument(node.body)]);
       }
-      case 'function': return join([functionName(node.name), argument(node.body)]);
+      case 'function': {
+        if (node.name.type === 'symbol' && node.name.value === 'mod') return '\\mod' + braced(node.body);
+        return join([functionName(node.name), argument(node.body)]);
+      }
       case 'fence': {
         const { body, left, right } = node;
         if (body.type === 'matrix' && body.layout === 'matrix') {
@@ -130,9 +142,9 @@ export function writeLatex(tree, warn, mathlive) {
         if (body.type === 'fraction' && body.bar === 'noBar' && left === '(' && right === ')') {
           return '\\binom' + braced(body.numerator) + braced(body.denominator);
         }
-        const inner = (body.type === 'row' ? body.children : [body]).map(item =>
+        const inner = (body.type === 'row' ? body.children : [body]).map((item, index) =>
           item.type === 'symbol' && item.kind === 'operator' && ['|', '∣', '‖'].includes(item.value)
-            ? '\\middle' + (item.value === '‖' ? '\\Vert' : '|') : write(item));
+            ? '\\middle' + (item.value === '‖' ? '\\Vert' : '|') : member(item, index));
         return join(['\\left' + delim(left), ...inner, '\\right' + delim(right)]);
       }
       case 'matrix': return matrix(node, node.layout === 'equations' ? 'gathered' : 'matrix');

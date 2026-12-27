@@ -29,6 +29,8 @@ export const functions = new Set([
   'lim', 'limsup', 'liminf', 'min', 'max', 'inf', 'sup', 'Pr', 'mod',
 ]);
 export const withLimits = new Set(['lim', 'limsup', 'liminf', 'max', 'min', 'inf', 'sup']);
+export const isBinaryMod = node => node?.type === 'symbol' && node.kind === 'operator' && node.value === 'mod';
+export const isPrime = value => value === "'" || value === '′' || value === '″';
 
 export const asciiSigns = new Map(Object.entries({
   '<=': '≤', '>=': '≥', '!=': '≠', '==': '=', '->': '→', '<-': '←',

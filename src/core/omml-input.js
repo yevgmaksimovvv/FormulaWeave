@@ -2,7 +2,7 @@ import {
   accent, empty, enclosure, fence, fn, fraction, matrix, nary, parseColor, root, row,
   script, style, symbol, text, variants,
 } from './tree.js';
-import { functions } from './notation.js';
+import { closing, functions, pairs } from './notation.js';
 import {
   checkAttributes, children, content, office, strictOffice, strictWord, word,
 } from './xml.js';
@@ -11,6 +11,19 @@ function splitRun(value, name) {
   if (name || functions.has(value)) return symbol(value, 'identifier');
   const tokens = value.match(/\p{Nd}+(?:\.\p{Nd}+)?|\s+|./gu) ?? [];
   return row(tokens.map(v => /^\s/u.test(v) ? text(v) : symbol(v)));
+}
+
+function operand(parts, index, step) {
+  let item = parts[index + step];
+  while (item?.type === 'text' && !item.value.trim()) {
+    index += step;
+    item = parts[index + step];
+  }
+  if (step === 1 && item?.type === 'symbol' && ['+', '−', '±'].includes(item.value)) item = parts[index + 2];
+  while (item?.type === 'style') item = item.body;
+  if (!item || item.type === 'text' || empty(item)) return false;
+  if (item.type !== 'symbol' || item.kind !== 'operator') return true;
+  return (step < 0 ? closing : pairs).has(item.value);
 }
 
 function variantOf(font, face, warn) {
@@ -38,6 +51,7 @@ const properties = new Map(Object.entries({
 
 export function readOMML(element, warn) {
   const ns = element.namespaceURI;
+  const uprightMod = new WeakSet();
   if (ns !== office && ns !== strictOffice) throw new Error('В OMML отсутствует или неверно задано пространство имён OfficeMath.');
   const w = ns === office ? word : strictWord;
   const is = (node, key, space = ns) => node.namespaceURI === space && node.localName === key;
@@ -107,13 +121,22 @@ export function readOMML(element, warn) {
     for (const item of children(wr)) {
       if (item.namespaceURI !== w || !['rFonts', 'color', 'b', 'i'].includes(item.localName)) unsupported(item);
     }
-    const joined = all(node, 't').map(part => {
+    const texts = all(node, 't');
+    const joined = texts.map(part => {
       checkAttributes(part, [], warn);
       return content(part);
     }).join('');
     if (variant === 'normal' && inName) variant = null;
     const body = normal ? text(joined) : splitRun(joined, inName);
-    return variant || color ? style(body, variant, color) : body;
+    const result = variant || color ? style(body, variant, color) : body;
+    if (!normal && !inName && joined === 'mod') {
+      if (texts.length === 1 && face === 'p' && variant === 'normal' && !flag(pr, 'lit')) {
+        uprightMod.add(result);
+      } else if (!variant) {
+        warn('Роль mod без начертания в OMML неоднозначна. Обозначение сохранено как имя.');
+      }
+    }
+    return result;
   }
   function sequence(node, inName = false) {
     checkAttributes(node, [], warn);
@@ -123,6 +146,19 @@ export function readOMML(element, warn) {
       const result = read(child, inName);
       if (result.type === 'row') parts.push(...result.children);
       else parts.push(result);
+    }
+    // У OMML нет отдельного признака роли у прямой надписи mod. Учитываем
+    // только самостоятельный математический фрагмент между операндами.
+    if (!inName) for (let i = 0; i < parts.length; i++) {
+      const current = parts[i];
+      if (!uprightMod.has(current)) continue;
+      if (!operand(parts, i, -1) || !operand(parts, i, 1)) {
+        warn('У прямого mod в OMML не найдены оба операнда. Обозначение оставлено именем.');
+        continue;
+      }
+      warn('Прямое mod между операндами в OMML прочитано как оператор. Проверьте, не было ли это именем.');
+      const sign = symbol('mod', 'operator');
+      parts[i] = current.color ? style(sign, null, current.color) : sign;
     }
     return row(parts);
   }

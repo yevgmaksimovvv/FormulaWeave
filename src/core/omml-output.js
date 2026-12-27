@@ -1,3 +1,4 @@
+import { isBinaryMod } from './notation.js';
 import { escapeXML, office, word } from './xml.js';
 
 const tag = (name, body) => `<m:${name}>${body}</m:${name}>`;
@@ -35,7 +36,11 @@ export function writeOMML(tree, warn) {
     const bounds = () => arg('sub', node.sub) + arg('sup', node.sup);
     switch (node.type) {
       case 'row': return node.children.map(child).join('');
-      case 'symbol': return run(node.value, false, face.name && !face.variant ? { ...face, variant: 'normal' } : face);
+      case 'symbol': {
+        if (isBinaryMod(node)) warn('В OMML оператор mod передан прямым шрифтом. Проверьте его роль и интервалы при переносе.');
+        const upright = (face.name || isBinaryMod(node)) && !face.variant;
+        return run(node.value, false, upright ? { ...face, variant: 'normal' } : face);
+      }
       case 'text':
         if (face.variant && !['normal', 'bold', 'italic', 'bold-italic'].includes(face.variant)) {
           warn('В текстовой вставке OMML не перенесено специальное начертание.');
