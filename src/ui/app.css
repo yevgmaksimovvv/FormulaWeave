@@ -127,10 +127,23 @@ h1 {font-size:clamp(25px,2.4vw,32px);font-weight:655;letter-spacing:-1.02px;line
 #tools {display:grid;grid-template-columns:1fr auto;align-items:center}
 .tool-actions {grid-row:1;grid-column:2;color:#485471;margin-right:calc(var(--edge) - 10px);display:flex;align-items:center;gap:4px}
 .tool-actions button:hover:enabled {color:var(--accent)}
-#palette {
+.palette-row {
   grid-column:1/-1;
-  padding:18px var(--edge) 20px;
+  min-width:0;
   border-block:1px solid var(--line);
+}
+#moreTemplates {
+  display:flex;
+  margin:0 auto 8px;
+  max-width:100%;
+  white-space:normal;
+  color:var(--accent-strong);
+  font-size:13px;
+  gap:4px;
+}
+#moreTemplates[aria-expanded=true] .menu {transform:rotate(180deg)}
+#palette {
+  padding:18px var(--edge) 20px;
   display:grid;
   grid-template-columns:repeat(10,minmax(0,1fr));
   gap:10px;
@@ -178,7 +191,7 @@ h1 {font-size:clamp(25px,2.4vw,32px);font-weight:655;letter-spacing:-1.02px;line
   mask-image:radial-gradient(ellipse 52% 74% at 50% 43%,transparent 23%,black 103%),linear-gradient(black 68%,transparent 94%);
   mask-composite:intersect;
 }
-.canvas:focus-within {box-shadow:inset 3px 0 var(--accent)}
+.stage:focus-within {outline:2px solid var(--focus);outline-offset:-4px;border-radius:12px}
 .stage {display:grid;align-items:center;justify-items:stretch;position:relative;min-width:0;padding:24px var(--edge) 8px}
 #field,.empty {grid-area:1/1}
 #field {min-width:0;width:100%;position:relative}
@@ -429,6 +442,24 @@ dialog header {gap:8px;margin-bottom:16px}
   .quick {padding-block:15px 18px}
   .source-line {margin-top:10px}
 }
+@media(min-width:311px) {
+  .palette-row.compact #palette {
+    grid-template-columns:repeat(4,minmax(0,1fr));
+  }
+}
+@media(min-width:541px) {
+  .palette-row.compact {
+    display:flex;
+    align-items:center;
+    padding-right:var(--edge);
+  }
+  .palette-row.compact #palette {flex:1;min-width:0}
+  .palette-row.compact #moreTemplates {margin:0}
+}
+@media(min-width:741px) {
+  .palette-row.compact #palette {padding-block:12px}
+  .palette-row.compact .tile {height:54px;flex-direction:row;gap:8px}
+}
 @media (forced-colors:active) {
   :root {--focus:Highlight}
   .mark path {stroke:CanvasText}
@@ -451,7 +482,7 @@ dialog header {gap:8px;margin-bottom:16px}
   .picker {outline:1px solid ButtonText;outline-offset:-1px}
   .source-line:focus-within {outline:3px solid Highlight;outline-offset:2px}
   #source {caret-color:FieldText}
-  .canvas:has(math-field:focus-within) {outline:2px solid Highlight}
+  .stage:focus-within {outline-color:Highlight}
   #field.more-left::before,#field.more-right::after {color:CanvasText;background:Canvas}
   dialog {outline:1px solid CanvasText}
 }

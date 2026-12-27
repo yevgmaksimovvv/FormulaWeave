@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
+import { firstFraction } from './first.mjs';
 import { extensions, palette } from './additional.mjs';
 import { wideMatrices } from './wide-matrices.mjs';
 import { semantics } from './semantics.mjs';
@@ -59,7 +60,7 @@ async function inspectAccessibility(page,mode) {
   report.accessibility.push({mode,...values});
   assert.deepEqual(values.violations,[],mode+' accessibility violations');
 }
-async function browserPage(browser,width,height,dpr,virtual=false,fixture=null,label='') {
+async function browserPage(browser,width,height,dpr,virtual=false,fixture=null,label='',folder=dist) {
   const ctx=await browser.newContext({
     viewport:{width,height},deviceScaleFactor:dpr,locale:'ru-RU',serviceWorkers:'block',
     offline:true,permissions:[],
@@ -71,12 +72,12 @@ async function browserPage(browser,width,height,dpr,virtual=false,fixture=null,l
   await ctx.route('**/*',async route=>{
     const url=new URL(route.request().url());
     const local=virtual ? url.origin===host : url.protocol==='file:';
-    const path=local && (virtual?resolve(dist,decodeURIComponent(url.pathname.slice(1))):fileURLToPath(url));
-    if(!path || !path.startsWith(dist+sep)) {
+    const path=local && (virtual?resolve(folder,decodeURIComponent(url.pathname.slice(1))):fileURLToPath(url));
+    if(!path || !path.startsWith(folder+sep)) {
       errors.push('Неожиданный запрос '+url.href);
       return route.abort();
     }
-    const name=path.slice(dist.length+1);
+    const name=path.slice(folder.length+1);
     files.add(name);
     if(virtual && fixture && name==='app.js') return route.fulfill({contentType:'text/javascript',body:fixture});
     if(virtual) return route.fulfill({path});
@@ -89,7 +90,7 @@ async function browserPage(browser,width,height,dpr,virtual=false,fixture=null,l
   page.on('console',message=>{
     if(['warning','error'].includes(message.type())) errors.push(message.text());
   });
-  await page.goto(virtual ? host+'/index.html' : pathToFileURL(resolve(dist,'index.html')).href);
+  await page.goto(virtual ? host+'/index.html' : pathToFileURL(resolve(folder,'index.html')).href);
   await page.waitForSelector('#editor');
   await page.evaluate(()=>document.fonts.ready);
   const id=selector=>page.locator('#'+selector);
@@ -391,6 +392,7 @@ async function editing(browser,width,height,dpr,virtual) {
   assert.equal(await value(),'a\\ne b');
   await click('templates');
   await click('clear');
+  await click('moreTemplates');
   await button('Матрица');
   await press('1','Tab','2','Tab','3','Tab','4','Backspace');
   assert.ok(await id('copy').isEnabled());
@@ -461,6 +463,7 @@ try {
   await notation(browser,browserPage);
   await semantics(browser,browserPage,320,640);
   await semantics(browser,browserPage,1440,900);
+  await firstFraction(browser,browserPage,inspectAccessibility);
   await extensions(browser,browserPage);
   await palette(browser,browserPage);
   for(const size of [[360,710,1],[1280,720,1],[420,840,2],[320,640,1],[1440,920,1],[360,710,2,true]]) {

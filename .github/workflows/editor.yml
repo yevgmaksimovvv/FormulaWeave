@@ -14,6 +14,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: ./.github/actions/node
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
@@ -23,4 +24,18 @@ jobs:
       - run: node --test "tests/clipboard/*.test.js"
       - uses: ./.github/actions/chromium
       - run: node tests/build/browser.mjs
+      - name: Build the previous UI for palette and layout comparisons
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          if ! git diff --quiet HEAD^1 HEAD -- src/ui/index.html src/ui/app.css src/ui/palette.js; then
+            previous="$(mktemp -d "$RUNNER_TEMP/previous.XXXXXXXX")"
+            git archive HEAD^1 | tar -xf - -C "$previous"
+            (
+              cd "$previous"
+              npm ci --ignore-scripts --no-audit --no-fund
+              npm run build
+            )
+            echo "FORMULAWEAVE_BEFORE=$previous/dist" >> "$GITHUB_ENV"
+          fi
       - run: npm run test:ui

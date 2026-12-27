@@ -91,7 +91,9 @@ export async function checkContrast(ui, colorScheme, width) {
   assert.equal(await style('.source-line','outlineWidth'), '3px');
   assert.equal(await style('.format','outlineStyle'), 'solid');
   await painted(ui, name+'-source', '#source', colors.CanvasText);
-  await press('Alt+3','ArrowDown','Tab','Tab','Tab');
+  await press('Alt+3','ArrowDown','Tab');
+  assert.ok(await find('#moreTemplates').evaluate(node => node === document.activeElement));
+  await press('Tab','Tab','Tab');
   assert.ok(await find('.fw-style-toggle').evaluate(node => node === document.activeElement));
   await press('Space','Tab','ArrowRight','Enter','Tab','ArrowRight','Space');
   const blue = '[data-color="#245BBC"]';

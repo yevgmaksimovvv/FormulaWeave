@@ -76,6 +76,7 @@ export async function semantics(browser,browserPage,width,height) {
   await press('7');
   assert.deepEqual(await copyTree(),expected('y-7'));
 
+  await click('moreTemplates');
   // Compare parsed, selected MathML with the intended tree, not just displayed text.
   for(const [name,body,expression] of [
     ['Степень','a+b','(a+b)^2'],['Индекс','xy','(xy)_2'],
