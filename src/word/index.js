@@ -55,7 +55,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     apply.disabled = !canWrite(draft);
     apply.textContent = approval ? (target.kind === 'caret' ? 'Подтвердить вставку' : 'Подтвердить замену') :
       command;
-    const detail = target ? 'Документ Word №' + target.bindingNumber + ' · ' + labels[target.kind] : '';
+    const detail = target ? 'В этом окне Word · ' + target.bindingMark + ' · ' + labels[target.kind] : '';
     if (destination) {
       destination.hidden = !target;
       destination.textContent = detail;
@@ -116,7 +116,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       }
 
       const context = 'word.' + result.revision;
-      const link = { kind: result.kind, revision: result.revision, bindingNumber: result.bindingNumber, context, warnings: [] };
+      const link = { kind: result.kind, revision: result.revision, bindingMark: result.bindingMark, context, warnings: [] };
       if (result.kind === 'equation') {
         if (initial && (before.revision !== 0 || before.source || before.tree || before.context)) {
           editor.notify('Черновик сохранён. Чтобы открыть выбранное уравнение, нажмите «Получить из Word».');
@@ -220,7 +220,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
         editor.notify('Запись принята Word. Чтобы продолжить правку, получите уравнение из Word.', 'warning');
         return;
       }
-      target = { kind: result.kind, revision: result.revision, bindingNumber: result.bindingNumber, context, warnings: imported };
+      target = { kind: result.kind, revision: result.revision, bindingMark: result.bindingMark, context, warnings: imported };
       const message = current.kind === 'caret' ? 'Уравнение вставлено в Word.' : 'Замена в Word выполнена.';
       const notices = result.normalizedAsterisk ?
         ['Word сохранил математический знак ∗ как *. Исходник в редакторе сохранён.', ...imported] : imported;

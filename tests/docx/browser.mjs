@@ -37,6 +37,8 @@ function installMocks(host) {
     let file = new File(mock.mode === 'existing' ? ['existing'] : [], name);
     return {
       async getFile() {
+        if (mock.mode === 'before' || mock.mode === 'after' && file.size)
+          throw new DOMException('private-path', 'AbortError');
         if (mock.mode === 'changed' && ++calls > 1) return new File(['changed'], name);
         return file;
       },
@@ -610,7 +612,7 @@ async function hostPicker() {
   await click('demo');
   await click('all');
   await click('apply');
-  for (const mode of ['cancel', 'existing', 'changed', 'extension', 'error', 'new']) {
+  for (const mode of ['cancel', 'before', 'existing', 'changed', 'extension', 'error', 'after', 'new']) {
     await page.evaluate(mode => { window.fileTest.mode = mode; }, mode);
     await click('save');
     await page.waitForFunction(() => !document.getElementById('dw-save').disabled);
@@ -622,11 +624,19 @@ async function hostPicker() {
     if (mode === 'cancel') assert.equal(await dw('alert').isVisible(), false);
     else if (mode !== 'new') assert.equal(await dw('alert').isVisible(), true);
     if (mode === 'new') {
-      assert.equal(state.closed, 1);
+      assert.equal(state.closed, 2);
       assert.equal(state.aborted, 1);
       assert.equal(openDocx(Uint8Array.from(state.bytes)).search({ symbol: 'τ' }).length, 4);
+    } else if (mode === 'after') {
+      assert.equal(state.closed, 1);
+      assert.match(await dw('alert').innerText(), /Сохранение не подтверждено/);
+      assert.doesNotMatch(await dw('alert').innerText(), /private-path/);
+      await click('example');
+      await dw('dialog').waitFor();
+      await click('cancel');
     } else assert.equal(state.closed, 0);
-    if (['cancel', 'existing', 'changed', 'extension'].includes(mode)) assert.equal(state.writes, 0);
+    if (mode === 'before') assert.match(await dw('alert').innerText(), /Не удалось подготовить файл/);
+    if (['cancel', 'before', 'existing', 'changed', 'extension'].includes(mode)) assert.equal(state.writes, 0);
   }
   await click('example');
   assert.equal(await dw('dialog').isVisible(), false, 'Подтверждённая запись не требует повторного согласия');
