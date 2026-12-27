@@ -25,6 +25,21 @@ const bytes = demoDocx();
 assert.deepEqual(processor.openDocx(bytes).objects.map(item => item.omml),
   openDocx(bytes).objects.map(item => item.omml));
 
+for (const kind of ['browser', 'word', 'processor']) {
+  assert.ok(scripts[kind].inputs.includes('src/docx/service.js'), kind);
+}
+const { execute } = processor.createDocxService();
+const { documentId, revision, sections } = execute({ type: 'open', bytes });
+const query = { symbol: 'T', role: 'denominator', sectionId: sections[0].id };
+const { searchId } = execute({ type: 'search', documentId, revision, query });
+const { groups } = execute({ type: 'page', documentId, revision, searchId });
+assert.deepEqual(groups.flat().map(hit => hit.number), ['1', '2', '3', '4']);
+const edits = groups.flat().map(hit => ({ targetId: hit.id, text: 'τ' }));
+const { planId } = execute({ type: 'prepare', documentId, revision, edits });
+const committed = execute({ type: 'confirm', documentId, revision, planId });
+const copy = execute({ type: 'export', documentId, revision: committed.revision });
+assert.deepEqual(openDocx(copy.bytes).search({ ...query, symbol: 'τ' }).map(hit => hit.number), ['1', '2', '3', '4']);
+
 const probe = await mkdtemp(join(cache, 'probe-'));
 try {
   const site = join(probe, 'dist');

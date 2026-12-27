@@ -1,0 +1,187 @@
+import { check, limits } from './archive.js';
+import { openDocx } from './document.js';
+
+export const pageSize = 12;
+const staleTarget = 'Совпадение устарело или относится к другому документу. Повторите поиск.';
+const stalePlan = 'План устарел. Проверьте замену заново.';
+
+// These identifiers cross a structured-clone boundary. The positions in the
+// XML, the original hits and the verified plan never leave the service.
+function uniqueId() {
+  return crypto.getRandomValues(new Uint32Array(4)).join('-');
+}
+
+function results(hits, review = null) {
+  const searchId = uniqueId();
+  const targets = new Map(), groups = new Map();
+  let available = 0;
+  for (const hit of hits) {
+    const id = searchId + '.' + targets.size;
+    targets.set(id, hit);
+    if (!groups.has(hit.objectId)) groups.set(hit.objectId, []);
+    groups.get(hit.objectId).push(id);
+    if (hit.canReplace) available++;
+  }
+  return {
+    targets, groups: [...groups.values()], review,
+    summary: { searchId, available, matchCount: hits.length, groupCount: groups.size, applied: review?.total ?? 0 },
+  };
+}
+
+function comparison({ objectId, before, after }) {
+  return Object.freeze({ objectId, before, after });
+}
+
+function preview(plan) {
+  return { total: plan.total, changes: new Map(plan.changes.map(change => [change.objectId, comparison(change)])) };
+}
+
+// Only the first occurrence needs the formula markup. A fragment's OMML is
+// requested separately when the editor binds to that exact occurrence.
+function occurrence(hit, id, first) {
+  const { objectId, role, roles, shape, matched, readOnly, canReplace, canReplaceFragment } = hit;
+  const entry = { id, objectId, role, roles, shape, matched, readOnly, canReplace, canReplaceFragment };
+  const { part, story, place, paragraph, note, table, row, column, sectionId, section, context,
+    kind, field, number, ordinal, omml, text, formulaRestriction } = hit;
+  return { ...entry, part, story, place, paragraph, note, table, row, column, sectionId, section, context,
+    kind, field, number, ordinal, formulaRestriction, ...(first ? { omml, text } : {}) };
+}
+
+export function createDocxService(core) {
+  let doc, documentId, found, binding, pending, redoPreview;
+
+  function status() {
+    return { documentId, revision: doc.revision, dirty: doc.dirty, canUndo: doc.canUndo, canRedo: doc.canRedo };
+  }
+
+  function reset() {
+    found = binding = pending = null;
+  }
+
+  function open(bytes) {
+    const next = openDocx(bytes, core);
+    const counts = { formula: 0, field: 0, ole: 0, picture: 0 };
+    for (const item of next.objects) counts[item.kind]++;
+    documentId = uniqueId();
+    doc = next;
+    reset();
+    redoPreview = null;
+    return { ...status(), counts, readOnly: doc.readOnly, warnings: doc.warnings, sections: doc.sections };
+  }
+
+  function target(id) {
+    const hit = found?.targets.get(id);
+    check(hit, staleTarget);
+    return hit;
+  }
+
+  function bind({ targetId, scope }) {
+    const hit = target(targetId);
+    check(scope === 'formula' || scope === 'fragment', staleTarget);
+    const omml = scope === 'formula' ? hit.omml : hit.fragmentOmml;
+    const restriction = scope === 'formula' ? hit.formulaRestriction : hit.fragmentRestriction;
+    check(omml, staleTarget);
+    // Keep at most one editor target across filter changes, until the next revision.
+    binding = { id: uniqueId(), hit, scope };
+    return { bindingId: binding.id, omml, restriction };
+  }
+
+  function prepare({ edits }) {
+    pending = null;
+    check(Array.isArray(edits) && edits.length && edits.length <= limits.edits, 'Выберите от 1 до 5000 совпадений.');
+    const plan = doc.plan(edits.map(({ targetId, bindingId, scope, text, omml }) => {
+      if (bindingId !== undefined) {
+        check(binding && bindingId === binding.id && scope === binding.scope && targetId === undefined, staleTarget);
+        return { target: binding.hit, scope, text, omml };
+      }
+      return { target: target(targetId), scope, text, omml };
+    }));
+    const planId = uniqueId();
+    pending = { planId, plan, preview: preview(plan) };
+    return { planId, total: plan.total, warnings: plan.warnings,
+      change: plan.total === 1 ? comparison(plan.changes[0]) : null };
+  }
+
+  function checkedPlan(id) {
+    check(pending && id === pending.planId, stalePlan);
+    return pending;
+  }
+
+  function page({ page = 0, planId }) {
+    check(Number.isSafeInteger(page) && page >= 0 && page * pageSize < Math.max(1, found.groups.length),
+      'Страница не найдена.');
+    const review = planId === undefined ? found.review : checkedPlan(planId).preview;
+    const start = page * pageSize;
+    const groups = found.groups.slice(start, start + pageSize).map(ids =>
+      ids.map((id, i) => occurrence(target(id), id, i === 0)));
+    const changes = review ? groups.map(([hit]) => review.changes.get(hit.objectId)).filter(Boolean) : [];
+    return { groups, changes };
+  }
+
+  function commit(type, planId) {
+    let review = null;
+    if (type === 'confirm') {
+      const prepared = checkedPlan(planId);
+      doc.apply(prepared.plan);
+      review = prepared.preview;
+    } else {
+      doc[type]();
+      if (type === 'redo') review = redoPreview;
+    }
+    redoPreview = type === 'undo' ? found?.review : null;
+    reset();
+    if (review) {
+      const hits = doc.search({ kind: 'formula' }).filter(hit => review.changes.has(hit.objectId));
+      found = results(hits, review);
+    }
+    return { ...status(), results: found ? { ...found.summary } : null };
+  }
+
+  function dispatch(command) {
+    const { type } = command;
+    if (type === 'open') return open(command.bytes);
+    check(doc && command.documentId === documentId && command.revision === doc.revision,
+      'Документ изменился. Повторите поиск и проверьте замену.');
+    const version = { documentId, revision: doc.revision };
+    switch (type) {
+      case 'search':
+        found = pending = null;
+        found = results(doc.search(command.query));
+        return { ...version, ...found.summary };
+      case 'page':
+      case 'all':
+        check(found && found.summary.searchId === command.searchId, staleTarget);
+        if (type === 'page') return { ...version, searchId: command.searchId, ...page(command) };
+        check(found.summary.available <= limits.edits, 'Выберите до 5000 совпадений.');
+        return { ...version, targetIds: [...found.targets].filter(([, hit]) => hit.canReplace).map(([id]) => id) };
+      case 'bind':
+        return { ...version, ...bind(command) };
+      case 'prepare':
+        return { ...version, ...prepare(command) };
+      case 'cancel':
+        checkedPlan(command.planId);
+        pending = null;
+        return version;
+      case 'confirm':
+      case 'undo':
+      case 'redo':
+        return commit(type, command.planId);
+      case 'export':
+        return { ...version, bytes: doc.exportCopy() };
+      default:
+        throw Error('Неизвестная команда DOCX.');
+    }
+  }
+
+  // The synchronous path must not allow a nested command to change the
+  // document between the version check and the end of a transaction.
+  let busy = false;
+  function execute(command) {
+    check(!busy, 'Дождитесь завершения операции DOCX.');
+    busy = true;
+    try { return dispatch(command); }
+    finally { busy = false; }
+  }
+
+  return Object.freeze({ execute });
+}

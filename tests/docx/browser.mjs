@@ -294,6 +294,50 @@ async function selection() {
   await done('Постраничный поиск и одно из двух одинаковых вхождений');
 }
 
+async function switchFile() {
+  const { page, dw, name, click, nav, upload, download, done } = await start();
+  await click('demo');
+  await click('all');
+  await page.locator('.dw-edit').first().click();
+  await page.locator('#source').fill('x+y');
+  await click('return');
+  await click('cancel');
+  await nav('docx');
+  assert.equal(await dw('apply').isEnabled(), true);
+  await click('apply');
+  assert.equal(openDocx((await download()).bytes).search({ symbol: 'τ' }).length, 4);
+  await click('undo');
+
+  // A file read resolves only after a newer file and search have won.
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function () {
+      if (this.name !== 'slow.docx') return read.call(this);
+      const bytes = await read.call(this);
+      await new Promise(resolve => { window.finishRead = resolve; });
+      return bytes;
+    };
+  });
+  await upload(sample(basic.repeat(3)), 'slow.docx');
+  await page.waitForFunction(() => !!window.finishRead);
+  await click('all');
+  await upload(demoDocx(), 'current.docx');
+  await click('confirm');
+  assert.equal(await dw('apply').isDisabled(), true);
+  await name('find').fill('T');
+  await name('role').selectOption('denominator');
+  await name('replace').fill('Z');
+  await click('all');
+  await page.evaluate(() => window.finishRead());
+  assert.equal(await dw('name').textContent(), 'current.docx');
+  assert.equal(await dw('apply').innerText(), 'Применить 5 замен');
+  await click('apply');
+  const copy = openDocx((await download()).bytes);
+  assert.equal(copy.search({ role: 'denominator', symbol: 'Z' }).length, 5);
+  assert.equal(copy.search({ role: 'subscript', symbol: 'T' }).length, 1);
+  await done('Отмена одиночной замены, смена файла при поиске и позднее чтение');
+}
+
 async function failures() {
   const { page, dw, click, name, upload, snapshot, done } = await start(980, 710);
   await upload(Buffer.from('bad archive'));
@@ -860,6 +904,7 @@ try {
   await individual();
   await structure();
   await selection();
+  await switchFile();
   await failures();
   await filters();
   await longFormula();
