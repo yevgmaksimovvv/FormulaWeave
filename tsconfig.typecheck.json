@@ -15,6 +15,7 @@
     "src/**/*.mts",
     "src/**/*.cts",
     "src/contracts/**/*.js",
+    "src/source/**/*.js",
     "src/storage/**/*.js",
     "src/core/arguments.js",
     "src/core/index.js",
@@ -24,6 +25,7 @@
     "src/core/xml.js",
     "src/core/tree.js",
     "src/core/records.js",
+    "src/core/source.js",
     "src/core/result.js",
     "tests/types/**/*.ts"
   ]
