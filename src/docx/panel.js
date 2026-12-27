@@ -1,4 +1,5 @@
-import { createDocxService, demoDocx, limits, pageSize } from './index.js';
+import { createProcessor } from './processor.js';
+import { demoDocx, limits, pageSize } from './index.js';
 import { createDialog, linkEditor } from './editor-link.js';
 import { setupFilters } from './filters.js';
 import { createPanel, el, glyph } from './panel-view.js';
@@ -14,31 +15,108 @@ export function attachDocx(editor) {
   const ask = createDialog($);
   const selected = new Set();
   let service, doc, results, plan = null, total = 0, page = 0;
-  let operation = 0, saved = -1, requested = -1, saving = false;
-  let batch = false;
-  const command = (type, data) => service.execute({
-    type, documentId: doc.documentId, revision: doc.revision, ...data,
-  });
+  let operation = 0, saved = -1, requested = -1, batch = false;
+  let opening, lock, update, indicator, exporting;
   const filters = setupFilters(view, search, () => results?.applied ? search() : render());
   const bridge = linkEditor(editor, {
-    $, ask, current: () => doc, command, fileVersion: () => operation,
+    $, ask, current: () => doc, fileVersion: () => operation,
+    command(type, data) {
+      if (type === 'cancel') return command(type, data);
+      return exclusive('Проверяем формулу…', () => command(type, data));
+    },
     pending: () => selected.size > 0, fail: showError, onApply: apply,
     refresh() { plan = null; render(); },
   });
+
+  async function command(type, data, signal) {
+    const source = doc;
+    const response = await service.execute({
+      type, documentId: source.documentId, revision: source.revision, ...data,
+    }, signal);
+    if (source !== doc) throw new DOMException('Документ сменился.', 'AbortError');
+    return response;
+  }
+
+  function controls() {
+    const busy = !!(lock || update);
+    $('document').setAttribute('aria-busy', String(busy));
+    panel.setAttribute('aria-busy', String(busy || !!opening));
+    $('filters').inert = !!lock;
+    $('rows').inert = $('page').inert = busy;
+    $('single').disabled = $('open').disabled = $('example').disabled = !!lock;
+    $('undo').disabled = busy || !doc?.canUndo;
+    $('redo').disabled = busy || !doc?.canRedo;
+    $('save').disabled = busy || !doc || !!doc.readOnly || selected.size > 0;
+    $('apply').disabled = busy || !plan;
+    $('continue').disabled = busy;
+    $('all').disabled = busy || !results?.available || results.available > limits.edits;
+    const stage = opening?.stage || lock || update?.stage;
+    clearTimeout(indicator);
+    const stoppable = service?.mode === 'worker' && (exporting || update?.preview);
+    $('stop').hidden = !opening && !stoppable;
+    $('stop').textContent = opening ? 'Отменить открытие' : exporting ? 'Отменить выгрузку' : 'Снять отметки';
+    if (!stage) $('progress').hidden = true;
+    else {
+      $('stage').textContent = stage;
+      if (opening) $('progress').hidden = false;
+      else indicator = setTimeout(() => { $('progress').hidden = false; }, 200);
+    }
+  }
+
+  async function exclusive(stage, action) {
+    if (lock || update || !doc) throw Error('Дождитесь завершения операции DOCX.');
+    lock = stage;
+    controls();
+    try { return await action(); }
+    finally { lock = null; controls(); }
+  }
 
   function message(id, text = '') {
     $(id).textContent = text;
     $(id).hidden = !text;
   }
   function showError(error) {
+    if (error.name === 'AbortError') return;
     message('alert', error instanceof DOMException ? 'Не удалось прочитать или сохранить файл. Проверьте доступ.' : error.message);
     $('alert').scrollIntoView({ block: 'nearest' });
   }
-  function open(bytes, name, example) {
-    const candidate = createDocxService();
-    const next = candidate.execute({ type: 'open', bytes });
+  function failed(owner, error) {
+    if (owner !== service) return;
+    update = service = doc = results = plan = null;
+    selected.clear();
+    bridge.expire();
+    delete panel.dataset.processor;
+    $('start').hidden = false;
+    $('document').hidden = $('open').hidden = $('save').hidden = $('history').hidden = true;
+    $('rows').replaceChildren();
+    controls();
+    showError(error);
+  }
+
+  function stopOpening() {
+    opening?.candidate?.dispose();
+    opening = null;
+    controls();
+  }
+  $('stop').onclick = () => {
+    if (opening) return stopOpening();
+    // Running code in the active Worker owns the history. Discard its result
+    // without terminating that Worker or dispatching a mutating command.
+    if (exporting) {
+      exporting.abort();
+    } else if (update?.preview) {
+      selected.clear();
+      render();
+    }
+  };
+
+  function offer(job, next) {
+    const { candidate, name, example } = job;
     function load() {
+      if (operation !== job.id || candidate.closed) throw Error('Откройте файл заново.');
+      service?.dispose();
       service = candidate;
+      panel.dataset.processor = candidate.mode;
       doc = next;
       saved = -1;
       requested = -1;
@@ -56,10 +134,14 @@ export function attachDocx(editor) {
         const n = doc.counts[kind];
         if (n) stats.push(count(n, ...labels));
       }
-      $('stats').textContent = stats.join(' · ');
+      $('stats').title = candidate.mode === 'worker' ? 'Фоновая обработка DOCX' : 'Обработка DOCX в основном потоке';
+      $('stats').setAttribute('aria-description', $('stats').title);
+      $('stats').replaceChildren(stats.join(' · '), el('span', 'dw-processor', $('stats').title));
       message('reason', [doc.readOnly, ...doc.warnings].filter(Boolean).join(' '));
       filters.load(doc.sections, example);
-      requestAnimationFrame(() => fields.find.focus({ preventScroll: true }));
+      requestAnimationFrame(() => {
+        if (service === candidate && !panel.hidden) fields.find.focus({ preventScroll: true });
+      });
     }
     if (doc && ((doc.dirty && saved !== doc.revision) || selected.size)) {
       const unverified = doc.dirty && requested === doc.revision;
@@ -68,18 +150,37 @@ export function attachDocx(editor) {
         content: [el('p', '', unverified
           ? 'Браузер не подтвердил сохранение копии. Проверьте загрузки перед открытием другого файла. История правок и отметки будут удалены.'
           : 'Текущая история правок и отмеченные замены будут удалены. Сначала скачайте копию, если хотите сохранить изменения.')],
-        action: unverified ? 'Убрать историю и открыть' : 'Открыть другой', accept: load,
+        action: unverified ? 'Убрать историю и открыть' : 'Открыть другой', accept: load, cancel: () => candidate.dispose(),
       });
     } else load();
   }
-  async function read(file) {
-    const id = ++operation;
+  async function read(file, example = false) {
+    if (lock || (doc && $('dialog').open)) return;
+    stopOpening();
+    const job = opening = { id: ++operation, example, stage: 'Читаем файл…' };
+    message('alert');
+    controls();
     try {
-      if (!file || !/\.docx$/i.test(file.name)) throw Error('Выберите один файл с расширением DOCX.');
-      if (file.size > limits.archive) throw Error('Размер файла превышает 50 МиБ.');
-      const bytes = await file.arrayBuffer();
-      if (id === operation) open(bytes, file.name, false);
-    } catch (error) { if (id === operation) showError(error); }
+      if (!example && (!file || !/\.docx$/i.test(file.name))) throw Error('Выберите один файл с расширением DOCX.');
+      if (file?.size > limits.archive) throw Error('Размер файла превышает 50 МиБ.');
+      job.name = example ? 'Период и температура.docx' : file.name;
+      const bytes = example ? demoDocx() : await file.arrayBuffer();
+      if (job !== opening) return;
+      job.stage = 'Проверяем документ и собираем список формул…';
+      controls();
+      const candidate = job.candidate = createProcessor(error => failed(candidate, error));
+      const next = await candidate.execute({ type: 'open', bytes });
+      if (job !== opening) return;
+      if (lock || (doc && $('dialog').open)) throw Error('Завершите текущую операцию и откройте файл заново.');
+      opening = null;
+      offer(job, next);
+    } catch (error) {
+      job.candidate?.dispose();
+      if (job === opening) {
+        opening = null;
+        showError(error);
+      }
+    } finally { controls(); }
   }
   function search() {
     page = 0;
@@ -87,17 +188,10 @@ export function attachDocx(editor) {
     plan = results = null;
     message('alert');
     batch = false;
-    try {
-      const q = filters.query();
-      results = command('search', { query: q });
-      batch = !!q.symbol;
-    } catch (error) {
-      showError(error);
-    }
-    render();
+    return render();
   }
 
-  function toggle(ids, checked) {
+  async function toggle(ids, checked) {
     const active = document.activeElement;
     const id = active?.closest('.dw-row')?.dataset.id;
     const occurrence = active?.dataset.hit;
@@ -105,7 +199,7 @@ export function attachDocx(editor) {
       if (checked) selected.add(key);
       else selected.delete(key);
     }
-    render();
+    if (!await render()) return;
     const row = Array.from($('rows').children).find(item => item.dataset.id === id);
     const target = occurrence
       ? Array.from(row?.querySelectorAll('[data-hit]') ?? []).find(input => input.dataset.hit === occurrence)
@@ -126,9 +220,9 @@ export function attachDocx(editor) {
     function move(step, text) {
       const button = el('button', '', text);
       button.disabled = page + step < 0 || page + step >= pages;
-      button.onclick = () => {
+      button.onclick = async () => {
         page += step;
-        render();
+        if (!await render({ move: true })) return;
         const enabled = Array.from(bar.querySelectorAll('button:enabled'));
         (enabled.find(b => b.textContent === text) ?? enabled[0])?.focus();
       };
@@ -149,30 +243,74 @@ export function attachDocx(editor) {
     return notes.join(' ');
   }
 
-  function render() {
-    const { available = 0, groupCount = 0, applied: committed } = results ?? {};
-    if (plan) command('cancel', { planId: plan.planId });
+  // A new filter or replacement can arrive before an old reply. Only the
+  // latest view may publish a plan, warnings or a page of results.
+  async function render({ move, all } = {}) {
+    update?.controller.abort();
+    const job = update = {
+      controller: new AbortController(),
+      preview: !lock && (all || selected.size),
+      stage: !results ? 'Ищем совпадения…' : 'Готовим предпросмотр…',
+    };
+    const request = (type, data) => command(type, data, job.controller.signal);
+    const previous = plan;
     plan = null;
-    if (selected.size) {
-      try {
-        const text = fields.replace.value.trim();
-        plan = command('prepare', { edits: Array.from(selected, targetId => ({ targetId, text })) });
-        message('warning', plan.warnings.join(' '));
-      } catch (error) {
-        message('warning', error.message);
+    controls();
+    try {
+      if (!results) {
+        const query = filters.query();
+        const found = await request('search', { query });
+        if (update !== job) return;
+        results = found;
+        batch = !!query.symbol;
       }
-    } else message('warning');
+      const { searchId } = results;
+      if (all) {
+        const { targetIds } = await request('all', { searchId });
+        if (update !== job) return;
+        for (const id of targetIds) selected.add(id);
+      }
+      let prepared = move ? previous : null;
+      if (!move && selected.size) {
+        const text = fields.replace.value.trim();
+        try {
+          prepared = await request('prepare', { edits: Array.from(selected, targetId => ({ targetId, text })) });
+          if (update !== job) return;
+          message('warning', prepared.warnings.join(' '));
+        } catch (error) {
+          if (update !== job) return;
+          message('warning', error.message);
+        }
+      } else if (!move) {
+        if (previous) await request('cancel', { planId: previous.planId });
+        if (update !== job) return;
+        message('warning');
+      }
+      const visible = await request('page', { searchId, page, planId: prepared?.planId });
+      if (update !== job) return;
+      draw(visible);
+      plan = prepared;
+      return true;
+    } catch (error) {
+      if (update !== job) return;
+      results = null;
+      selected.clear();
+      message('warning');
+      showError(error);
+      draw({ groups: [], changes: [] });
+    } finally {
+      if (update === job) { update = null; controls(); }
+    }
+  }
+
+  function draw(visible) {
+    const { available = 0, groupCount = 0, applied: committed } = results ?? {};
     message('hint', hint(results ?? {}));
     const all = $('all');
-    all.disabled = !available || available > limits.edits;
     all.checked = available > 0 && selected.size === available;
     all.indeterminate = selected.size > 0 && !all.checked;
     all.parentElement.hidden = !batch;
-    $('undo').disabled = !doc.canUndo;
-    $('redo').disabled = !doc.canRedo;
-    $('save').disabled = saving || !!doc.readOnly || selected.size > 0;
     $('apply').hidden = !batch;
-    $('apply').disabled = !plan;
     $('apply').textContent = selected.size ? 'Применить ' + editCount(selected.size) : 'Применить замены';
     $('continue').hidden = !committed;
     $('count').textContent = summarize(groupCount);
@@ -181,8 +319,6 @@ export function attachDocx(editor) {
     const list = panel.querySelector('.dw-results');
     list.classList.toggle('dw-review', !!committed);
     list.classList.toggle('dw-browse', !committed && !batch);
-    const visible = results ? command('page', { searchId: results.searchId, page, planId: plan?.planId })
-      : { groups: [], changes: [] };
     const changes = new Map(visible.changes.map(change => [change.objectId, change]));
     const opts = { selected, toggle, batch, review: !!committed, edit: bridge.edit };
     $('rows').replaceChildren(...visible.groups.map(group => resultRow(group, changes.get(group[0].objectId), opts)));
@@ -230,7 +366,7 @@ export function attachDocx(editor) {
   overflow.observe(panel);
   overflow.observe($('dialog'));
 
-  function changed(next) {
+  async function changed(next) {
     const { results: review, ...status } = next;
     doc = { ...doc, ...status };
     bridge.expire();
@@ -242,29 +378,25 @@ export function attachDocx(editor) {
     selected.clear();
     page = 0;
     batch = false;
-    render();
-    requestAnimationFrame(() => $('save').focus());
+    if (await render()) requestAnimationFrame(() => { if (!panel.hidden && !update) $('save').focus(); });
   }
   function apply(prepared) {
-    const { documentId, revision, planId } = prepared;
-    changed(service.execute({ type: 'confirm', documentId, revision, planId }));
+    return exclusive('Применяем замены…', async () => {
+      const { documentId, revision, planId } = prepared;
+      if (doc.documentId !== documentId || doc.revision !== revision) throw Error('План устарел. Проверьте замену заново.');
+      await changed(await command('confirm', { planId }));
+    });
   }
-  function travel(key) {
+  async function travel(key) {
     try {
-      changed(command(key));
+      await exclusive('Обновляем документ…', async () => changed(await command(key)));
       $(key === 'undo' ? 'redo' : 'undo').focus();
       editor.notify(key === 'undo' ? 'Правка документа отменена.' : 'Правка документа повторена.', 'success');
     } catch (error) { showError(error); }
   }
 
-  $('all').onchange = () => {
-    const checked = $('all').checked;
-    toggle(checked ? command('all', { searchId: results.searchId }).targetIds : selected, checked);
-  };
-  $('apply').onclick = () => {
-    try { apply(plan); }
-    catch (error) { showError(error); }
-  };
+  $('all').onchange = () => $('all').checked ? render({ all: true }) : toggle(selected, false);
+  $('apply').onclick = () => apply(plan).catch(showError);
   $('continue').onclick = () => { filters.reset(); fields.find.focus(); };
   for (const key of ['undo', 'redo']) $(key).onclick = () => travel(key);
   panel.addEventListener('keydown', event => {
@@ -275,11 +407,7 @@ export function attachDocx(editor) {
     if (doc && !$(key).disabled) travel(key);
   });
 
-  $('demo').onclick = $('example').onclick = () => {
-    operation++;
-    try { open(demoDocx(), 'Период и температура.docx', true); }
-    catch (error) { showError(error); }
-  };
+  $('demo').onclick = $('example').onclick = () => read(null, true);
   $('pick').onclick = $('open').onclick = () => $('file').click();
   $('file').onchange = () => {
     const file = $('file').files[0];
@@ -300,14 +428,16 @@ export function attachDocx(editor) {
   $('save').onclick = async () => {
     const source = doc;
     const revision = source.revision;
-    try {
-      saving = $('save').disabled = true;
+    await exclusive('Собираем и проверяем копию…', async () => {
       function validate() {
         if (source !== doc || doc.revision !== revision || selected.size) throw Error('Документ изменился. Повторите сохранение.');
       }
-      const result = await saveDocx(copyName($('name').textContent), () => {
+      const result = await saveDocx(copyName($('name').textContent), async () => {
         validate();
-        return command('export').bytes;
+        exporting = new AbortController();
+        controls();
+        try { return (await command('export', {}, exporting.signal)).bytes; }
+        finally { exporting = null; }
       }, validate);
       if (source === doc && doc.revision === revision) {
         if (result.verified) saved = revision;
@@ -315,13 +445,8 @@ export function attachDocx(editor) {
       }
       message('alert');
       editor.notify(result.message, result.verified ? 'success' : 'info');
-    } catch (error) {
-      if (error.name !== 'AbortError') showError(error);
-    } finally {
-      saving = false;
-      $('save').disabled = !!doc.readOnly || selected.size > 0;
-      if (document.activeElement === document.body && !panel.hidden) $('save').focus({ preventScroll: true });
-    }
+    }).catch(showError);
+    if (document.activeElement === document.body && !panel.hidden) $('save').focus({ preventScroll: true });
   };
   $('open').hidden = $('save').hidden = $('history').hidden = true;
 }

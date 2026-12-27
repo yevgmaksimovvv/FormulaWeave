@@ -25,6 +25,9 @@ function installMocks(host) {
   }, true);
   Object.defineProperty(navigator, 'clipboard', { value: {} });
   if (!host) return;
+  window.Worker = class {
+    constructor() { window.fileTest.attemptedWorker = true; throw Error('Unexpected Worker in Word'); }
+  };
   const mock = window.fileTest = { mode: 'new', prompts: [], writes: 0, closed: 0, aborted: 0, bytes: [] };
   window.showSaveFilePicker = async options => {
     mock.prompts.push(options);
@@ -55,6 +58,11 @@ function installMocks(host) {
       },
     };
   };
+}
+
+async function idle(page, viewOnly = false) {
+  const panel = viewOnly ? '#dw-document' : '#docx';
+  await page.locator(panel + ':not([aria-busy=true])').waitFor({ state: 'attached' });
 }
 
 async function start(width = 1366, height = 860, dpr = 1, host = false) {
@@ -88,7 +96,10 @@ async function start(width = 1366, height = 860, dpr = 1, host = false) {
   await page.evaluate(() => document.fonts.ready);
   const dw = id => page.locator('#dw-' + id);
   const name = key => page.locator(`#dw-filters [name="${key}"]`);
-  const click = id => dw(id).click();
+  const click = async id => {
+    await dw(id).click();
+    await idle(page, id === 'all');
+  };
   const nav = id => page.locator(`#navigation [aria-controls="${id === 'editor' ? 'editorPanel' : id}"]`).click();
   const upload = (buffer, filename = 'Проверка.docx') => dw('file').setInputFiles({
     name: filename, mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -137,12 +148,14 @@ async function batch() {
   await dw('demo').focus();
   await page.keyboard.press('Enter');
   await dw('document').waitFor();
+  await idle(page);
   assert.equal(await dw('count').innerText(), 'Найдено 4 из 6 формул');
   assert.equal(await dw('apply').isDisabled(), true);
   assert.deepEqual(await name('sectionId').locator('option').allTextContents(),
     ['Все разделы', 'Расчёт · с абзаца 1', 'Расчёт · с абзаца 9']);
   await dw('all').focus();
   await page.keyboard.press('Space');
+  await idle(page);
   assert.equal(await dw('apply').innerText(), 'Применить 4 замены');
   assert.equal(await dw('save').isDisabled(), true);
   assert.equal(await page.locator('.dw-row .dw-removed').count(), 4);
@@ -172,19 +185,23 @@ async function batch() {
   await snapshot('four-of-six');
   const first = page.locator('.dw-check input').first();
   await first.uncheck();
+  await idle(page);
   assert.equal(await dw('all').evaluate(input => input.indeterminate), true);
   assert.equal(await dw('apply').innerText(), 'Применить 3 замены');
   await first.check();
+  await idle(page);
   await dw('apply').focus();
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.activeElement.id === 'dw-save');
   await snapshot('after');
   await page.keyboard.press('Control+z');
+  await idle(page);
   assert.equal(await dw('save').isEnabled(), true);
   const initial = await download();
   assert.deepEqual(unzipSync(initial.bytes), unzipSync(demoDocx()));
   await dw('redo').focus();
   await page.keyboard.press('Control+y');
+  await idle(page);
   assert.match(await dw('count').innerText(), /4/);
   const result = await download();
   assert.equal(result.name, 'Период и температура — копия.docx');
@@ -203,6 +220,7 @@ async function individual() {
   const { page, dw, click, nav, download, snapshot, done } = await start(1120, 780);
   await click('demo');
   await page.locator('.dw-edit').first().click();
+  await idle(page);
   const source = page.locator('#source');
   assert.equal(await source.inputValue(), String.raw`\nu=\frac{1}{T}`);
   const latex = String.raw`\frac{\sqrt{x+1}}{y-3}`;
@@ -224,6 +242,7 @@ async function individual() {
   assert.equal(result.search({ field: 'SEQ' }).length, 6);
   await click('undo');
   await page.locator('.dw-edit').first().click();
+  await idle(page);
   await source.fill('a+b');
   await nav('docx');
   await click('all');
@@ -247,11 +266,13 @@ async function structure() {
   await page.locator('#dw-advanced summary').click();
   await name('shape').selectOption('fraction');
   await name('place').selectOption('header');
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 1);
   assert.match(await dw('rows').innerText(), /Верхний колонтитул/);
   await page.locator('.dw-detail summary').click();
   await snapshot('strict-fragment');
   await page.locator('.dw-fragment').click();
+  await idle(page);
   const source = page.locator('#source');
   assert.equal(await source.inputValue(), 'x+1');
   await source.fill('z+2');
@@ -276,8 +297,10 @@ async function selection() {
   await page.locator('#dw-advanced summary').click();
   await name('similar').check();
   await name('includeSkipped').check();
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 12);
   await page.locator('#dw-page button').last().click();
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 3);
   await click('all');
   assert.equal(await dw('apply').innerText(), 'Применить 15 замен');
@@ -285,6 +308,7 @@ async function selection() {
   await page.locator('#dw-page button').first().click();
   await name('role').selectOption('denominator');
   await page.locator('.dw-detail input').nth(1).check();
+  await idle(page);
   assert.equal(await dw('apply').innerText(), 'Применить 1 замену');
   await snapshot('one-match');
   await click('apply');
@@ -299,6 +323,7 @@ async function switchFile() {
   await click('demo');
   await click('all');
   await page.locator('.dw-edit').first().click();
+  await idle(page);
   await page.locator('#source').fill('x+y');
   await click('return');
   await click('cancel');
@@ -346,6 +371,7 @@ async function failures() {
   await click('demo');
   await click('all');
   await name('replace').fill('xy');
+  await idle(page);
   assert.equal(await dw('apply').isDisabled(), true);
   await name('replace').fill('τ');
   await click('apply');
@@ -360,6 +386,7 @@ async function failures() {
   assert.equal(await dw('name').locator('b').count(), 0);
   assert.match(await dw('reason').innerText(), /исправлений/);
   await name('find').fill('x');
+  await idle(page);
   assert.equal(await dw('all').isDisabled(), true);
   assert.equal(await dw('save').isDisabled(), true);
   await snapshot('read-only');
@@ -373,21 +400,26 @@ async function filters() {
   const { page, dw, name, click, upload, download, done } = await start(970, 710);
   await upload(demoDocx(), 'Пользовательский пример.docx');
   await dw('document').waitFor();
+  await idle(page);
   assert.equal(await name('find').inputValue(), '');
   assert.equal(await name('replace').inputValue(), '');
   assert.equal(await page.locator('.dw-row').count(), 6);
   await name('find').fill('T');
   await name('replace').fill('τ');
   await name('role').selectOption('denominator');
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 5);
   await name('within').check();
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 6);
   await name('within').uncheck();
   await name('sectionId').selectOption({ index: 1 });
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 4);
   await page.locator('#dw-advanced summary').click();
   await name('place').selectOption('table');
   await name('number').fill('4');
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 1);
   await click('all');
   await click('apply');
@@ -396,8 +428,10 @@ async function filters() {
   await click('continue');
   await page.locator('#dw-advanced summary').click();
   await name('kind').selectOption('field');
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 7);
   await name('find').fill('REF');
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 1);
   assert.equal(await dw('apply').isVisible(), false);
   await done('Свой DOCX без предустановок, роль, таблица, SEQ и REF');
@@ -454,6 +488,7 @@ async function unitsAndFormatting() {
   await upload(first);
   await dw('document').waitFor();
   await page.locator('.dw-edit').first().click();
+  await idle(page);
   await page.keyboard.press('Alt+1');
   const picked = await field.evaluate(f => {
     for (let i = 0; i < f.lastOffset; i++) {
@@ -520,6 +555,7 @@ async function styledDownloads() {
 
   await click('demo');
   await page.locator('.dw-edit').first().click();
+  await idle(page);
   await source.fill(latex);
   await click('return');
   assert.equal(await dw('dialog-title').innerText(), 'Замена формулы');
@@ -556,6 +592,7 @@ async function exportRefusal() {
   await nav('docx');
   await click('demo');
   await page.locator('.dw-edit').first().click();
+  await idle(page);
   await source.fill(uncertain);
   await click('return');
   assert.equal(await dw('dialog-title').innerText(), 'Замена остановлена');
@@ -576,6 +613,8 @@ async function hostPicker() {
     await click('save');
     await page.waitForFunction(() => !document.getElementById('dw-save').disabled);
     const state = await page.evaluate(() => window.fileTest);
+    assert.equal(state.attemptedWorker, undefined);
+    assert.equal(await page.locator('#docx').getAttribute('data-processor'), 'sync');
     assert.ok(state.prompts.at(-1).excludeAcceptAllOption);
     assert.match(state.prompts.at(-1).suggestedName, /копия\.docx$/);
     if (mode === 'cancel') assert.equal(await dw('alert').isVisible(), false);
@@ -631,19 +670,23 @@ async function sourceProtection() {
   );
   await upload(input);
   await dw('document').waitFor();
+  await idle(page);
   assert.match(await dw('rows').innerText(), /потеря структуры/i);
   await page.locator('.dw-edit').first().click();
+  await idle(page);
   await page.locator('#source').fill('a+z');
   assert.equal(await dw('return').innerText(), 'К документу');
   await click('return');
   assert.equal(await dw('dialog').isVisible(), false);
   assert.equal(await dw('undo').isEnabled(), false);
   await name('find').fill('T');
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 1);
   assert.match(await dw('rows').innerText(), /стиль/i);
   assert.equal(await dw('all').isDisabled(), true);
   await page.locator('button[data-mode=fragment]').click();
   await name('find').fill('T');
+  await idle(page);
   assert.equal(await page.locator('.dw-fragment').count(), 0);
   await page.locator('button[data-mode=symbol]').click();
   await name('find').fill('y');
@@ -667,6 +710,7 @@ async function protectedAreas() {
   await name('find').fill('T');
   await name('replace').fill('Z');
   await name('role').selectOption('denominator');
+  await idle(page);
   assert.equal(await page.locator('.dw-row').count(), 4);
   assert.equal(await page.locator('.dw-check input:disabled').count(), 3);
   await click('all');
@@ -784,6 +828,7 @@ async function notificationLayout() {
   await upload(sample(p(formula(run('x+'.repeat(499) + 'x')))));
   await page.waitForFunction(() => document.getElementById('dw-name').textContent === 'Проверка.docx');
   await page.locator('#dw-filters input[name=find]').fill('x');
+  await idle(page);
   const positions = page.locator('.dw-detail input');
   assert.equal(await positions.count(), 500);
   await click('save');
@@ -834,6 +879,7 @@ async function activeDraft() {
   assert.equal(await page.evaluate(() => document.activeElement.id), 'dw-save');
   await dw('all').focus();
   await page.keyboard.press('Space');
+  await idle(page);
   assert.equal(await dw('apply').isEnabled(), true);
   for (const width of widths) {
     await checkWidth(page, width, 1, 'Непустой черновик');
@@ -843,6 +889,7 @@ async function activeDraft() {
   await page.getByRole('button', { name: 'Текст', exact: true }).click();
   const query = page.getByRole('textbox', { name: 'Часть текста', exact: true });
   await query.fill('T');
+  await idle(page);
   await query.selectText();
   assert.equal(await query.evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd)), 'T');
   assert.equal(await page.getByRole('combobox', { name: 'Позиция в формуле' }).inputValue(), 'denominator');

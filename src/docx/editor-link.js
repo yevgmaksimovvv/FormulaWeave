@@ -177,7 +177,7 @@ export function linkEditor(editor, { $, ask, current, fileVersion, command, onAp
       },
     });
   }
-  function returnToDocument() {
+  async function returnToDocument() {
     editor.openPanel('docx');
     try {
       const draft = editor.getDraft();
@@ -195,11 +195,12 @@ export function linkEditor(editor, { $, ask, current, fileVersion, command, onAp
       try { omml = checkedOMML(output.tree); }
       catch (error) { return showSource(draft, error, true); }
       let plan;
-      try { plan = command('prepare', { edits: [{ bindingId, scope, omml }] }); }
+      try { plan = await command('prepare', { edits: [{ bindingId, scope, omml }] }); }
       catch (error) {
         if (pending()) refresh();
         throw error;
       }
+      verify(target, editor.getDraft());
       const fragment = scope === 'fragment';
       const compare = el('div', 'dw-comparison');
       compare.append(...comparison(plan.change));
@@ -210,17 +211,17 @@ export function linkEditor(editor, { $, ask, current, fileVersion, command, onAp
         action: fragment ? 'Заменить фрагмент' : 'Заменить формулу',
         content: [el('p', '', `${title(hit)} · ${position(hit)}`), compare, el('p', 'dw-context', hit.context)],
         warnings: notes,
-        accept() {
+        async accept() {
           const latest = editor.getDraft();
           verify(target, latest);
           if (latest.revision !== draft.revision) throw Error('Черновик изменился. Сравните формулы ещё раз.');
-          onApply(plan);
+          await onApply(plan);
           binding = null;
           sync(latest);
         },
         cancel() {
           if (current() === target.doc) {
-            command('cancel', { planId: plan.planId });
+            command('cancel', { planId: plan.planId }).catch(fail);
             refresh();
           }
           editor.openPanel();
@@ -229,11 +230,13 @@ export function linkEditor(editor, { $, ask, current, fileVersion, command, onAp
       });
     } catch (error) { fail(error); }
   }
-  function edit(hit, scope) {
+  async function edit(hit, scope) {
     const doc = current();
     const context = 'docx-' + (++serial);
     try {
-      const { bindingId, omml, restriction } = command('bind', { targetId: hit.id, scope });
+      const before = editor.getDraft();
+      const { bindingId, omml, restriction } = await command('bind', { targetId: hit.id, scope });
+      if (doc !== current() || editor.getDraft().revision !== before.revision) throw Error(stale);
       editor.setDraft(omml, 'omml', { context });
       const draft = editor.getDraft();
       binding = { doc, bindingId, hit, context, scope, revision: doc.revision, writable: !restriction, restriction,

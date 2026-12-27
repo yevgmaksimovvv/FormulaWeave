@@ -20,7 +20,7 @@
     "test:files": "node --test \"tests/files/*.test.js\"",
     "test:files:ui": "node tests/files/browser.mjs",
     "test:docx": "node --test \"tests/docx/*.test.js\"",
-    "test:docx-ui": "node tests/docx/browser.mjs",
+    "test:docx-ui": "node tests/docx/browser.mjs && node tests/docx/worker.mjs",
     "test:library": "node --test \"tests/library/*.test.js\"",
     "test:library:ui": "node tests/library/browser.mjs",
     "test:storage": "node tests/library/storage.mjs",

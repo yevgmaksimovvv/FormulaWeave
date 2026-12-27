@@ -39,7 +39,7 @@ function layer(file) {
   if (name === 'src/word/app') return 'wordApp';
   if (name === 'src/ui/session') return 'session';
   if (name === 'src/library/storage') return 'storage';
-  if (/^src\/(files\/io|docx\/save)$/.test(name)) return 'io';
+  if (/^src\/(files\/io|docx\/(save|processor|worker-source))$/.test(name)) return 'io';
   if (/^src\/word\/exchange(-entry)?$/.test(name)) return 'exchange';
   if (/^src\/word-tools\/(index|transport)$/.test(name)) return 'word';
   if (name.startsWith('src/word-tools/')) return 'wordPanel';

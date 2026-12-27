@@ -57,11 +57,26 @@ export function checkImports(kind, inputs) {
   }
 }
 
-export async function compile(kind) {
+export async function compile(kind, format = kind === 'processor' ? 'esm' : 'iife') {
   const [entry, output] = entries[kind];
+  // Embed a standalone classic Worker from the same entry. No relative Worker
+  // URL (file: documents have opaque origins), runtime import or extra ZIP file.
+  const plugins = [];
+  if (kind === 'browser' || kind === 'word') {
+    const { data } = await compile('processor', 'iife');
+    plugins.push({
+      name: 'local-docx',
+      setup(api) {
+        api.onLoad({ filter: /[\\/]docx[\\/]worker-source\.js$/ }, () => ({
+          contents: 'export default ' + JSON.stringify(new TextDecoder().decode(data)),
+        }));
+      },
+    });
+  }
   const { metafile, outputFiles } = await build({
+    plugins,
     absWorkingDir: root, entryPoints: [entry], outfile: output,
-    platform: 'browser', format: kind === 'processor' ? 'esm' : 'iife', target: 'es2022',
+    platform: 'browser', format, target: 'es2022',
     bundle: true, minify: true, legalComments: 'eof', metafile: true, write: false,
   });
   const inputs = Object.keys(metafile.inputs).sort();
