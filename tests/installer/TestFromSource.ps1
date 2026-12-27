@@ -1,0 +1,65 @@
+#requires -Version 7.4
+[CmdletBinding()]
+param(
+    [switch] $Offline,
+    [string] $CacheDir,
+    [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $ExpectedRevision
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+$build = Join-Path $root 'installer\BuildFromSource.ps1'
+$head = git.exe --no-optional-locks --no-replace-objects -C $root rev-parse --verify 'HEAD^{commit}'
+if ($LASTEXITCODE -ne 0 -or ($ExpectedRevision -and $ExpectedRevision -ne $head)) {
+    throw 'Unexpected source revision.'
+}
+$token = [Guid]::NewGuid().ToString('N').Substring(0, 12)
+$target = Join-Path $PSScriptRoot ".local\полный пакет $token"
+$options = @{ ExpectedRevision = $head; OutDir = $target; Offline = $Offline }
+if ($CacheDir) { $options.CacheDir = $CacheDir }
+
+function Assert-BuildRefused([string] $Expected) {
+    try { & $build @options | Out-Null }
+    catch {
+        if (!$_.Exception.Message.Contains($Expected)) { throw }
+        return
+    }
+    throw "Expected refusal containing $Expected."
+}
+
+# Keep the untracked fixture open with exclusive ownership. Windows removes
+# only this new file when its handle closes, even if an assertion fails.
+$probe = Join-Path $PSScriptRoot "untracked-$token.cs"
+$stream = [IO.FileStream]::new($probe, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
+    [IO.FileShare]::Read, 4096, [IO.FileOptions]::DeleteOnClose)
+try { Assert-BuildRefused 'локальные изменения' }
+finally { $stream.Dispose() }
+$options.ExpectedRevision = '0' * 40
+Assert-BuildRefused 'ожидаемой ревизии'
+if (Test-Path -LiteralPath $target) { throw 'A rejected build created an output folder.' }
+
+$options.ExpectedRevision = $head
+$result = & $build @options
+if ($result -cne $target) { throw 'Unexpected output path.' }
+$manifest = Get-Content -LiteralPath (Join-Path $target 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+if ($manifest.revision -cne $head -or $manifest.signed -or $manifest.artifacts.Count -ne 2) {
+    throw 'Unexpected source bundle manifest.'
+}
+$before = @(Get-ChildItem -LiteralPath $target -File -Force | Get-FileHash | Sort-Object Path)
+Assert-BuildRefused 'Выходной каталог уже существует'
+$after = @(Get-ChildItem -LiteralPath $target -File -Force | Get-FileHash | Sort-Object Path)
+if ($before.Count -ne 4 -or (Compare-Object $before $after -Property Path, Hash)) {
+    throw 'A repeated build modified an existing output.'
+}
+
+# Repeat offline from a second export without reusing any intermediate output.
+# Framework csc can emit different module IDs, so compare the portable ZIP.
+$options.Offline = $true
+$options.OutDir = "$target offline"
+$second = & $build @options
+$zip = "FormulaWeave-Portable-$($manifest.version).zip"
+if ((Get-FileHash -LiteralPath (Join-Path $second $zip)).Hash -cne $manifest.artifacts[$zip]) {
+    throw 'The portable package changed between builds of the same revision.'
+}
+Write-Host 'OK. Identical portable ZIP offline. Rejected dirty sources, a different commit and an occupied destination.'
