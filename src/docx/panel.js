@@ -9,7 +9,7 @@ import { copyName, saveDocx } from './save.js';
 
 const plural = new Intl.PluralRules('ru');
 
-export function attachDocx(editor) {
+export function attachDocx(editor, opened) {
   const view = createPanel(editor);
   const { panel, $, fields } = view;
   const ask = createDialog($);
@@ -147,6 +147,7 @@ export function attachDocx(editor) {
       describeCopy();
       message('reason', [doc.readOnly, ...doc.warnings].filter(Boolean).join(' '));
       filters.load(doc.sections, example);
+      if (!example) opened?.(name);
       requestAnimationFrame(() => {
         if (service === candidate && !panel.hidden) fields.find.focus({ preventScroll: true });
       });
@@ -468,4 +469,9 @@ export function attachDocx(editor) {
     if (document.activeElement === document.body && !panel.hidden) $('save').focus({ preventScroll: true });
   };
   $('open').hidden = $('save').hidden = $('history').hidden = true;
+  return () => {
+    if (lock || $('dialog').open) return editor.notify('Завершите операцию DOCX.', 'warning');
+    editor.openPanel('docx');
+    $('file').click();
+  };
 }
