@@ -186,6 +186,7 @@ await freshProfile(async profile => {
     const entry = find('.fw-draft-row').filter({hasText:'Word'});
     // Before and after the insertion belong to separate contexts.
     // The first save was already committed before the second slot was created.
+    await count(page, 2);
     assert.equal(await entry.count(), 2);
     await entry.first().locator('.fw-draft-open').click();
     await page.waitForFunction(() => document.querySelector('#source').value === 'y');
@@ -251,7 +252,8 @@ await freshProfile(async profile => {
     assert.equal(style.color.toUpperCase(), '#245BBC');
     assert.equal(style.base.source, '  x  ');
     assert.equal(style.base.format, 'latex');
-    assert.equal(style.base.context, null);
+    assert.ok(!Object.hasOwn(style.base,'context'));
+    assert.equal(await page.evaluate(() => window.testEditor.getDraft().context), null);
   }, options);
 });
 console.log('Draft formatting and original spelling restored OK');
