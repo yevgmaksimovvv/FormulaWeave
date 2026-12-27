@@ -4,7 +4,10 @@ import { DOCS_MIME, installClipboard } from '../../src/clipboard/index.js';
 import { createSession } from '../../src/ui/session.js';
 import { attachTransfer } from '../../src/ui/transfer.js';
 import { parseFormula } from '../../src/core/index.js';
-import { fraction } from './samples.js';
+import { installWord } from '../../src/word/index.js';
+import { exportDraft } from '../../src/ui/model.js';
+import { Channel } from '../word/channel.js';
+import { fraction, sine, sum } from './samples.js';
 
 // Те же обработчики поля и модель редактора, без браузера и системного буфера.
 function dispatch(field, name, input = {}) {
@@ -114,4 +117,105 @@ test('Поздний ответ не показывает прежний усп�
   requests[3].resolve();
   await Promise.resolve();
   assert.equal(log.at(-1).message, '');
+});
+
+test('Границы аргументов можно проверить без второго действия, оформление требует прежнего подтверждения', t => {
+  const { field, session, transfer, dialogs, log } = mount(t);
+  transfer.setTarget('docs');
+  for (const source of ['\\sum_{k=2}^m k^3', '\\log_4 p', '\\int_2^5 r\\,dr', '\\sin x']) {
+    session.setDraft(source, 'latex');
+    const revision = session.revision;
+    assert.match(transfer.forCopy(false).advisory, /Сверьте границы/);
+    const copy = dispatch(field, 'copy');
+    assert.deepEqual(parseFormula(copy.values.get('text/plain'), 'latex').tree, session.current.draft.tree);
+    assert.equal(dialogs.length, 0);
+    assert.match(log.at(-1).message, /сверьте границы/);
+    assert.equal(session.revision, revision);
+  }
+  session.setDraft('\\mathbf{\\sin u}', 'latex');
+  assert.equal(dispatch(field, 'copy').values.size, 0);
+  assert.equal(dialogs.length, 1);
+  assert.match(dialogs[0].warnings.join(' '), /жирное/);
+  assert.match(dialogs[0].warnings.join(' '), /аргумента функции/);
+  for (const payload of [sum, sine]) {
+    session.clear();
+    const { reads } = dispatch(field, 'paste', { [DOCS_MIME]: payload, 'text/plain': 'unrelated' });
+    assert.deepEqual(reads, [DOCS_MIME]);
+    assert.ok(session.current.draft.ready);
+    const { warnings, advisory } = session.current.draft;
+    assert.match(warnings.join(' '), /структура/);
+    assert.match([...warnings, advisory].join(' '), /Сверьте границы/);
+    assert.equal(dialogs.length, 1);
+  }
+});
+
+test('Отдельная подсказка о границах не требует второго нажатия после импорта из Docs', async t => {
+  const { field, session, transfer, dialogs } = mount(t);
+  for (const [command, sample, hint] of [
+    ['\\sin', '\x1a\x1f-a\x1e', /аргумента функции/],
+    ['\\intab', '\x1a\x19\x1d\x1b-bdb\x1e', /подынтегрального/],
+    ['\\sumab', '\x1a\x19\x1d\x1b-c\x1e', /суммы/],
+  ]) {
+    session.clear();
+    const payload = JSON.stringify({ data: JSON.stringify({ resolved: {
+      dsl_spacers: sample, dsl_styleslices: [
+        { stsl_type: 'equation_function', stsl_styles: [null, { eqfs_c: command }] },
+      ],
+    } }) });
+    dispatch(field, 'paste', { [DOCS_MIME]: payload });
+    const draft = session.current.draft;
+    assert.match(draft.advisory, hint);
+    assert.deepEqual(draft.warnings, []);
+    const tree = structuredClone(draft.tree);
+    for (const target of ['word', 'docs', 'omml', 'latex']) {
+      transfer.setTarget(target);
+      const expected = transfer.forCopy(false);
+      assert.deepEqual(expected.warnings, []);
+      assert.equal(dispatch(field, 'copy').values.get('text/plain'), expected.text);
+      assert.equal(dialogs.length, 0);
+    }
+    assert.deepEqual(session.current.draft.tree, tree);
+    const webview = new Channel(), buttons = {};
+    const controller = installWord({
+      bindDraftContext:session.bindDraftContext,
+      getDraft:() => ({ ...draft, revision:session.revision, warnings:[...draft.warnings,...draft.previewWarnings] }),
+      exportFormula:format => exportDraft(draft, format),
+      onChange:() => () => {}, getPanel:() => 'editor', notify() {},
+      addAction(options) { return buttons[options.id] = { ...options, remove() {} }; },
+    }, { webview, timeoutMs:1000 });
+    try {
+      webview.select('caret');
+      await controller.ready;
+      const pending = buttons['word-insert'].onClick();
+      assert.deepEqual(webview.sent.map(x => x.action), ['selection', 'insert']);
+      const omml = webview.sent.at(-1).omml;
+      assert.deepEqual(parseFormula(omml, 'omml').tree, tree);
+      webview.select('equation', { omml });
+      await pending;
+    } finally { controller.dispose(); }
+  }
+});
+
+test('Смена назначения отменяет прежний ответ, а отказ для текущей цели сохраняет подсказку', async t => {
+  const calls = [];
+  const { session, transfer, dialogs, log } = mount(t, {
+    writeText: () => new Promise((resolve, reject) => calls.push({ resolve, reject })),
+  });
+  session.setDraft('\\sum_{j=2}^p z', 'latex');
+  for (const method of ['resolve', 'reject']) {
+    transfer.setTarget('docs');
+    transfer.copy();
+    transfer.setTarget('word');
+    transfer.setTarget('docs');
+    calls.at(-1)[method]();
+    await Promise.resolve();
+    assert.equal(log.at(-1).message, '');
+    assert.equal(dialogs.length, 0);
+  }
+  transfer.copy();
+  calls.at(-1).reject();
+  await Promise.resolve();
+  assert.equal(dialogs.length, 1);
+  assert.match(dialogs[0].warnings.join(' '), /слагаемого под знаком суммы/);
+  assert.equal(dialogs[0].text, transfer.forCopy(false).text);
 });

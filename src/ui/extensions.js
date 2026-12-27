@@ -44,12 +44,14 @@ function createNotifications(navigation,workspace) {
   close.title='Скрыть уведомление';
   close.setAttribute('aria-label',close.title);
   close.innerHTML=icon('close');
-  status.before(frame);
+  const home=document.createComment('notifications');
+  status.before(frame,home);
   frame.append(status,close);
   const bar=document.querySelector('.bar'), meta=document.querySelector('.meta');
   let timer, pending, previousFocus, panelOnly=false;
   function place() {
     if(status.hidden) return;
+    if(frame.classList.contains('copy-result')) return;
     const root=document.documentElement;
     const viewport={width:root.clientWidth,height:root.clientHeight};
     const scrollTop=status.scrollTop;
@@ -126,7 +128,9 @@ function createNotifications(navigation,workspace) {
     clearTimeout(timer);
   });
   frame.addEventListener('focusout',event=>{
-    if(!frame.contains(event.relatedTarget) && !status.hidden) timer=setTimeout(dismiss,2600);
+    if(!frame.contains(event.relatedTarget) && !status.hidden && !frame.classList.contains('copy-result')) {
+      timer=setTimeout(dismiss,2600);
+    }
   });
   document.addEventListener('keydown',event=>{
     if(event.key==='Escape' && frame.contains(event.target)) {
@@ -143,14 +147,32 @@ function createNotifications(navigation,workspace) {
   const observer=new ResizeObserver(schedule);
   for(const node of [bar,navigation,workspace]) observer.observe(node);
   new MutationObserver(schedule).observe(status,{attributeFilter:['hidden'],childList:true});
-  function notify(message,kind='info',{untilPanelChange=false}={}) {
+  function notify(message,kind='info',{untilPanelChange=false,copyAdvice=false}={}) {
     panelOnly=untilPanelChange;
     clearTimeout(timer);
+    // Уведомление с границами должно читаться даже там, где для всплывающей
+    // плашки нет места. Выделяем собственную строку рядом с текущим вводом.
+    const anchor=copyAdvice && (document.activeElement?.closest('.titlebar,.source-line') ||
+      document.querySelector('#editorPanel .canvas'));
+    if(anchor) {
+      frame.classList.add('copy-result');
+      frame.removeAttribute('style');
+      status.style.removeProperty('max-height');
+      status.removeAttribute('tabindex');
+      anchor.after(frame);
+    } else if(frame.classList.contains('copy-result')) {
+      frame.classList.remove('copy-result');
+      home.before(frame);
+    }
     status.className=kind;
     status.textContent=message;
     status.hidden=!message;
     if(message) {
       status.scrollTop=0;
+      if(anchor) {
+        frame.scrollIntoView({block:'nearest',inline:'nearest'});
+        return;
+      }
       place();
       timer=setTimeout(dismiss,kind==='success'?2600:7500);
     }

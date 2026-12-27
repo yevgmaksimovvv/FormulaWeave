@@ -471,6 +471,12 @@ dialog header {gap:8px;margin-bottom:16px}
   width:max-content;max-width:min(570px,calc(100% - 16px));
 }
 #notice-frame:has(#notification[hidden]) {display:none}
+#notice-frame.copy-result {
+  position:relative;inset:auto;width:auto;max-width:none;z-index:auto;
+  margin:8px var(--edge) 12px;scroll-margin-block:10px;
+}
+.titlebar + #notice-frame.copy-result,.source-line + #notice-frame.copy-result {margin-inline:0}
+#notice-frame.copy-result #notification {box-shadow:none;overflow:visible}
 #notification {
   padding:10px 42px 10px 15px;border-radius:10px;background:#232d46;color:white;
   box-shadow:0 8px 26px #1521412b;font-size:14px;overflow-wrap:anywhere;
@@ -493,6 +499,34 @@ dialog header {gap:8px;margin-bottom:16px}
 .primary:hover:enabled {background:var(--accent-strong);color:white}
 .primary:disabled {background:#e4e6f4;color:#59627f}
 #dialogBody .primary {width:100%;margin-top:15px;white-space:normal}
+#dialog[open]:has(.output) {
+  display:flex;flex-direction:column;max-height:calc(100dvh - 24px);overflow-y:auto;
+}
+#dialog:has(.output) header {flex:none;margin-bottom:12px}
+#dialogBody:has(.output) {display:flex;flex-direction:column;min-height:0;gap:12px}
+#dialogBody:has(.output) > * {margin:0;flex:none}
+#dialogBody:has(.output) .output {height:clamp(54px,16dvh,110px)}
+#dialogBody:has(.output) #copy-warnings {
+  flex:0 1 auto;min-height:min(4.5em,30dvh);overflow-y:auto;
+  scrollbar-gutter:stable;border-radius:4px;
+}
+#copy-warnings:focus {outline:3px solid var(--focus);outline-offset:3px}
+#dialogBody #copy-warnings .warnings {margin:0;padding:2px 6px 2px 20px}
+#copy-more {font-size:13px;font-weight:550;color:var(--accent-strong)}
+@media(max-height:500px) {
+  #dialog:has(.output) {padding:12px 16px 16px}
+  #dialog:has(.output) header {margin-bottom:8px}
+  #dialogBody:has(.output) {gap:8px}
+  #dialogBody:has(.output) p {font-size:13px;line-height:1.35}
+  #dialogBody:has(.output) .output {padding:6px 8px;height:54px}
+}
+@media(max-height:340px) {
+  #dialog[open]:has(.output) {max-height:calc(100dvh - 8px);padding:8px 14px}
+  #dialog:has(.output) header {margin-bottom:6px}
+  #dialog:has(.output) h2 {font-size:16px}
+  #dialogBody:has(.output) {gap:6px}
+  #dialogBody:has(.output) .output {height:45px}
+}
 #navigation,#extensionActions {display:flex;align-items:center;gap:5px}
 #navigation {margin-inline:32px auto}
 #navigation button {color:var(--muted)}
@@ -568,6 +602,14 @@ dialog header {gap:8px;margin-bottom:16px}
   dialog .choice {flex-wrap:wrap;gap:6px;padding-inline:0}
 }
 @media(max-width:255px) {
+  #dialog[open]:has(.output) {padding:10px;width:calc(100% - 8px)}
+  #dialog:has(.output) header {gap:3px}
+  #dialogBody #copy-warnings .warnings {list-style:none;padding-inline:0}
+  #dialogBody:has(.output) #copy-warnings {scrollbar-gutter:auto}
+  #dialogBody #copy-warnings li+li {border-top:1px solid currentColor;padding-top:8px}
+  #notice-frame.copy-result {margin-inline:2px}
+  #notice-frame.copy-result #notification {padding:8px;line-height:18px}
+  #notice-frame.copy-result #notification::before {content:'';float:right;width:34px;height:34px}
   .actions .export {display:grid;grid-template-columns:minmax(0,1fr);width:100%}
   #copy {border-radius:11px 11px 0 0}
   .target {border-radius:0 0 11px 11px}
