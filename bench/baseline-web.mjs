@@ -57,7 +57,7 @@ function peakRss(pid) {
   throw Error('Renderer peak RSS requires Windows or Linux');
 }
 
-export async function trial(sample, buffer, entry = new URL('../dist/index.html', import.meta.url)) {
+export async function trial(sample, buffer, entry = new URL('../dist/index.html', import.meta.url), indexProbe = false) {
   assert.equal(entry.protocol, 'file:');
   const errors = [];
   const metrics = {};
@@ -71,6 +71,16 @@ export async function trial(sample, buffer, entry = new URL('../dist/index.html'
     step = 'startup';
     const ctx = await browser.newContext(context);
     await ctx.addInitScript(isolate);
+    if (indexProbe) await ctx.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message', ({ data }) => {
+            if (data?.indexReport) window.measuredIndex = data.indexReport;
+          });
+        }
+      };
+    });
     const page = await ctx.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', () => errors.push('page-error'));
@@ -150,6 +160,7 @@ export async function trial(sample, buffer, entry = new URL('../dist/index.html'
     step = 'integrity';
     result.mode = await page.locator('#docx').getAttribute('data-processor');
     result.workers = page.workers().length;
+    if (indexProbe) result.indexReport = await page.evaluate(() => window.measuredIndex);
     assert.equal(await dw('alert').textContent(), '');
     result.documentSha256 = verifyCopy(sample, Buffer.concat(bytes));
   } catch (error) {
