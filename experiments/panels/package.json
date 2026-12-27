@@ -1,0 +1,9 @@
+{
+  "name": "local-check-panel",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "lit": "3.3.3",
+    "svelte": "5.63.0"
+  }
+}
