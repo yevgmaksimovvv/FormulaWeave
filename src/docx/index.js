@@ -1,5 +1,5 @@
 import * as formulaCore from '../core/index.js';
-import { check, limits, pack, sameBytes, unpack } from './archive.js';
+import { check, limits, packVerified, unpack } from './archive.js';
 import { prepare, transact, verifyPlan } from './edit.js';
 import { inventory } from './inventory.js';
 import { readPackage } from './package.js';
@@ -39,16 +39,12 @@ function exportParts(parts, updated, index) {
   check(!index.readOnly, index.readOnly);
   const combined = new Map(parts);
   for (const [name, text] of updated) combined.set(name, new TextEncoder().encode(text));
-  const result = pack(combined);
-  const checked = unpack(result);
-  check(checked.size === combined.size, 'При упаковке изменился состав DOCX.');
-  for (const [name, bytes] of combined)
-    check(checked.has(name) && sameBytes(bytes, checked.get(name)), 'Не удалось сверить части после упаковки DOCX.');
+  const { bytes, checked } = packVerified(combined);
   const reopened = inventory(readPackage(checked));
   check(!reopened.readOnly && reopened.objects.length === index.objects.length &&
     reopened.objects.every((item, i) => item.omml === index.objects[i].omml && item.number === index.objects[i].number),
   'Не удалось повторно прочитать исправленную копию DOCX.');
-  return result;
+  return bytes;
 }
 
 export function openDocx(input, core = formulaCore) {

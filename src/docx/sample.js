@@ -1,6 +1,6 @@
 import { parseFormula, serializeFormula } from '../core/index.js';
 import { inspectTree } from '../ui/model.js';
-import { check, pack, unpack } from './archive.js';
+import { check, packVerified } from './archive.js';
 import { inventory } from './inventory.js';
 import { CONTENT, MIME, OFFICE, REL, readPackage } from './package.js';
 import { escapeText, M, W } from './xml.js';
@@ -31,7 +31,7 @@ function makeDocument(body) {
 ${body}
 <w:sectPr/></w:body></w:document>`;
   const encode = value => new TextEncoder().encode(value);
-  return pack(new Map([
+  return packVerified(new Map([
     ['[Content_Types].xml', encode(types)], ['_rels/.rels', encode(relations)],
     ['word/document.xml', encode(document)],
   ]));
@@ -47,13 +47,13 @@ export function checkedOMML(tree) {
 
 export function formulaDocx(tree) {
   const omml = checkedOMML(tree);
-  const result = makeDocument(`<w:p>${omml}</w:p>`);
-  const { objects } = inventory(readPackage(unpack(result)));
+  const { bytes, checked } = makeDocument(`<w:p>${omml}</w:p>`);
+  const { objects } = inventory(readPackage(checked));
   check(objects.length === 1 && objects[0].kind === 'formula', 'Не удалось сохранить отдельную формулу.');
   const parsed = parseFormula(objects[0].omml, 'omml');
   check(!parsed.warnings.length && checkedOMML(parsed.tree) === omml,
     'При повторном открытии изменилась формула. Сохранение отменено.');
-  return result;
+  return bytes;
 }
 
 export function demoDocx() {
@@ -71,5 +71,5 @@ ${numbered(4, run('P=') + ratio(run('A'), run('T')))}
 ${heading}
 <w:p>${text('Температуру T измеряют в кельвинах. Обозначение в этом разделе сохраняется.')}</w:p>
 ${numbered(5, run('β=') + ratio(run('1'), run('T')))}
-${numbered(6, sub('δ', 'T') + run('=') + ratio(run('T−') + sub('T', '0'), sub('T', '0')))}`);
+${numbered(6, sub('δ', 'T') + run('=') + ratio(run('T−') + sub('T', '0'), sub('T', '0')))}`).bytes;
 }
