@@ -28,7 +28,10 @@ export async function firstRun(page, label) {
     assert.doesNotMatch(await page.locator('body').innerText(),/SHA-?256|npm ci/iu);
     await page.keyboard.type('x+1');
     assert.equal(await page.locator('#source').inputValue(),'x+1');
-    await guide.focus();
+    for (let i=0; i<48 && await focus() !== 'word-guide'; i++) {
+      await page.keyboard.press('Tab');
+    }
+    assert.equal(await focus(),'word-guide','Help is reachable with Tab');
     await page.keyboard.press('Enter');
     await page.locator('#dialog[open]').waitFor();
     const text = await dialog.innerText();

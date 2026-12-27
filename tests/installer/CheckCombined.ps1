@@ -168,7 +168,27 @@ foreach ($name in 'FormulaWeave.files', 'Payload.zip') {
 }
 $test = Join-Path $work 'Tests.exe'
 [IO.File]::Copy((Join-Path $build 'bin\Tests.exe'), $test)
-& $test --combined $Revision | Out-Host
+& $test --combined $Revision $word | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Candidate installation scenario failed.' }
+
+# Resolve an actual Shell Link, but keep the test in headless Chromium.
+$linkPath = Join-Path $work 'entry.lnk'
+Assert-PlainPath $linkPath
+if (!(Test-Path -LiteralPath $linkPath -PathType Leaf)) { throw 'Missing test shortcut.' }
+$shell = New-Object -ComObject WScript.Shell
+try {
+    $link = $shell.CreateShortcut($linkPath)
+    try {
+        $resolved = $link.TargetPath
+        if ($resolved -ne (Join-Path $word 'web\index.html') -or
+            $link.WorkingDirectory -ne (Join-Path $word 'web') -or $link.Arguments) {
+            throw 'Unexpected target, working directory or arguments.'
+        }
+    } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link) }
+} finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) }
+Assert-PlainPath $resolved
+& node (Join-Path $PSScriptRoot 'portable.mjs') ([IO.Path]::GetDirectoryName($resolved)) --shortcut | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'Shortcut target failed offline.' }
+Write-Host 'Shell Link OK. Installer .lnk resolved to verified web/index.html, target opened offline.'
 
 Write-Output $word

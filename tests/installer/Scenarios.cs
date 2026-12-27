@@ -537,9 +537,14 @@ namespace FormulaWeave.Setup
         {
             try
             {
-                if (args.Length == 2 && args[0] == "--combined")
+                if (args.Length == 3 && args[0] == "--combined")
                 {
+                    Check(Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted" &&
+                        Environment.GetEnvironmentVariable("GITHUB_SHA") == args[1], "combined runner only");
                     Candidate(args[1]);
+                    // Use the installer implementation with a test-only destination.
+                    new WindowsPlatform().WriteShortcut(
+                        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "entry.lnk"), args[2]);
                     return 0;
                 }
                 work = args[0];
