@@ -4,12 +4,17 @@ param(
     [switch] $Offline,
     [switch] $Candidate,
     [switch] $CheckPortable,
+    [switch] $CheckCombined,
     [string] $CacheDir,
     [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $ExpectedRevision
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($CheckCombined -and (!$Candidate -or !$CheckPortable -or !$IsWindows -or
+    $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true')) {
+    throw 'Combined checks require the candidate and portable checks on GitHub-hosted Windows.'
+}
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $build = Join-Path $root 'installer\BuildFromSource.ps1'
 $head = git.exe --no-optional-locks --no-replace-objects -C $root rev-parse --verify 'HEAD^{commit}'
@@ -60,18 +65,7 @@ if ($Candidate) {
     & (Join-Path $PSScriptRoot 'TestCandidate.ps1') -Source $target -Revision $head
 }
 
-# Repeat offline from a second export without reusing any intermediate output.
-# Compare the portable ZIP. Each EXE is verified against its own checksums.
-$options.Offline = $true
-$options.Candidate = $false
-$options.OutDir = "$target offline"
-$second = & $build @options
 $zip = "FormulaWeave-Portable-$($manifest.version).zip"
-if ((Get-FileHash -LiteralPath (Join-Path $second $zip)).Hash -cne $manifest.artifacts[$zip]) {
-    throw 'The portable package changed between builds of the same revision.'
-}
-Write-Host 'OK. Identical portable ZIP offline. Rejected dirty sources, a different commit and an occupied destination.'
-
 if ($CheckPortable) {
     # Use the verified first package, not the web build or the second export.
     $archive = Join-Path $target $zip
@@ -84,3 +78,26 @@ if ($CheckPortable) {
     & node (Join-Path $PSScriptRoot 'portable.mjs') $unpacked
     if ($LASTEXITCODE -ne 0) { throw 'Failed to run the extracted portable ZIP.' }
 }
+
+if ($CheckCombined) {
+    $record = Join-Path $target 'verified.json'
+    $pin = @($before | Where-Object { $_.Path -eq $record })
+    if ($pin.Count -ne 1) { throw 'Missing independent receipt hash.' }
+    $package = & (Join-Path $PSScriptRoot 'CheckCombined.ps1') -Folder $target -Revision $head -Pin $pin[0].Hash -Unpacked $unpacked
+    $verified = Get-Content -LiteralPath $record -Raw | ConvertFrom-Json -AsHashtable
+    & (Join-Path $PSScriptRoot 'ModelCandidate.ps1') -Package $package -ExchangeSha256 $verified.exchangeSha256
+    & node (Join-Path $PSScriptRoot 'offline.mjs') $unpacked
+    if ($LASTEXITCODE -ne 0) { throw 'Combined offline check failed.' }
+    & (Join-Path $root 'installer\CheckCandidate.ps1') -Folder $target -ExpectedRevision $head -ReceiptSha256 $pin[0].Hash
+}
+
+# Repeat offline from a second export without reusing any intermediate output.
+# Compare the portable ZIP. Each EXE is verified against its own checksums.
+$options.Offline = $true
+$options.Candidate = $false
+$options.OutDir = "$target offline"
+$second = & $build @options
+if ((Get-FileHash -LiteralPath (Join-Path $second $zip)).Hash -cne $manifest.artifacts[$zip]) {
+    throw 'The portable package changed between builds of the same revision.'
+}
+Write-Host 'OK. Identical portable ZIP offline. Rejected dirty sources, a different commit and an occupied destination.'
