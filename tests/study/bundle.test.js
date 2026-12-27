@@ -22,17 +22,21 @@ test('study checks all imports before creating or replacing editor.js', async t 
   await assert.rejects(build(), /Unexpected study dependency: src\/clipboard\/transfer\.js/);
   await assert.rejects(readFile(result), { code: 'ENOENT' });
 
-  await write('study/editor.js', 'import "../src/clipboard/arguments.js"');
-  await write('src/clipboard/arguments.js', 'window.allowed = true');
+  await mkdir(join(root, 'src/core'));
+  await write('study/editor.js', 'import "../src/core/arguments.js"');
+  await write('src/core/arguments.js', 'window.allowed = true');
   await build();
   const previous = await readFile(result, 'utf8');
   assert.match(previous, /allowed/);
+  await write('study/editor.js', 'import "../src/clipboard/arguments.js"');
+  await write('src/clipboard/arguments.js', 'window.unexpected = true');
+  await assert.rejects(build(), /Unexpected study dependency: src\/clipboard\/arguments\.js/);
+  assert.equal(await readFile(result, 'utf8'), previous);
   await write('src/clipboard/arguments.js', 'import "../../study/main.js"');
   await assert.rejects(build(), /Unexpected study dependency: src\/clipboard\/arguments\.js/);
   assert.equal(await readFile(result, 'utf8'), previous);
-  await write('src/clipboard/arguments.js', 'window.changed = true');
   await mkdir(join(root, 'src/contracts'));
-  await write('src/contracts/input.js', 'import "../clipboard/arguments.js"');
+  await write('src/contracts/input.js', 'import "../core/arguments.js"');
   await write('study/editor.js', 'import "../src/contracts/input.js"');
   await assert.rejects(build(), /Unexpected study dependency: src\/contracts\/input\.js/);
   assert.equal(await readFile(result, 'utf8'), previous);

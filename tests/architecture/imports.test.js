@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { build } from 'esbuild';
 import { check, checkExceptions, graph, sources } from '../../scripts/boundaries.mjs';
 
 const ui = 'src/ui/editor.js';
@@ -126,6 +127,20 @@ test('в сравнении с базой допустимы только уда
     [row, row], [smaller, [core, ui, ['two'], 120]], [[core, ui, ['one', 'one'], 120]],
     [[core, ui, ['extra'], 120]], [[core, ui, ['one'], 125]], [[core, 'src/ui/new.js', ['one'], 120]],
   ]) assert.throws(() => checkExceptions(rules, [row]), /исключени/);
+});
+
+test('модель, чтение файлов и обработчик DOCX не загружают экран и буфер обмена', async () => {
+  const legacy = JSON.parse(readFileSync('scripts/legacy-imports.json', 'utf8'));
+  assert.ok(!legacy.some(([, , , issue]) => issue === 120));
+  const { metafile } = await build({
+    entryPoints: ['src/core/index.js', 'src/core/model.js', 'src/files/model.js', 'src/docx/processor-entry.js'],
+    outdir: 'dist', bundle: true, write: false, metafile: true, format: 'esm', target: 'es2022',
+  });
+  const inputs = Object.keys(metafile.inputs);
+  for (const path of inputs) {
+    if (path.startsWith('src/')) assert.match(path, /^src\/(core|contracts|files|docx)\//);
+    else assert.doesNotMatch(path, /^node_modules\/mathlive\//);
+  }
 });
 
 test('схема в документации совпадает с импортами всех модулей src', () => {
