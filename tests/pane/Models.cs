@@ -104,6 +104,34 @@ internal static class Models
         Check(b.Writes == 0, "reject arbitrary replacements");
     }
 
+    private static string Replacement(Bridge bridge)
+    {
+        var json = new JavaScriptSerializer();
+        var read = json.Serialize(new { id = Bridge.IdPrefix + "1", version = 1, action = "selection" });
+        var target = json.Deserialize<Dictionary<string, object>>(bridge.Dispatch(read));
+        return json.Serialize(new {
+            id = Bridge.IdPrefix + "2", version = 1, action = "replace", token = target["token"],
+            documentId = target["documentId"], windowId = target["windowId"], omml = FixtureSession.Formula(2)
+        });
+    }
+
+    private static void LostConfirmation()
+    {
+        var slot = new PaneSlot<object>();
+        var owner = new object();
+        slot.Connect(owner);
+        var connected = slot.Bind(owner);
+        var session = new Session();
+        var bridge = new Bridge(new FixtureSession(session), active: delegate {
+            if (session.Writes > 0) slot.Revoke();
+            return connected();
+        });
+        var response = bridge.Dispatch(Replacement(bridge));
+        var result = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(response);
+        Check(session.Writes == 1 && !(bool)result["ok"] && !result.ContainsKey("token") &&
+            (string)result["error"] == WordRecord.Unknown, "pane disconnected during write confirmation");
+    }
+
     private static void DeferredWrite(bool reconnect)
     {
         var slot = new PaneSlot<object>();
@@ -111,13 +139,7 @@ internal static class Models
         slot.Connect(previous);
         var session = new Session();
         var bridge = new Bridge(new FixtureSession(session), active: slot.Bind(previous));
-        var json = new JavaScriptSerializer();
-        var read = json.Serialize(new { id = Bridge.IdPrefix + "1", version = 1, action = "selection" });
-        var target = json.Deserialize<Dictionary<string, object>>(bridge.Dispatch(read));
-        var write = json.Serialize(new {
-            id = Bridge.IdPrefix + "2", version = 1, action = "replace", token = target["token"],
-            documentId = target["documentId"], windowId = target["windowId"], omml = FixtureSession.Formula(2)
-        });
+        var write = Replacement(bridge);
         Func<string> queued = () => bridge.Dispatch(write);
         // The RPC thread revokes access. STA teardown has not yet run, so
         // the old bridge still has a matching target and a usable session.
@@ -126,8 +148,9 @@ internal static class Models
         worker.Join();
         var next = new object();
         if (reconnect) slot.Connect(next);
-        var result = json.Deserialize<Dictionary<string, object>>(queued());
-        Check(!(bool)result["ok"] && session.Writes == 0 && slot.Bind(next)() == reconnect,
+        var result = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(queued());
+        Check(!(bool)result["ok"] && (string)result["error"] != WordRecord.Unknown &&
+            session.Writes == 0 && slot.Bind(next)() == reconnect,
             reconnect ? "reconnection cannot revive a queued write" : "queued write blocked before STA disposal");
     }
 
@@ -180,6 +203,7 @@ internal static class Models
             Messages();
             DeferredWrite(false);
             DeferredWrite(true);
+            LostConfirmation();
             Automation();
             if (args.Length == 1 && args[0] == "--live") Live.Run();
             return 0;
