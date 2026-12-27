@@ -8,7 +8,7 @@ namespace FormulaWeave.Word
 {
     // В отдельном приватном профиле доступны только встроенные оболочка и
     // скрипт обмена. Экземпляр Bridge редактора сюда не передаётся.
-    internal sealed class DocsWebView : IDisposable
+    internal sealed class DocsWebView : IDocsConverter
     {
         internal const string Entry = OfflineSite.Origin + "word-exchange.html";
         internal const string Script = OfflineSite.Origin + "word-exchange.js";
@@ -19,9 +19,9 @@ namespace FormulaWeave.Word
         private CoreWebView2Controller controller;
         private CoreWebView2 core;
         private bool navigated, closed;
-        internal Action Loaded;
-        internal Action<string> Received;
-        internal Action Failed;
+        private Action Loaded;
+        private Action<string> Received;
+        private Action Failed;
 
         internal DocsWebView(Control owner) { this.owner = owner; }
 
@@ -59,13 +59,16 @@ namespace FormulaWeave.Word
             catch (InvalidOperationException) { /* Word завершает работу. */ }
         }
 
-        internal async void Start()
+        public async void Start(Action loaded, Action<string> received, Action failed)
         {
             if (closed) return;
+            Loaded = loaded;
+            Received = received;
+            Failed = failed;
             try
             {
-                EditorForm.PrepareLoader();
-                var environment = await CoreWebView2Environment.CreateAsync(null, EditorForm.BrowserData);
+                WebViewRuntime.PrepareLoader();
+                var environment = await CoreWebView2Environment.CreateAsync(null, WebViewRuntime.BrowserData);
                 if (closed || owner.IsDisposed || owner.InvokeRequired)
                 {
                     if (!closed) Later(Failed);
@@ -137,7 +140,7 @@ namespace FormulaWeave.Word
             Later(delegate { if (core.Source == Entry) Received(message); });
         }
 
-        internal void Post(string json)
+        public void Post(string json)
         {
             if (closed || core == null || core.Source != Entry) throw new InvalidOperationException();
             core.PostWebMessageAsJson(json);

@@ -25,11 +25,9 @@ namespace FormulaWeave.Word
     public sealed partial class AddIn
     {
         private const string Off = "Обмен выключен";
-        private const string Failed = "Нет связи. Включите обмен заново.";
+        private const string Failed = DocsService.Failed;
         private object ribbon;
-        private DocsExchange exchange;
-        private DocsWebView converter;
-        private Timer deadline;
+        private DocsService exchange;
         private DocsNotice feedback;
         private string notice = Off;
 
@@ -81,29 +79,15 @@ namespace FormulaWeave.Word
             {
                 if (!DocsWebView.Available) { Report("Нет модуля обмена. Проверьте комплект."); return; }
                 if ((int)((dynamic)application).Documents.Count == 0) { Report("Сначала откройте документ"); return; }
-                var view = new DocsWebView(dispatcher);
-                converter = view;
-                var session = new DocsExchange(new WordSession(application), new DocsClipboard(dispatcher.Handle), view.Post);
-                exchange = session;
-                var timer = new Timer { Interval = 20000 };
-                deadline = timer;
-                timer.Tick += delegate
-                {
-                    if (exchange == session && session.Waiting) DisconnectDocs("Нет ответа. Включите обмен заново.");
-                };
-                view.Loaded = delegate { if (exchange == session && dispatcher != null) session.Hello(); };
-                view.Received = delegate(string message)
-                {
-                    if (exchange != session || dispatcher == null || !session.Waiting) return;
-                    session.Receive(message);
-                    if (exchange != session) return;
-                    if (!session.Waiting) timer.Stop();
-                    ShowDocsResult(session);
-                };
-                view.Failed = delegate { if (exchange == session) DisconnectDocs(Failed); };
-                timer.Start();
-                Report(session.Status);
-                dispatcher.BeginInvoke((MethodInvoker)view.Start);
+                var owner = dispatcher;
+                if (owner == null || exchange != null) return;
+                DocsService service = null;
+                Func<bool> active = () => dispatcher == owner && exchange == service;
+                service = new DocsService(new WordSession(application, active), new DocsClipboard(owner.Handle),
+                    new DocsWebView(owner), active, DocsChanged, Schedule);
+                exchange = service;
+                Report(service.Status);
+                owner.BeginInvoke((MethodInvoker)service.Start);
             }
             catch (Exception error)
             {
@@ -112,30 +96,28 @@ namespace FormulaWeave.Word
             }
         }
 
+        private static IDisposable Schedule(int milliseconds, Action tick)
+        {
+            var timer = new Timer { Interval = milliseconds };
+            timer.Tick += delegate { tick(); };
+            timer.Start();
+            return timer;
+        }
+
         private void EndDocs(string reason)
         {
-            DismissDocsNotice();
-            if (exchange != null) exchange.Stop();
+            var service = exchange;
             exchange = null;
-            CloseDocsChannel();
+            if (service != null) service.Dispose();
+            DismissDocsNotice();
             Report(reason);
         }
 
-        private void CloseDocsChannel()
+        private void DocsChanged(DocsService service)
         {
-            if (deadline != null) deadline.Dispose();
-            deadline = null;
-            if (converter != null) converter.Dispose();
-            converter = null;
-        }
-
-        private void DisconnectDocs(string reason)
-        {
-            var session = exchange;
-            session.Disconnect(reason);
-            CloseDocsChannel();
-            if (!session.GuardingCopy) exchange = null;
-            ShowDocsResult(session);
+            if (exchange != service || dispatcher == null) return;
+            if (!service.Enabled) exchange = null;
+            ShowDocsResult(service);
         }
 
         private void DismissDocsNotice()
@@ -144,7 +126,7 @@ namespace FormulaWeave.Word
             feedback = null;
         }
 
-        private void ShowDocsResult(DocsExchange session)
+        private void ShowDocsResult(DocsService session)
         {
             string title = session.Status, advice = session.Advice;
             int generation = session.Generation;
@@ -180,31 +162,13 @@ namespace FormulaWeave.Word
         private void DocsCommand(object control, bool paste, ref bool cancelDefault)
         {
             cancelDefault = false;
-            var session = exchange;
-            if (session == null || (!session.Ready && !session.GuardingCopy) || dispatcher == null || dispatcher.InvokeRequired ||
+            var service = exchange;
+            if (service == null || dispatcher == null || dispatcher.InvokeRequired ||
                 control == null || !Marshal.IsComObject(control)) return;
             try
             {
-                // Возвращаем ответ Word сразу после отправки запроса. Для
-                // неподходящего выделения или буфера остаётся штатная команда.
-                int previous = session.Generation;
-                cancelDefault = session.Begin(paste);
-                if (exchange != session) return;
-                if (!session.Ready)
-                {
-                    CloseDocsChannel();
-                    if (!session.GuardingCopy) exchange = null;
-                }
-                else if (session.Generation != previous)
-                {
-                    deadline.Stop();
-                    if (session.Waiting)
-                    {
-                        deadline.Interval = 8000;
-                        deadline.Start();
-                    }
-                }
-                ShowDocsResult(session);
+                cancelDefault = service.Begin(paste);
+                DocsChanged(service);
             }
             catch (Exception error)
             {

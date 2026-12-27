@@ -484,6 +484,11 @@ namespace FormulaWeave.Tests
         {
             try
             {
+                if (args.Length == 1 && (args[0] == "--measure-exchange" || args[0] == "--measure-with-editor"))
+                {
+                    MeasureExchange(args[0] == "--measure-with-editor");
+                    return 0;
+                }
                 if (args.Length == 1 && (args[0] == "--exchange" || args[0] == "--exchange-release"))
                 {
                     if (args[0] == "--exchange-release")
@@ -518,6 +523,7 @@ namespace FormulaWeave.Tests
                 Ribbon();
                 DocsRead();
                 DocsActions();
+                ServiceTests();
                 Console.WriteLine("OK: {0} checks. No Word, registry writes or WebView startup.", checks);
                 if (args.Length == 1 && args[0] == "--live") LiveWord.Run();
                 return 0;

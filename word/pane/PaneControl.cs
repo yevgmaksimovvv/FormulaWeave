@@ -69,7 +69,7 @@ namespace FormulaWeave.Word
             view = browser;
             try
             {
-                var root = EditorForm.PrepareLoader();
+                var root = WebViewRuntime.PrepareLoader();
                 // Ask the loader for a missing fixed runtime in the proof directory.
                 browser.CreationProperties = new CoreWebView2CreationProperties {
                     UserDataFolder = Path.Combine(root, "profile"),
