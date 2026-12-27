@@ -57,7 +57,7 @@ function controls() {
   return {dialog, close, open, save, input, choose, supported, picker, select, output, feedback, cancel, submit};
 }
 
-export function installFormulaFiles(editor) {
+export function installFormulaFiles(editor, opened) {
   const trigger = button('Файл', 'ff-trigger');
   trigger.insertAdjacentHTML('afterbegin', fileIcon);
   trigger.setAttribute('aria-haspopup','dialog');
@@ -66,7 +66,10 @@ export function installFormulaFiles(editor) {
   const panel = document.getElementById('editorPanel');
   let active, preferred;
 
-  trigger.onclick = () => {
+  trigger.onclick = () => launch(false);
+  return () => launch(true);
+
+  function launch(chooseAgain) {
     if (editor.getPanel() !== 'editor' || document.querySelector('dialog[open]')) return;
     active?.dispose();
     const snapshot = editor.getDraft();
@@ -377,6 +380,7 @@ export function installFormulaFiles(editor) {
           editor.setDraft(data.text, data.format, {context:null});
           if (active !== session) return;
           preferred = data.format;
+          opened?.(selected.name);
           dispose();
           editor.focus();
           const warned = data.warnings.length || !document.getElementById('warning').hidden;
@@ -409,9 +413,10 @@ export function installFormulaFiles(editor) {
       }
     };
 
-    setMode(snapshot.ready ? 'save' : 'open');
+    setMode(snapshot.ready && !chooseAgain ? 'save' : 'open');
     document.body.append(dialog);
     dialog.showModal();
-    (snapshot.ready ? ui.select : ui.choose).focus();
-  };
+    (mode === 'save' ? ui.select : ui.choose).focus();
+    if (chooseAgain) ui.choose.click();
+  }
 }

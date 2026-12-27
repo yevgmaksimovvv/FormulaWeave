@@ -1,3 +1,4 @@
+import { installHistory } from './ui/history.js';
 import { installRecovery } from './ui/recovery.js';
 import { createEditor } from './ui/editor.js';
 import { installClipboard } from './clipboard/index.js';
@@ -10,10 +11,11 @@ export function startEditor({ installWord, installWordTools } = {}) {
   const editor = createEditor();
   installClipboard(editor);
   const word = installWord?.(editor);
-  attachDocx(editor);
+  const chooseDocx = attachDocx(editor, name => history.remember('docx', name));
   installLibrary(editor);
   if (word) installWordTools(editor, word);
-  installFormulaFiles(editor);
-  installRecovery(editor, word);
+  const chooseFormula = installFormulaFiles(editor, name => history.remember('formula', name));
+  const recovery = installRecovery(editor, word);
+  const history = installHistory(editor, recovery, { docx:chooseDocx, formula:chooseFormula });
   return editor;
 }

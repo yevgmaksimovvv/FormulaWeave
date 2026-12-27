@@ -656,15 +656,15 @@ dialog header {gap:8px;margin-bottom:16px}
   dialog h2 {font-size:16px}
 }
 
-.fw-recovery {margin-top:10px;font-size:14px;line-height:1.45;overflow-wrap:anywhere;min-width:0}
-.fw-recovery summary {color:var(--muted);cursor:pointer;padding-block:5px}
-.fw-recovery summary:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
-.fw-recovery label {display:flex;align-items:center;gap:6px;min-height:40px}
-.fw-recovery input {width:18px;height:18px;flex-shrink:0;accent-color:var(--accent)}
-.fw-recovery p {margin:4px 0;color:var(--muted)}
-.fw-recovery button {min-width:0;min-height:36px;color:var(--accent-strong);white-space:normal;height:auto;padding:6px 8px}
-.fw-draft-row {display:flex;flex-wrap:wrap;align-items:center;gap:6px;border-top:1px solid var(--line);padding-block:6px}
-.fw-draft-row span {flex:1 1 190px}
-.fw-draft-row .fw-draft-delete {color:var(--warn)}
+:is(.fw-recovery,.fw-history) {margin-top:10px;font-size:14px;line-height:1.45;overflow-wrap:anywhere;min-width:0}
+:is(.fw-recovery,.fw-history) summary {color:var(--muted);cursor:pointer;padding-block:5px}
+:is(.fw-recovery,.fw-history) summary:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+:is(.fw-recovery,.fw-history) label {display:flex;align-items:center;gap:6px;min-height:40px}
+:is(.fw-recovery,.fw-history) input {width:18px;height:18px;flex-shrink:0;accent-color:var(--accent)}
+:is(.fw-recovery,.fw-history) p {margin:4px 0;color:var(--muted)}
+:is(.fw-recovery,.fw-history) button {min-width:0;min-height:36px;color:var(--accent-strong);white-space:normal;height:auto;padding:6px 8px}
+:is(.fw-draft-row,.fw-history-row) {display:flex;flex-wrap:wrap;align-items:center;gap:6px;border-top:1px solid var(--line);padding-block:6px}
+:is(.fw-draft-row,.fw-history-row) span {flex:1 1 190px}
+:is(.fw-draft-row,.fw-history-row) :is(.fw-draft-delete,.fw-history-delete) {color:var(--warn)}
 .fw-draft-json {display:block;width:100%;min-height:110px;max-width:100%;color:var(--ink);background:var(--bg);border:1px solid var(--muted)}
 .fw-draft-json[hidden] {display:none}
