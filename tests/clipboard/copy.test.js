@@ -77,7 +77,10 @@ test('Редактор получает два провайдера, обычн�
 test('Чистые форматы используют собственный сериализатор ядра без оболочки', () => {
   for (const format of ['latex', 'unicodemath', 'ascii', 'omml', 'mathml']) {
     const actual = prepareFormulaCopy(tree, format, serializer('r', format, ['Проверка']));
-    assert.deepEqual(actual, { text: 'r', format, target: format, warnings: ['Проверка'] });
+    const { outcome, ...record } = actual;
+    assert.deepEqual(record, { text: 'r', format, target: format, warnings: ['Проверка'] });
+    assert.equal(outcome.expected.kind, 'text');
+    assert.equal(outcome.receiver, null);
   }
   for (const invalid of ['html', 'auto', '__proto__', null]) {
     assert.throws(() => prepareFormulaCopy(tree, invalid, serializer('r', 'latex')), /назначение/);

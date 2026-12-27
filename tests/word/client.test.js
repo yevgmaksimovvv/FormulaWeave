@@ -56,7 +56,35 @@ test('ответ с прежним числителем, цветом или о�
   assert.equal(sameWordEquation(split, natural), true);
   assert.equal(sameWordEquation(colored, colored.replace('245BBC', '245bbc')), true);
   assert.equal(sameWordEquation(x, '<broken'), false);
+  const empty = omml('x').replace(/<m:r>.*<\/m:r>/, '');
+  assert.equal(wordMatch(empty, empty), null);
   client.dispose();
+});
+
+test('Сверка отличает служебные свойства Word от пропущенных фрагментов формулы', () => {
+  const sum = omml('\\sum_{k=1}^{8}k');
+  const run = '<m:r><m:t>9</m:t></m:r>';
+  assert.equal(wordMatch(sum, sum.replace('</m:nary>', run + '</m:nary>')), null);
+  const lang = sum.replace('<m:r>', '<m:r w:rsidR="0"><w:rPr><w:lang w:val="ru-RU"/><w:noProof/></w:rPr>');
+  assert.equal(wordMatch(sum, lang), 'exact');
+  assert.equal(wordMatch(sum, lang.replace('<w:noProof/>', '<w:noProof>' + run + '</w:noProof>')), null);
+  const under = omml('\\underline{x}');
+  const omitted = under.replace('<m:pos m:val="bot"/>', '');
+  assert.notEqual(omitted, under);
+  assert.equal(wordMatch(under, omitted), 'exact');
+  assert.equal(wordMatch(under, under.replace('"bot"', '"other"')), null);
+  const matrix = omml('\\begin{matrix}1&\\\\3&4\\end{matrix}');
+  const columns = '<m:mcs><m:mc><m:mcPr><m:count m:val="2"/><m:mcJc m:val="center"/></m:mcPr></m:mc></m:mcs>';
+  const annotated = matrix.replace('<m:m>', '<m:m><m:mPr>' + columns + '</m:mPr>');
+  assert.notEqual(matrix, annotated);
+  assert.equal(wordMatch(matrix, annotated), 'exact');
+  for (const invalid of [
+    annotated.replace('m:val="2"', 'm:val="3"'), annotated.replace('"center"', '"other"'),
+    annotated.replace(columns, columns + columns), annotated.replace('</m:mcs>', run + '</m:mcs>'),
+    annotated.replace('</m:mcPr>', run + '</m:mcPr>'),
+    annotated.replace('m:val="2"/>', 'm:val="2">' + run + '</m:count>'),
+    annotated.replace('<m:mr>', '<m:mr><m:mrPr>' + run + '</m:mrPr>'),
+  ]) assert.equal(wordMatch(matrix, invalid), null);
 });
 
 test('мост запускается только в главном окне локальной надстройки', () => {

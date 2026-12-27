@@ -1,14 +1,12 @@
 import { ClipboardError, DOCS_MIME, plainDocsText, readDocsTree } from './docs.js';
 import { docsLatex } from './vocabulary.js';
 import { argumentAdvice } from './arguments.js';
+import { copyOutcome } from '../core/result.js';
+import { copyHints, docsWarnings as docs, wordWarnings as word } from '../core/result-messages.js';
 import * as localCore from '../core/index.js';
 
 export { DOCS_MIME };
 
-const formats = new Map([
-  ['docs', 'latex'], ['word', 'mathml'], ['latex', 'latex'], ['unicodemath', 'unicodemath'],
-  ['ascii', 'ascii'], ['mathml', 'mathml'], ['omml', 'omml'],
-]);
 const docsFailure = 'Не удалось прочитать формулу Google Документов. Вставьте исходник LaTeX.';
 const importHint = 'Из Google Документов переносится структура формулы. При необходимости сверьте оформление.';
 
@@ -112,20 +110,20 @@ function docsWarnings(text, warnings) {
   let unknown = false;
   // Отсутствующие пределы суммы и интеграла передаются без нижнего
   // или верхнего индекса. Пустая группа вместо аргумента небезопасна.
-  if (/\{\s*\}/.test(text)) warnings.add('Заполните пустые аргументы формулы перед переносом в Google Документы.');
+  if (/\{\s*\}/.test(text)) warnings.add(docs.empty);
   const closers = [];
   const commands = /\\([a-zA-Z]+|.)/g;
   for (let match; (match = commands.exec(text));) {
     const name = match[1];
     const start = commands.lastIndex;
     if (name === 'begin' || name === 'end') {
-      warnings.add('Матрица может потерять сетку при конвертации DOCX в Google Документы. Для обратной правки выберите LaTeX и вставьте исходник текстом или передайте оригинал DOCX без преобразования.');
+      warnings.add(docs.matrix);
     } else if (['mathbf', 'boldsymbol', 'bm'].includes(name)) {
-      warnings.add('Google Документы могут потерять жирное начертание символов.');
+      warnings.add(docs.bold);
     } else if (name === 'mathrm' || name === 'textcolor') {
-      warnings.add('Google Документы могут изменить начертание или цвет символов.');
+      warnings.add(docs.style);
     } else if (name === 'binom') {
-      warnings.add('При экспорте из Google Документов биномиальный коэффициент может стать обычной дробью. Не полагайтесь на такую копию.');
+      warnings.add(docs.binomial);
     } else if (name === 'left' || name === 'right') {
       const mark = text[start] === '\\' ? text.slice(start, start + 2) : text[start];
       if (name === 'left' && delimiters.has(mark)) {
@@ -145,7 +143,7 @@ function docsWarnings(text, warnings) {
       if (!text.startsWith('_{', start) || !/^[^}]+\\(?:to|rightarrow)(?![a-zA-Z])[^}]+/.test(text.slice(start + 2))) unknown = true;
     } else if (name !== '\\' && !docsLatex.has(name)) unknown = true;
   }
-  if (unknown || closers.length) warnings.add('Поддержка части команд LaTeX в Google Документах не подтверждена. Формула может остаться текстом.');
+  if (unknown || closers.length) warnings.add(docs.commands);
 }
 
 // Сериализатор ядра выдаёт только один корневой math. Блочное отображение
@@ -157,17 +155,19 @@ function inlineMathML(text, warnings) {
   const display = /\sdisplay="(?:inline|block)"/;
   const tag = display.test(start) ? start.replace(display, ' display="inline"') : start + ' display="inline"';
   if (/<m(?:over|under)\b[^>]*\baccent(?:under)?="true"/.test(text)) {
-    warnings.add('Word может изменить вид надстрочного или подстрочного знака.');
+    warnings.add(word.accent);
   }
-  if (/\bmathvariant="[^"]*bold/.test(text)) warnings.add('Word может заменить жирное начертание на жирный курсив.');
-  if (/<mo(?:\s[^>]*)?>∗<\/mo>/.test(text)) warnings.add('Word может сохранить математический знак ∗ как *.');
+  if (/\bmathvariant="[^"]*bold/.test(text)) warnings.add(word.bold);
+  if (/<mo(?:\s[^>]*)?>∗<\/mo>/.test(text)) warnings.add(word.asterisk);
   return checkedText(tag + text.slice(end));
 }
 
 // core — локальное ядро. В буфер может попасть только результат его сериализации.
 export function prepareFormulaCopy(tree, target, core) {
-  const format = formats.get(target);
-  if (!format) throw new ClipboardError('Выберите назначение копирования формулы.');
+  let outcome;
+  try { outcome = copyOutcome(target); }
+  catch (error) { throw new ClipboardError(error.message); }
+  const { format } = outcome;
   let result = core.serializeFormula(tree, format);
   if (target === 'docs') result = groupParentheses(tree, result, core);
   const warnings = new Set(result.warnings);
@@ -181,12 +181,12 @@ export function prepareFormulaCopy(tree, target, core) {
     text = checkedText('\\(' + text.trim() + '\\)');
     const scope = argumentAdvice(tree);
     advisory = scope?.advisory;
-    hint = scope?.hint ?? 'Вставьте через Ctrl+V.';
+    hint = scope?.hint ?? copyHints.docs;
   } else if (target === 'word') {
     text = inlineMathML(text, warnings);
-    hint = 'Для OMML используйте надстройку Word.';
+    hint = copyHints.word;
   }
-  return Object.freeze({ target, format, text, warnings: Object.freeze([...warnings]),
+  return Object.freeze({ target, format, text, outcome, warnings: Object.freeze([...warnings]),
     ...(hint ? { hint } : {}), ...(advisory ? { advisory } : {}) });
 }
 
@@ -201,7 +201,7 @@ export function copyFormula(event, prepared) {
   if (event?.type !== 'copy' || event.defaultPrevented || !event.cancelable) return false;
   try {
     const data = event.clipboardData;
-    if (!data || data.types.length || !formats.has(prepared.target)) return false;
+    if (!data || data.types.length || prepared.format !== copyOutcome(prepared.target).format) return false;
     data.setData('text/plain', checkedText(prepared.text));
     event.preventDefault();
     return true;

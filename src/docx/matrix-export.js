@@ -1,4 +1,5 @@
 import { parseFormula } from '../core/index.js';
+import { docxOutcome, writerOutcome } from '../core/result.js';
 import { text } from '../core/tree.js';
 import { inspectTree } from '../ui/model.js';
 import { check, sameBytes, unpack } from './archive.js';
@@ -71,7 +72,7 @@ export function prepareFormulaExport(tree) {
   // Обычная проверка обязательна и для второго варианта. Ошибка в ней
   // возвращается редактору до показа диалога сохранения.
   const bytes = formulaDocx(tree);
-  const standard = { bytes, writer: null };
+  const standard = { bytes, outcome: docxOutcome, writer: null };
   if (!inspectTree(tree, true).emptyCell) return standard;
   try {
     const original = unpack(bytes);
@@ -82,7 +83,7 @@ export function prepareFormulaExport(tree) {
     const count = grids.reduce((sum, grid) => sum + grid.holes.length, 0);
     const adapted = formulaDocx(copy);
     verify(original, part, unpack(adapted), copy, count);
-    return { bytes, writer: { bytes: adapted, grids, count } };
+    return { ...standard, writer: { bytes: adapted, grids, count, outcome: writerOutcome } };
   } catch {
     return { ...standard, warning: unsupported };
   }

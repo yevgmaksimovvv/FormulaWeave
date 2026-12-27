@@ -1,4 +1,5 @@
 import { parseFormula } from '../core/index.js';
+import { wordOutcome } from '../core/result.js';
 import { createWordClient, wordWebView } from './client.js';
 
 export { createWordClient, wordWebView } from './client.js';
@@ -149,7 +150,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     if (!canWrite(draft)) return;
     let output;
     try {
-      output = editor.exportFormula('omml');
+      output = editor.exportFormula(wordOutcome.format);
     } catch (error) {
       approval = null;
       editor.notify(error.message, 'error');
@@ -175,10 +176,16 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     target = approval = null;
     render(draft);
     try {
+      editor.notify('');
       const result = await client.insert({
         revision: current.revision, omml: output.text, replaceText: current.kind === 'text',
       });
       if (closed || result.revision !== client.state.revision) return;
+      const receiver = result.outcome?.receiver;
+      if (receiver?.check !== 'readback' || receiver.kind !== wordOutcome.expected.kind) {
+        editor.notify('Вставка не подтверждена. Проверьте уравнение в Word.', 'warning');
+        return;
+      }
       if (editor.getDraft().revision !== draft.revision) {
         editor.notify('Word принял предыдущую версию. Текущий черновик сохранён. Обновите выделение.', 'warning');
         return;
@@ -186,7 +193,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       let imported;
       try { imported = inspectEquation(result.omml); }
       catch {
-        editor.notify('Word подтвердил вставку, но ответ не удалось разобрать. Проверьте уравнение в документе.', 'warning');
+        editor.notify('Не удалось прочитать ответ Word. Проверьте уравнение в документе.', 'warning');
         return;
       }
       // Never replace a draft with the host's normalized representation.

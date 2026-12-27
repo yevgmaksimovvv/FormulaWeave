@@ -259,7 +259,7 @@ export function linkEditor(editor, { $, ask, current, fileVersion, onApply, pend
         heading: 'Формула из редактора',
         action: 'Сохранить DOCX',
         choice: option?.choice,
-        content: option?.content ?? [preview, el('p', '', 'В новом файле будет одно редактируемое уравнение Word.')],
+        content: option?.content ?? [preview, el('p', '', 'В файле будет одно уравнение. После открытия проверьте его в Word.')],
         warnings: option ? warnings.filter(line => line !== 'В матрице есть пустые ячейки.') : warnings,
         async accept(active) {
           function validate() {
