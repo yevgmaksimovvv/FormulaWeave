@@ -8,6 +8,7 @@ import { semantics } from './semantics.mjs';
 import { textMode } from './text-mode.mjs';
 import { textRoundtrip } from './text-roundtrip.mjs';
 import { textPositions } from './text-positions.mjs';
+import { copyAdvice } from './copy-advice.mjs';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
 import { DOCS_MIME } from '../../src/clipboard/index.js';
 import { fraction as docsFraction, sum, integral, sine, logarithm } from '../clipboard/samples.js';
@@ -98,11 +99,11 @@ async function browserPage(browser,width,height,dpr,virtual=false,fixture=null,l
   const writes=()=>page.evaluate(()=>navigator.clipboard.writes);
   const focused=()=>page.evaluate(()=>document.activeElement.id);
   const mode=(label || (fixture?'extensions':virtual?'host':'file'))+'-'+width+'x'+height+'-'+dpr;
-  const shot=async label=>{
+  const shot=async (label,fullPage=true)=>{
     if(!evidence) return;
     await page.mouse.move(1,1);
     await page.evaluate(()=>document.fonts.ready);
-    await page.screenshot({path:resolve(evidence,mode+'-'+label+'.png'),fullPage:true});
+    await page.screenshot({path:resolve(evidence,mode+'-'+label+'.png'),fullPage});
   };
   const paste=(data,intoSource=false)=>page.evaluate(({data,intoSource})=>{
     const target=intoSource?document.querySelector('#source'):
@@ -193,13 +194,13 @@ async function warningOverflow(browser,virtual) {
     return box.clientHeight>0 && box.scrollHeight>box.clientHeight;
   });
   assert.equal(await message.getAttribute('role'),'alert');
-  await inspectAccessibility(page,mode+'-overflow');
   const waitForTab=enabled=>page.waitForFunction(enabled=>{
     const box=document.getElementById('warning');
     return enabled ? box.tabIndex===0 && box.scrollHeight>box.clientHeight && box.clientHeight>0 :
       !box.hasAttribute('tabindex') && box.scrollHeight<=box.clientHeight;
   },enabled);
   await waitForTab(true);
+  await inspectAccessibility(page,mode+'-overflow');
   await press('Alt+2','Tab');
   assert.equal(await focused(),'warning');
   assert.match(await message.evaluate(box=>getComputedStyle(box).outline),/solid/);
@@ -449,6 +450,7 @@ try {
   await warningOverflow(browser,true);
   await docsClipboard(browser,false);
   await docsClipboard(browser,true);
+  await copyAdvice(browser,browserPage,inspectAccessibility);
   await semantics(browser,browserPage,320,640);
   await semantics(browser,browserPage,1440,900);
   await extensions(browser,browserPage);

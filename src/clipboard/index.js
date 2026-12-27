@@ -26,10 +26,10 @@ function read(payload, core) {
   if (!tree) return null;
   try {
     const { text, warnings } = core.serializeFormula(tree, 'latex');
-    const advice = argumentAdvice(tree)?.advisory;
+    const advisory = argumentAdvice(tree, true)?.advisory;
     return { tree, format: 'latex', source: checkedText(text),
-      warnings: [...(advice ? [advice] : []), ...restored, ...warnings],
-      hint: advice ? 'Формулу можно править. Сверьте границы с оригиналом.' : importHint };
+      warnings: [...restored, ...warnings], ...(advisory ? { advisory } : {}),
+      hint: advisory ? 'Формулу можно править. Сверьте границы с оригиналом.' : importHint };
   } catch {
     throw new ClipboardError(docsFailure);
   }

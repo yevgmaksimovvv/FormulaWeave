@@ -11,14 +11,21 @@ const storedTarget = () => {
   return 'word';
 };
 
-export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual,readSelection}) {
+export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual,readSelection,onPanelChange}) {
   const selector=document.getElementById('target');
   const copyButton=document.getElementById('copy');
   const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
   let provider=null, reader=null, operation=0;
-  selector.value=storedTarget();
+  let destination=storedTarget();
+  selector.value=destination;
+  onPanelChange?.(()=>{operation++;});
   function setTarget(target) {
     if(!isTarget(target)) throw Error('Выберите цель копирования.');
+    if(destination!==target) {
+      operation++;
+      if(document.getElementById('notice-frame')?.classList.contains('copy-result')) notify('');
+    }
+    destination=target;
     selector.value=target;
     try { localStorage.setItem(key,target); } catch { /* Storage is optional. */ }
     refresh();
@@ -38,13 +45,17 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
       warnings:unique(draft.provenance??[],draft.previewWarnings,fragment.warning),
     },true), draft.appearance) : draft;
     if(!item.ready) throw Error('Выделите фрагмент целиком, вместе с его аргументами.');
-    return { ...prepareCopy(item,selector.value,provider), partial };
+    const result=prepareCopy(item,selector.value,provider);
+    const details=unique(result.warnings,result.advisory,item.advisory?.split('\n'));
+    return { ...result, partial, details };
   }
   function success(result) {
     const what=result.partial?'Фрагмент':'Формула';
     const copied=result.partial?'скопирован':'скопирована';
     const hint=result.hint?' · '+result.hint:'';
-    notify(`${what} ${copied} · ${targets[result.target]}${hint}`,'success');
+    notify(`${what} ${copied} · ${targets[result.target]}${hint}`,'success',{
+      untilPanelChange:true,copyAdvice:!!result.advisory,
+    });
   }
   async function write(result,revision,request) {
     if(request!==operation) return;
@@ -54,12 +65,12 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     }
     try {
       await navigator.clipboard.writeText(result.text);
-      if(request===operation && session.revision===revision) success(result);
+      if(request===operation && session.revision===revision && !document.querySelector?.('dialog[open]')) success(result);
     } catch {
-      if(request!==operation || session.revision!==revision) return;
+      if(request!==operation || session.revision!==revision || document.querySelector?.('dialog[open]')) return;
       dialogs.copyDialog({
-        title:'Копирование · '+targets[result.target], text:result.text, warnings:result.warnings,
-        message:'Браузер не разрешил автоматическое копирование. Нажмите Ctrl + C, чтобы скопировать выделенный текст.',
+        title:'Копирование · '+targets[result.target], text:result.text, warnings:result.details,
+        message:'Браузер не разрешил копирование. Скопируйте выделенный текст клавишами Ctrl + C.',
       });
     }
   }
@@ -73,7 +84,7 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
       const revision=session.revision;
       if(result.warnings.length) {
         dialogs.copyDialog({
-          title:'Проверьте перед копированием',warnings:unique(result.warnings,result.advisory),text:result.text,
+          title:'Проверьте перед копированием',warnings:result.details,text:result.text,
           message:'Запись для '+targets[result.target]+'. Исходник останется в редакторе.',
           confirm:()=>write(result,revision,request),
         });

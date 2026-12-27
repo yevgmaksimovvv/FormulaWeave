@@ -184,8 +184,17 @@ export function createEditor() {
   function showWarning() {
     updateWarningFocus();
     const box=$('warning');
-    if(box.hidden || box.getAttribute('role')==='status' || ![field,source].includes(document.activeElement)) return;
-    if(box.getBoundingClientRect().bottom+10>window.innerHeight) box.scrollIntoView({block:'nearest'});
+    const active=document.activeElement;
+    if(box.hidden || ![field,source].includes(active)) return;
+    if($('notice-frame').classList.contains('copy-result') && !$('notification').hidden) return;
+    const offset=box.getBoundingClientRect().bottom+12-window.innerHeight;
+    if(offset<=0) return;
+    if(box.getAttribute('role')==='status') {
+      if(box.hasAttribute('data-boundaries')) {
+        const room=Math.max(0,active.getBoundingClientRect().top-10);
+        window.scrollBy(0,Math.min(room,offset));
+      }
+    } else box.scrollIntoView({block:'nearest'});
   }
   function render(revealWarning=true) {
     const {draft,view,saved}=session.current;
@@ -203,9 +212,9 @@ export function createEditor() {
       catch(failure) {copyError=failure.message;}
     }
     const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,visualWarning);
-    const hints=ready && !copyError ? unique(draft.advisory,output?.advisory) : [];
+    const hints=ready && !copyError ? unique(draft.advisory?.split('\n'),output?.advisory) : [];
     const hintOnly=hints.length && !warnings.length;
-    const warning=kind==='slots'?'':error || copyError || unique(hints,warnings).join('\n');
+    const warning=kind==='slots'?'':error || copyError || unique(warnings,hints).join('\n');
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
     toggle($('copy'),'disabled',!ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);
@@ -236,6 +245,8 @@ export function createEditor() {
     toggle($('sourceOptions'),'hidden',!saved && !reinterpret);
     const box=$('warning');
     const role=hintOnly?'status':'alert';
+    const boundaries=!!(output?.advisory || draft.detachedAdvice);
+    box.toggleAttribute('data-boundaries',boundaries);
     if(box.getAttribute('role')!==role) box.setAttribute('role',role);
     toggle(box,'hidden',!warning);
     if(box.textContent!==warning) box.scrollTop=0;
@@ -267,7 +278,7 @@ export function createEditor() {
     description=kind==='invalid'?error:describe(tree);
     setDescription(description);
     resize();
-    if(warning && !hintOnly && revealWarning) requestAnimationFrame(showWarning);
+    if(warning && (!hintOnly || boundaries) && revealWarning) requestAnimationFrame(showWarning);
   }
 
   function update(replace=true,revealWarning=true) {
@@ -331,7 +342,7 @@ export function createEditor() {
   const undo=()=>travel(session.undo), redo=()=>travel(session.redo);
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description);
   const transfer=attachTransfer({
-    field,session,dialogs,notify:shell.notify,refresh:render,insert,syncVisual,
+    field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,syncVisual,
     readSelection:()=>readFieldText(field,fieldText,field.selection),
     load:item=>{session.load(item);update();focus();},
   });
@@ -351,6 +362,7 @@ export function createEditor() {
   attachControls({field,source,focus,focusTabs,undo,redo,copy:transfer.copy,
     notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
   source.addEventListener('focus',showWarning);
+  field.addEventListener('focus',()=>requestAnimationFrame(showWarning));
   // A native dialog can return focus to the textarea but collapse its range
   // to zero. Restore just that range, only for the same draft and view.
   source.addEventListener('blur',()=>{

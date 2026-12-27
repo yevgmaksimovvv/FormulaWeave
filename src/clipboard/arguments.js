@@ -1,6 +1,6 @@
 // Обходим только проверенное дерево. Сосед после пустого тела сообщает
 // о риске, но не определяет, где заканчивается аргумент.
-export function argumentAdvice(tree) {
+export function argumentAdvice(tree, detachedOnly = false) {
   const limits = new Set();
   let functions = false;
 
@@ -19,15 +19,19 @@ export function argumentAdvice(tree) {
       case 'fraction': visit(node.numerator); visit(node.denominator); break;
       case 'root': visit(node.degree); visit(node.body); break;
       case 'script': visit(node.base); visit(node.sub); visit(node.sup); break;
-      case 'nary':
+      case 'nary': {
         visit(node.sub);
         visit(node.sup);
-        if (visit(node.body) || followed) limits.add(node.operator);
+        const attached = visit(node.body);
+        if (detachedOnly ? followed && !attached : attached || followed) limits.add(node.operator);
         break;
-      case 'function':
+      }
+      case 'function': {
         visit(node.name);
-        if (visit(node.body) || followed) functions = true;
+        const attached = visit(node.body);
+        if (detachedOnly ? followed && !attached : attached || followed) functions = true;
         break;
+      }
       case 'matrix':
         for (const row of node.rows) for (const cell of row) visit(cell);
         break;

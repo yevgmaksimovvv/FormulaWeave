@@ -7,11 +7,15 @@ const examples=[
 ];
 export function setupDialogs(load,description) {
   const dialog=$('dialog'), body=$('dialogBody');
+  let reviewObserver;
   function open(title,html) {
+    reviewObserver?.disconnect();
     $('dialogTitle').textContent=title;
     body.innerHTML=html;
     if (!dialog.open) dialog.showModal();
+    dialog.scrollTop=0;
   }
+  dialog.addEventListener('close',()=>{if(!dialog.open) reviewObserver?.disconnect();});
   $('close').onclick=()=>dialog.close();
   dialog.addEventListener('click',event=>{
     if(event.target!==dialog) return;
@@ -59,7 +63,15 @@ $('structure').onclick=()=>{
 
   function copyDialog({title, message, text, warnings=[], confirm}) {
     open(title,'');
+    let checks, more, button;
     if(warnings.length) {
+      checks=document.createElement('div');
+      checks.id='copy-warnings';
+      checks.setAttribute('role','region');
+      checks.setAttribute('aria-label','Предупреждения перед копированием');
+      more=document.createElement('div');
+      more.id='copy-more';
+      more.hidden=true;
       const list=document.createElement('ul');
       list.className='warnings';
       for(const warning of warnings) {
@@ -67,7 +79,8 @@ $('structure').onclick=()=>{
         item.textContent=warning;
         list.append(item);
       }
-      body.append(list);
+      checks.append(list);
+      body.append(checks,more);
     }
     const explanation=document.createElement('p');
     explanation.textContent=message;
@@ -80,19 +93,59 @@ $('structure').onclick=()=>{
     result.spellcheck=false;
     body.append(explanation,result);
     if(confirm) {
-      const button=document.createElement('button');
+      button=document.createElement('button');
       button.className='primary';
       button.textContent='Скопировать';
+      if(checks) button.setAttribute('aria-describedby',checks.id);
       button.onclick=()=>{
         dialog.close();
         confirm();
       };
       body.append(button);
-      button.focus();
-    } else {
-      result.focus();
-      result.select();
     }
+    if(checks) {
+      let reviewed=false;
+      function updateReview() {
+        if(!checks.isConnected || !dialog.open) return;
+        const overflow=checks.scrollHeight>checks.clientHeight+1;
+        more.hidden=!overflow;
+        if(overflow) {
+          checks.tabIndex=0;
+          checks.setAttribute('aria-describedby',more.id);
+          const end=checks.scrollTop+checks.clientHeight>=checks.scrollHeight-1;
+          if(end) reviewed=true;
+          more.textContent=end?'Конец списка':'↓ Прокрутите список или нажмите End';
+        } else {
+          checks.removeAttribute('tabindex');
+          checks.removeAttribute('aria-describedby');
+        }
+        if(button) {
+          const held=button===document.activeElement;
+          button.disabled=overflow && !reviewed;
+          if(held && button.disabled) checks.focus({preventScroll:true});
+        }
+      }
+      checks.scrollTop=0;
+      updateReview();
+      checks.addEventListener('scroll',updateReview,{passive:true});
+      reviewObserver=new ResizeObserver(updateReview);
+      reviewObserver.observe(checks);
+      reviewObserver.observe(checks.firstElementChild);
+    }
+    if(button) {
+      (button.disabled?checks:button).focus({preventScroll:true});
+    } else {
+      if(checks) result.setAttribute('aria-describedby',checks.id);
+      if(checks?.tabIndex===0 &&
+          result.getBoundingClientRect().bottom>dialog.getBoundingClientRect().bottom) {
+        checks.focus({preventScroll:true});
+        result.setSelectionRange(0,result.value.length);
+      } else {
+        result.focus({preventScroll:true});
+        result.select();
+      }
+    }
+    dialog.scrollTop=0;
   }
   return {copyDialog};
 }

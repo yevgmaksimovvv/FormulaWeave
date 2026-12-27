@@ -18,8 +18,10 @@ test('После импорта аргумент остаётся отдельн
     const draft = makeDraft(input.source, input.format, { tree:input.tree, warnings:input.warnings });
     assert.ok(draft.ready);
     assert.deepEqual(draft.tree, input.tree);
-    assert.equal(draft.warnings.filter(item => /отдельно/.test(item)).length, 1);
-    assert.match(input.warnings.join(' '), pattern);
+    assert.match(input.advisory, pattern);
+    assert.equal([...draft.warnings, draft.advisory].filter(item => /отдельно/.test(item)).length, 1);
+    assert.match(draft.warnings.join(' '), /структура/);
+    assert.ok([...draft.warnings, draft.advisory].includes(input.advisory));
     const [sign, next] = input.tree.children;
     assert.deepEqual(sign.body, { type:'row', children:[] });
     assert.ok(next, 'Соседняя часть не должна исчезнуть');
@@ -35,7 +37,7 @@ test('После импорта аргумент остаётся отдельн
     const simple = decodeCommands('\x1a\x1fw\x1e', new Map([[1,command]]));
     const draft = makeDraft('w', 'latex', { tree:simple });
     assert.ok(draft.ready);
-    assert.match(draft.warnings.join(' '), /аргумента функции/);
+    assert.match(draft.advisory, /аргумента функции/);
   }
 });
 
@@ -78,7 +80,7 @@ test('Простые обозначения, служебный текст и с
 test('Риски оформления, недоступных команд и пустых строк не затираются подсказкой', () => {
   const restored = readDocsEquation(styledFunction, core);
   assert.match(restored.warnings.join(' '), /жирное/);
-  assert.match(restored.warnings.join(' '), /аргумента функции/);
+  assert.match(restored.advisory, /аргумента функции/);
   const styled = prepare(parse('\\mathbf{\\sin q}'), 'docs');
   assert.match(styled.advisory, /аргумента функции/);
   assert.match(styled.warnings.join(' '), /жирное/);

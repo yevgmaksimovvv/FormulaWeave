@@ -61,12 +61,11 @@ export function inspectTree(tree, supplied=false) {
       if (blank(item)) missing.push(message);
       visit(item);
     };
-    // У импортированных операторов без пределов и функций без индекса
-    // аргумент тоже может быть представлен соседними узлами.
-    const separate=supplied && followed && (node.type==='nary' || node.type==='function') && blank(node.body);
-    if (separate) separateBody=true;
     function requiredBody(message) {
-      if (!separate) required(node.body,message);
+      // Сосед после обязательного, но пустого аргумента, как и прежде,
+      // требует подтверждения. Подсказка об остальных узлах его не добавляет.
+      if (supplied && followed && blank(node.body)) separateBody=true;
+      else required(node.body,message);
     }
     switch (node.type) {
       case 'row': {
@@ -230,8 +229,9 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
     if (!slots) extra.push(...canonical.warnings);
   }
   const preview = visual ? {text:group?.preview,warnings:[]} : previewFor(tree,inspection,slots);
+  const detached = provided && argumentAdvice(tree, true)?.advisory;
   const provenance = unique(warnings,parsed.warnings,extra,
-    inspection.separateBody && (argumentAdvice(tree)?.advisory || 'Аргумент записан отдельно от оператора. Проверьте границы выражения после переноса.'));
+    inspection.separateBody && (detached || 'Аргумент записан отдельно от оператора. Проверьте границы выражения после переноса.'));
   const notices = unique(provenance,
     inspection.emptyCell && !slots && 'В матрице есть пустые ячейки.');
   const incomplete = inspection.missing.length > slots;
@@ -243,7 +243,8 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
     error:incomplete ? unique(inspection.missing).join(' ') : slots?'Заполните пустые поля формулы.':'',
     slots:Math.max(slots, inspection.missing.length),
     // A typing hint is local to this tree. It is not a conversion loss.
-    advisory:inspection.advisory,
+    advisory:unique(inspection.advisory, !inspection.separateBody && detached).join('\n'),
+    detachedAdvice:!!detached,
     warnings:notices, provenance, preview:preview.text, previewWarnings:preview.warnings, kinds:inspection.kinds,
     promoted:!!group?.promoted,
   };
