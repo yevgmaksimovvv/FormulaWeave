@@ -78,7 +78,8 @@
   align-items:center;
   gap:10px;
 }
-.fw-transfer {flex-wrap:wrap;color:#414c65}
+.fw-profile {font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.fw-transfer {flex-wrap:wrap;max-width:100%;color:#414c65}
 .fw-transfer button {background:white;border:1px solid #dfe3ef;padding-inline:14px;min-height:42px}
 .fw-paper {padding:var(--edge);overflow-wrap:anywhere}
 .fw-search {justify-content:space-between}
@@ -172,9 +173,9 @@
   .fw-query {padding-inline:10px}
   .fw-query input {font-size:14px}
   .fw-search .primary {width:100%}
-  .fw-transfer {gap:8px}
-  .fw-transfer button {font-size:13px;gap:6px;min-height:38px;padding-inline:10px}
-  .fw-transfer .icon {width:17px}
+  .fw-transfer {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+  .fw-transfer .fw-icon {display:none}
+  .fw-transfer button {font-size:13px;white-space:normal;overflow-wrap:anywhere;min-height:38px;padding:4px 10px}
   .fw-item {gap:8px}
   .fw-item h2 {font-size:16px}
   .fw-item .fw-insert {width:100%}
@@ -227,6 +228,7 @@
   .fw-faces button,.fw-colors button {min-width:0;width:100%}
   .fw-reset {justify-self:center}
   #library button,.fw-dialog button {white-space:normal;max-width:100%;padding-inline:7px;overflow-wrap:anywhere}
+  .fw-transfer {grid-template-columns:minmax(0,1fr)}
   .fw-transfer,.fw-item,.fw-preview,.fw-empty,.fw-original {min-width:0}
   .fw-item {grid-template-columns:minmax(0,1fr) auto}
   .fw-paper {padding:10px}

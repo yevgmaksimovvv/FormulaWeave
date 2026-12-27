@@ -1,3 +1,4 @@
+import './exchange.mjs';
 import './destinations.mjs';
 import assert from 'node:assert/strict';
 import {freshProfile, run} from './driver.mjs';

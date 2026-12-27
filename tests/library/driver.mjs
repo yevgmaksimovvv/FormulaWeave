@@ -100,14 +100,14 @@ function controls(page) {
   }
   async function upload(text) {
     const chooser = page.waitForEvent('filechooser');
-    await click('.fw-transfer button:first-child');
+    await page.getByRole('button',{name:'Перенести библиотеку',exact:true}).click();
     await (await chooser).setFiles({
       name:'backup.json', mimeType:'application/json', buffer:Buffer.from(text),
     });
   }
   async function download() {
     const pending = page.waitForEvent('download');
-    await click('.fw-transfer button:nth-child(2)');
+    await page.getByRole('button',{name:'Создать резервную копию',exact:true}).click();
     const download = await pending;
     assert.match(download.suggestedFilename(), /^FormulaWeave-library-\d{4}-\d\d-\d\d\.json$/);
     return readFile(await download.path(), 'utf8');
