@@ -16,7 +16,7 @@ namespace FormulaWeave.Tests
         {
             private uint sequence;
             internal bool ChangeOnRead;
-            internal Action BeforeRead, BeforeWrite;
+            internal Action BeforeRead, BeforeWrite, AfterClear;
             public uint Sequence
             {
                 get { Versions++; return ChangeOnRead ? sequence++ : sequence; }
@@ -49,6 +49,7 @@ namespace FormulaWeave.Tests
                     Payload = Value = null;
                     Sequence++;
                     cleared = Sequence;
+                    if (AfterClear != null) AfterClear();
                     return DocsWrite.Unconfirmed;
                 }
                 if (IgnoredWrite) return DocsWrite.Written;

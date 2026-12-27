@@ -43,7 +43,8 @@ namespace FormulaWeave.Word
         private string hello;
         private Command pending;
         private Command applying;
-        private uint guardedSequence;
+        // null — защиты нет. Ноль — замена не подтверждена, исходный номер неизвестен.
+        private uint? guardedSequence;
         private bool stopped;
         private bool busy;
         private int generation;
@@ -53,7 +54,7 @@ namespace FormulaWeave.Word
         internal string Status { get; private set; }
         internal string Advice { get; private set; }
         internal bool Waiting { get { return !stopped && (!Ready || pending != null); } }
-        internal bool GuardingCopy { get { return guardedSequence != 0; } }
+        internal bool GuardingCopy { get { return guardedSequence.HasValue; } }
         internal int Generation { get { return generation; } }
 
         internal DocsExchange(IDocsSession session, IDocsClipboard clipboard, Action<string> post,
@@ -80,7 +81,7 @@ namespace FormulaWeave.Word
             Ready = false;
             pending = null;
             applying = null;
-            guardedSequence = 0;
+            guardedSequence = null;
             hello = null;
             generation++;
         }
@@ -100,7 +101,7 @@ namespace FormulaWeave.Word
 
         private void StopChannel()
         {
-            uint previous = guardedSequence;
+            uint? previous = guardedSequence;
             Stop();
             // При техническом разрыве не даём немедленно вставить предыдущую
             // копию. Явное выключение режима через Stop снимает эту защиту.
@@ -119,9 +120,12 @@ namespace FormulaWeave.Word
             uint now;
             try { now = clipboard.Sequence; }
             catch (Exception) { now = 0; }
+            // Первый доступный номер после нуля даёт точку отсчёта.
+            // Само восстановление доступа не подтверждает смену данных.
+            if (guardedSequence == 0) guardedSequence = now;
             if (now != 0 && now != guardedSequence)
             {
-                guardedSequence = 0;
+                guardedSequence = null;
                 return false;
             }
             return true;
@@ -147,16 +151,25 @@ namespace FormulaWeave.Word
             catch (Exception) { return false; }
         }
 
-        private bool CancelStale(bool paste, uint sequence)
+        private bool CancelStale(bool paste, int order)
         {
-            if (!paste && sequence != 0 && Ready) guardedSequence = sequence;
-            Reject(paste, Stale, false);
+            if (order == generation) Reject(paste, Stale, false);
             return true;
         }
 
         internal bool Begin(bool paste)
         {
             if (!active()) return false;
+            // При повторном входе запись ещё может держать буфер открытым.
+            // Не снимаем защиту по промежуточному номеру после очистки.
+            if (busy && (Ready || GuardingCopy))
+            {
+                generation++;
+                pending = null;
+                if (!paste && !GuardingCopy) guardedSequence = 0;
+                Reject(paste, "Word выполняет другую команду. Проверьте выделение.", false);
+                return true;
+            }
             long deadline = now() + CommandMs;
             // Сначала проверяем только номер буфера. Ранний Ctrl+V не должен
             // отменить незавершённое копирование или прочитать старый объект.
@@ -181,11 +194,6 @@ namespace FormulaWeave.Word
             }
             int order = ++generation;
             pending = null; // и обычная команда отменяет прошлый незавершённый запрос
-            if (busy)
-            {
-                Reject(paste, "Word выполняет другую команду. Проверьте выделение.", false);
-                return true;
-            }
             CommandDeadline = deadline;
             busy = true;
             Status = Connected;
@@ -193,22 +201,30 @@ namespace FormulaWeave.Word
             bool sending = false;
             uint sequence = 0;
             Target target = null;
+            // Word может отключить канал ещё в CaptureDocs, до отправки запроса.
+            uint? previousGuard = guardedSequence;
+            if (!paste) guardedSequence = 0;
             try
             {
                 sequence = clipboard.Sequence;
+                if (!paste && GuardingCopy) guardedSequence = sequence;
                 if (paste)
                 {
                     bool browser = clipboard.HasBrowserData();
-                    if (!Current(order, sequence)) return CancelStale(true, sequence);
+                    if (!Current(order, sequence)) return CancelStale(true, order);
                     if (!browser) return false;
                 }
                 // Получение отложенных данных может пропустить события Word.
                 // Запоминаем цель до чтения и никогда не привязываемся к новой.
                 target = session.CaptureDocs(paste, null);
-                if (!Current(order, sequence)) return CancelStale(paste, sequence);
-                if (!Whole(target) && !(paste && target.Kind == "caret")) return false;
-                if (sequence == 0) return CancelStale(paste, sequence);
-                if (!paste && (String.IsNullOrEmpty(target.Value) || target.Value.Length > 131072)) return false;
+                if (!Current(order, sequence)) return CancelStale(paste, order);
+                if (!Whole(target) && !(paste && target.Kind == "caret") ||
+                    !paste && (String.IsNullOrEmpty(target.Value) || target.Value.Length > 131072))
+                {
+                    guardedSequence = previousGuard;
+                    return false;
+                }
+                if (sequence == 0) return CancelStale(paste, order);
 
                 DocsSlice slice = null;
                 if (paste)
@@ -217,7 +233,7 @@ namespace FormulaWeave.Word
                     DocsReadResult read;
                     try { read = clipboard.Read(sequence, () => Active(order), out value); }
                     catch (Exception) { read = DocsReadResult.Pass; }
-                    if (read == DocsReadResult.Stale) return CancelStale(true, sequence);
+                    if (read == DocsReadResult.Stale) return CancelStale(true, order);
                     bool structured = false;
                     if (read == DocsReadResult.Payload)
                     {
@@ -226,7 +242,7 @@ namespace FormulaWeave.Word
                     }
                     // Даже отказ чтения мог пропустить смену выделения. Только
                     // прежней цели разрешаем штатную вставку или запрос клиенту.
-                    if (!StillSelected(target, true, order, sequence)) return CancelStale(true, sequence);
+                    if (!StillSelected(target, true, order, sequence)) return CancelStale(true, order);
                     if (slice == null)
                     {
                         if (!structured) return false;
@@ -242,18 +258,19 @@ namespace FormulaWeave.Word
                 string message = paste ?
                     json.Serialize(new { id, token, kind = "paste", spacers = slice.Spacers, commands = slice.Commands }) :
                     json.Serialize(new { id, token, kind = "copy", omml = target.Value });
-                if (!Current(order, sequence)) return CancelStale(paste, sequence);
+                if (!Current(order, sequence)) return CancelStale(paste, order);
                 pending = command;
-                if (!paste) guardedSequence = sequence;
                 sending = true;
                 post(message);
+                if (order != generation) return true;
                 Status = paste ? "Проверка формулы из Docs…" : "Подготовка. Не вставляйте до «Скопировано».";
                 return true;
             }
             catch (Exception)
             {
                 pending = null;
-                if (!sending) return CancelStale(paste, sequence);
+                if (order != generation) return true;
+                if (!sending) return CancelStale(paste, order);
                 bool nativeCopy = !paste && StillSelected(target, false, order, sequence);
                 StopChannel();
                 if (nativeCopy)
@@ -320,6 +337,9 @@ namespace FormulaWeave.Word
                     string package = EquationXml.Package(value);
                     scope = EquationXml.DocsArgumentAdvice(value);
                     bool normalized = session.InsertDocs(command.Target, package, () => Current(command));
+                    // Итоговое чтение WordOpenXML может пропустить другую команду.
+                    // Запись уже выполнена. При утрате подтверждения не повторяем её.
+                    if (!Current(command)) throw new UserError(WordRecord.Unknown);
                     Status = "Формула из Docs вставлена";
                     Advice = command.Reconstruction;
                     if (normalized) Advice = "Word сохранил математический знак ∗ как *. Сверьте запись при обратном переносе." +
@@ -340,8 +360,10 @@ namespace FormulaWeave.Word
                     };
                     uint cleared;
                     var result = clipboard.Write(command.Sequence, copy, verifyTarget, () => Current(command), out cleared);
+                    // Цель уведомления могла смениться, но очищенная версия
+                    // остаётся защищённой вплоть до новой копии или явного Stop.
+                    if (result == DocsWrite.Unconfirmed && GuardingCopy) guardedSequence = cleared;
                     if (!Ready || !active() || generation != command.Generation) return;
-                    if (result == DocsWrite.Unconfirmed && cleared != 0) guardedSequence = cleared;
                     if (result == DocsWrite.Refused)
                         Reject(false, "Запись не началась. Проверьте выделение и повторите копирование.",
                             clipboard.Sequence == command.Sequence);
@@ -356,8 +378,9 @@ namespace FormulaWeave.Word
             }
             catch (Exception error)
             {
+                // Поздний отказ не должен заменить сообщение следующей команды.
                 // Не выводим текст сообщений парсера или COM.
-                if (command != null)
+                if (command != null && command.Generation == generation)
                 {
                     if (error is UserError && error.Message == Bridge.Changed) Reject(command.Paste, Stale);
                     else if (command.Paste)

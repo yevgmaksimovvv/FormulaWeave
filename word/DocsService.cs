@@ -82,8 +82,9 @@ namespace FormulaWeave.Word
         private void Receive(string message)
         {
             if (!Live() || !session.Waiting) return;
+            int generation = session.Generation;
             session.Receive(message);
-            if (closed || !active() || session.Waiting) return;
+            if (closed || !active() || session.Waiting || session.Generation != generation) return;
             Disarm();
             changed(this);
         }

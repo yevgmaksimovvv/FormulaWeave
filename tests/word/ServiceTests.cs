@@ -25,7 +25,7 @@ namespace FormulaWeave.Tests
             internal readonly MemoryClipboard Clipboard = new MemoryClipboard { Value = "prior" };
             internal readonly DocsService Service;
             internal bool Active = true, ThrowOnStart;
-            internal int Starts, Closes, Posts;
+            internal int Starts, Closes, Posts, Notifications;
             internal long Time;
             internal Alarm Timer;
             internal Action Loaded, Fail;
@@ -37,7 +37,7 @@ namespace FormulaWeave.Tests
                 App = app;
                 Func<long> clock = () => Time;
                 Service = new DocsService(new WordSession(app, () => Active), Clipboard, this, () => Active,
-                    delegate { }, (delay, tick) => Timer = new Alarm { Tick = tick, Delay = delay },
+                    delegate { Notifications++; }, (delay, tick) => Timer = new Alarm { Tick = tick, Delay = delay },
                     realTime ? null : clock);
             }
 
@@ -224,6 +224,113 @@ namespace FormulaWeave.Tests
             unknown.Clipboard.Sequence++;
             Check(!unknown.Service.Begin(true), "next external copy releases cleared-version guard");
             CheckReadBoundaries();
+            CheckLateConfirmation();
+            CheckClearedVersion();
+            CheckInitialCopyGuard();
+        }
+
+        private static void CheckInitialCopyGuard()
+        {
+            foreach (bool failed in new[] { false, true })
+            foreach (uint initial in new uint[] { 130, 0 })
+            {
+                var test = new ServiceCase(Selected());
+                test.Connect();
+                test.Clipboard.Sequence = initial;
+                if (failed) test.App.ActiveDocument.OnReadXml = test.Fail;
+                Check(test.Service.Begin(false) && test.Service.Enabled &&
+                    test.Service.Ready == !failed, "copy guarded through first capture");
+                if (!failed && initial != 0)
+                {
+                    test.Receive(test.Reply(false));
+                    Check(test.Clipboard.Writes == 1 && test.Clipboard.Value == Latex,
+                        "known version permits a confirmed copy");
+                }
+                else
+                {
+                    test.Clipboard.Sequence = 130;
+                    Check(test.Service.Begin(true) && test.Service.Begin(true) &&
+                        test.Clipboard.Reads == 0 && test.Clipboard.Attempts == 0 &&
+                        test.Posts == 1 && test.Unchanged, "no paste on recovered or disconnected clipboard");
+                    test.Clipboard.Sequence++;
+                    test.Clipboard.Payload = null;
+                    Check(!test.Service.Begin(true), "new external data releases initial copy guard");
+                }
+            }
+        }
+
+        private static void CheckClearedVersion()
+        {
+            foreach (string change in new[] { "failure", "copy", "paste", "off" })
+            foreach (bool external in new[] { false, true })
+            {
+                var test = new ServiceCase(Selected());
+                test.Connect();
+                test.Clipboard.Sequence = 130;
+                test.Clipboard.Unconfirmed = true;
+                string status = null;
+                test.Clipboard.AfterClear = delegate {
+                    if (change == "failure") test.Fail();
+                    else if (change == "off") test.Service.Dispose();
+                    else test.Service.Begin(change == "paste");
+                    status = test.Service.Status;
+                    if (external)
+                    {
+                        test.Clipboard.Value = "external";
+                        test.Clipboard.Sequence++;
+                    }
+                };
+                Check(test.Service.Begin(false), "pending copy before reentry on clear");
+                test.Receive(test.Reply(false));
+                Check(test.Service.Status == status && test.Clipboard.Sequence == (external ? 132 : 131) &&
+                    test.Clipboard.Value == (external ? "external" : null), "keep newer status and data: " + change);
+                Check(test.Service.Begin(true) == (!external && change != "off") &&
+                    test.Clipboard.Attempts == 1 && test.Clipboard.Reads == 0 &&
+                    test.Posts == 2 && test.App.ActiveDocument.Writes == 0,
+                    "guard only the cleared clipboard while enabled: " + change);
+            }
+        }
+
+        private static void CheckLateConfirmation()
+        {
+            foreach (string change in new[] { "copy", "copy-then-error", "deadline", "clipboard" })
+            {
+                var test = new ServiceCase(new FakeWord());
+                var doc = test.App.ActiveDocument;
+                test.Connect();
+                Check(test.Service.Begin(true), "paste before final XML read");
+                string reply = test.Reply(true);
+                int notifications = test.Notifications;
+                bool called = false;
+                string status = null, advice = null;
+                doc.OnReadXml = delegate {
+                    if (doc.Writes != 1) return;
+                    doc.OnReadXml = null;
+                    called = true;
+                    if (change == "deadline") test.Time = 8000;
+                    else if (change == "clipboard") test.Clipboard.Sequence++;
+                    else
+                    {
+                        test.Service.Begin(false);
+                        status = test.Service.Status;
+                        advice = test.Service.Advice;
+                        if (change == "copy-then-error") doc.FailNextCapture = true;
+                    }
+                };
+                test.Receive(reply);
+                test.Receive(reply);
+                Check(called && doc.Writes == 1 && doc.Undos == 0 && test.Clipboard.Reads == 1 &&
+                    test.Clipboard.Attempts == 0 && test.Posts == 2 && !test.Service.Waiting &&
+                    test.Timer.Cancelled, "no repeat after final XML read: " + change);
+                if (change == "copy" || change == "copy-then-error")
+                    Check(advice != null && test.Service.Status == status && test.Service.Advice == advice &&
+                        test.Notifications == notifications,
+                        "preserve newer action during final XML read: " + change);
+                else
+                    Check(test.Service.Status == "Вставка не подтверждена." &&
+                        test.Service.Advice == WordRecord.Unknown && test.Notifications == notifications + 1,
+                        "unconfirmed write during final XML read: " + change);
+            }
         }
 
         private static void CheckReadBoundaries()
