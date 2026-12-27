@@ -9,7 +9,8 @@ param(
     [string] $OutDir,
     [string] $CacheDir = (Join-Path $PSScriptRoot '..\word\.cache'),
     [switch] $Offline,
-    [switch] $LegacyCompiler
+    [switch] $LegacyCompiler,
+    [switch] $PassInventory
 )
 
 Set-StrictMode -Version Latest
@@ -66,4 +67,4 @@ foreach ($name in $files.Keys) {
     }
     $browserFiles.Add($relative, $data)
 }
-New-FormulaBundle $files $OutDir $Version $Revision.ToLowerInvariant() $browserFiles -CacheDir $CacheDir -Offline:$Offline -LegacyCompiler:$LegacyCompiler
+New-FormulaBundle $files $OutDir $Version $Revision.ToLowerInvariant() $browserFiles -CacheDir $CacheDir -Offline:$Offline -LegacyCompiler:$LegacyCompiler -PassInventory:$PassInventory

@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [switch] $Offline,
+    [switch] $Candidate,
     [string] $CacheDir,
     [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $ExpectedRevision
 )
@@ -16,7 +17,7 @@ if ($LASTEXITCODE -ne 0 -or ($ExpectedRevision -and $ExpectedRevision -ne $head)
 }
 $token = [Guid]::NewGuid().ToString('N').Substring(0, 12)
 $target = Join-Path $PSScriptRoot ".local\полный пакет $token"
-$options = @{ ExpectedRevision = $head; OutDir = $target; Offline = $Offline }
+$options = @{ ExpectedRevision = $head; OutDir = $target; Offline = $Offline; Candidate = $Candidate }
 if ($CacheDir) { $options.CacheDir = $CacheDir }
 
 function Assert-BuildRefused([string] $Expected) {
@@ -49,13 +50,19 @@ if ($manifest.revision -cne $head -or $manifest.signed -or $manifest.artifacts.C
 $before = @(Get-ChildItem -LiteralPath $target -File -Force | Get-FileHash | Sort-Object Path)
 Assert-BuildRefused 'Выходной каталог уже существует'
 $after = @(Get-ChildItem -LiteralPath $target -File -Force | Get-FileHash | Sort-Object Path)
-if ($before.Count -ne 4 -or (Compare-Object $before $after -Property Path, Hash)) {
+$count = if ($Candidate) { 5 } else { 4 }
+if ($before.Count -ne $count -or (Compare-Object $before $after -Property Path, Hash)) {
     throw 'A repeated build modified an existing output.'
+}
+
+if ($Candidate) {
+    & (Join-Path $PSScriptRoot 'TestCandidate.ps1') -Source $target -Revision $head
 }
 
 # Repeat offline from a second export without reusing any intermediate output.
 # Compare the portable ZIP. Each EXE is verified against its own checksums.
 $options.Offline = $true
+$options.Candidate = $false
 $options.OutDir = "$target offline"
 $second = & $build @options
 $zip = "FormulaWeave-Portable-$($manifest.version).zip"

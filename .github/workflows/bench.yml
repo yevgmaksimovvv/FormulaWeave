@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - run: node --version
+      - uses: ./.github/actions/node
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm ci --prefix bench --ignore-scripts --no-audit --no-fund
       - run: npm run build
@@ -23,7 +23,7 @@ jobs:
         run: |
           node bench/formats.mjs --runs 3 --out bench/.local/formats.json --create bench/.local/series.docx
           node bench/formats.mjs --runs 3 --out bench/.local/read.json --source bench/.local/series.docx --series bench/.local/series.docx --strict
-      - run: npx --no-install playwright install --with-deps chromium --only-shell
+      - uses: ./.github/actions/chromium
       - name: Check all input and copy paths without timing thresholds
         run: node bench/web.mjs --runs 1 --out bench/.local/web.json
       - name: Check baseline integrity and measurement protocol

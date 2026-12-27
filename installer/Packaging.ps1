@@ -14,13 +14,17 @@ function Assert-PlainPath([string] $Path) {
     }
 }
 
-function Assert-ReleaseHost([byte[]] $Bytes, [string] $ExchangeSha256) {
+function Assert-ReleaseHost([byte[]] $Bytes, [string] $ExchangeSha256, [string] $ManifestVersion) {
     # Inspect the PE and metadata without loading the input as executable code.
     $stream = [IO.MemoryStream]::new($Bytes, $false)
     $reader = [Reflection.PortableExecutable.PEReader]::new($stream)
     try {
         $meta = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($reader)
-        $identity = $meta.GetAssemblyDefinition().GetAssemblyName().FullName
+        $assembly = $meta.GetAssemblyDefinition().GetAssemblyName()
+        if ($PSBoundParameters.ContainsKey('ManifestVersion') -and !$assembly.Version.ToString().Equals($ManifestVersion)) {
+            throw 'Версия FormulaWeave.Word в манифесте не совпала с DLL.'
+        }
+        $identity = $assembly.FullName
         if ($reader.PEHeaders.CoffHeader.Machine.ToString() -cne 'Amd64' -or
             $identity -cne 'FormulaWeave.Word, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null') {
             throw 'Нужна совместимая FormulaWeave.Word.dll x64.'
@@ -173,7 +177,8 @@ function New-FormulaBundle {
         [System.Collections.IDictionary] $BrowserFiles,
         [string] $CacheDir = (Join-Path $PSScriptRoot '..\word\.cache'),
         [switch] $Offline,
-        [switch] $LegacyCompiler
+        [switch] $LegacyCompiler,
+        [switch] $PassInventory
     )
 
     $Output = [IO.Path]::TrimEndingDirectorySeparator($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output))
@@ -254,6 +259,7 @@ using System.Reflection;
             Invoke-WindowsProject $msbuild (Join-Path $PSScriptRoot 'FormulaWeave.Setup.csproj') $work $properties
             $setup = Join-Path $work "bin\FormulaWeave-$Version-Setup-x64.exe"
         }
+        $tested = (Get-FileHash -LiteralPath $setup).Hash
         $check = Start-Process -FilePath $setup -ArgumentList '--verify' -WindowStyle Hidden -Wait -PassThru
         if ($check.ExitCode -ne 0) { throw "Ошибка проверки архива. Код $($check.ExitCode)." }
 
@@ -261,6 +267,7 @@ using System.Reflection;
         foreach ($path in $setup, $portable) {
             $artifacts[[IO.Path]::GetFileName($path)] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
         }
+        if ($artifacts[[IO.Path]::GetFileName($setup)] -cne $tested) { throw 'EXE изменился при проверке.' }
         $release = [ordered] @{
             product = 'FormulaWeave'
             version = $Version
@@ -292,7 +299,10 @@ using System.Reflection;
         foreach ($path in $setup, $portable, $manifest, $checksum) {
             [IO.File]::Copy($path, (Join-Path $Output ([IO.Path]::GetFileName($path))), $false)
         }
-        $Output
+        if ($PassInventory) {
+            $artifacts['SHA256SUMS.txt'] = (Get-FileHash -LiteralPath $checksum).Hash
+            $artifacts
+        } else { $Output }
     }
     finally { Remove-WindowsBuildDirectory $root $work }
 }
