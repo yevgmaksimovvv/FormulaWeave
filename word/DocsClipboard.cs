@@ -4,11 +4,33 @@ using System.Text;
 
 namespace FormulaWeave.Word
 {
+    // Представление CF_UNICODETEXT. Подготовка не открывает буфер и не
+    // зависит от Word. Недопустимая строка не доходит до адаптера Windows.
+    internal sealed class DocsCopy
+    {
+        internal readonly byte[] UnicodeText;
+
+        private DocsCopy(string formula)
+        {
+            UnicodeText = new UnicodeEncoding(false, false, true).GetBytes(formula + "\0");
+        }
+
+        internal static DocsCopy Prepare(string formula)
+        {
+            return DocsVocabulary.SafeLatex(formula) ? new DocsCopy(formula) : null;
+        }
+    }
+
+    // До очистки допустим отказ. После неё результат может оказаться
+    // неопределённым. Не обещаем, что Windows сохранила прежнюю копию.
+    internal enum DocsWrite { Refused, Unconfirmed, Written }
+
     internal interface IDocsClipboard
     {
         uint Sequence { get; }
+        bool HasBrowserData();
         bool Read(out string payload, out uint sequence);
-        bool Write(uint sequence, string formula, Func<bool> current);
+        DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current);
     }
 
     // Эти вызовы доступны только обработчику команд Word. У страницы нет API
@@ -22,14 +44,18 @@ namespace FormulaWeave.Word
         internal DocsClipboard(IntPtr owner) { this.owner = owner; }
         public uint Sequence { get { return GetClipboardSequenceNumber(); } }
 
+        public bool HasBrowserData()
+        {
+            if (firefox == 0) firefox = RegisterClipboardFormat(ClipPayload.FirefoxFormat);
+            if (chromium == 0) chromium = RegisterClipboardFormat(ClipPayload.ChromiumFormat);
+            return firefox != 0 && chromium != 0 && !IsClipboardFormatAvailable(FileDrop) &&
+                IsClipboardFormatAvailable(firefox) != IsClipboardFormatAvailable(chromium);
+        }
+
         public bool Read(out string payload, out uint sequence)
         {
             payload = null;
             sequence = 0;
-            if (firefox == 0) firefox = RegisterClipboardFormat(ClipPayload.FirefoxFormat);
-            if (chromium == 0) chromium = RegisterClipboardFormat(ClipPayload.ChromiumFormat);
-            if (firefox == 0 || chromium == 0 ||
-                (!IsClipboardFormatAvailable(firefox) && !IsClipboardFormatAvailable(chromium))) return false;
             uint initial = Sequence;
             if (initial == 0 || !OpenClipboard(owner)) return false;
             try
@@ -53,28 +79,27 @@ namespace FormulaWeave.Word
             finally { CloseClipboard(); }
         }
 
-        public bool Write(uint sequence, string formula, Func<bool> current)
+        public DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current)
         {
-            if (sequence == 0 || !DocsVocabulary.SafeLatex(formula)) return false;
-            byte[] data = new UnicodeEncoding(false, false, true).GetBytes(formula + "\0");
+            if (sequence == 0 || copy == null) return DocsWrite.Refused;
+            byte[] data = copy.UnicodeText;
             IntPtr memory = GlobalAlloc(Moveable, (UIntPtr)data.Length);
-            if (memory == IntPtr.Zero) return false;
+            if (memory == IntPtr.Zero) return DocsWrite.Refused;
             try
             {
                 IntPtr pointer = GlobalLock(memory);
-                if (pointer == IntPtr.Zero) return false;
+                if (pointer == IntPtr.Zero) return DocsWrite.Refused;
                 try { Marshal.Copy(data, 0, pointer, data.Length); }
                 finally { GlobalUnlock(memory); }
 
-                // Подготовить память заранее. После открытия буфера ещё раз
-                // сверить версию под блокировкой, до замены его содержимого.
-                if (!OpenClipboard(owner)) return false;
+                verifyTarget();
+                if (!OpenClipboard(owner)) return DocsWrite.Refused;
                 try
                 {
-                    if (!current() || Sequence != sequence || !EmptyClipboard()) return false;
-                    if (SetClipboardData(UnicodeText, memory) == IntPtr.Zero) return false;
+                    if (!current() || Sequence != sequence || !EmptyClipboard()) return DocsWrite.Refused;
+                    if (SetClipboardData(UnicodeText, memory) == IntPtr.Zero) return DocsWrite.Unconfirmed;
                     memory = IntPtr.Zero; // теперь память принадлежит Windows
-                    return true;
+                    return DocsWrite.Written;
                 }
                 finally { CloseClipboard(); }
             }

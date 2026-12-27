@@ -19,10 +19,13 @@ namespace FormulaWeave.Word
         private const string Risk = "При обычной вставке Word может потерять структуру. " +
             "Вставьте исходник LaTeX в редактор или откройте оригинал DOCX в Word. Для обычной вставки выключите «Обмен с Docs».";
 
+        private const int CommandMs = 8000;
+        private static readonly Stopwatch Clock = Stopwatch.StartNew();
+        internal static long Milliseconds() { return Clock.ElapsedMilliseconds; }
+
         private sealed class Command
         {
             internal readonly string Id = Guid.NewGuid().ToString("N");
-            internal readonly Stopwatch Age = Stopwatch.StartNew();
             internal Target Target;
             internal string Token;
             internal bool Paste;
@@ -35,6 +38,8 @@ namespace FormulaWeave.Word
         private readonly IDocsClipboard clipboard;
         private readonly Action<string> post;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { RecursionLimit = 6, MaxJsonLength = 2 * 1024 * 1024 };
+        private readonly Func<long> now;
+        private readonly Func<bool> active;
         private string hello;
         private Command pending;
         private Command applying;
@@ -43,6 +48,7 @@ namespace FormulaWeave.Word
         private bool busy;
         private int generation;
 
+        internal long CommandDeadline { get; private set; }
         internal bool Ready { get; private set; }
         internal string Status { get; private set; }
         internal string Advice { get; private set; }
@@ -50,8 +56,11 @@ namespace FormulaWeave.Word
         internal bool GuardingCopy { get { return guardedSequence != 0; } }
         internal int Generation { get { return generation; } }
 
-        internal DocsExchange(IDocsSession session, IDocsClipboard clipboard, Action<string> post)
+        internal DocsExchange(IDocsSession session, IDocsClipboard clipboard, Action<string> post,
+            Func<long> clock = null, Func<bool> active = null)
         {
+            now = clock ?? Milliseconds;
+            this.active = active ?? (() => true);
             this.session = session;
             this.clipboard = clipboard;
             this.post = post;
@@ -120,6 +129,8 @@ namespace FormulaWeave.Word
 
         internal bool Begin(bool paste)
         {
+            if (!active()) return false;
+            long deadline = now() + CommandMs;
             // Сначала проверяем только номер буфера. Ранний Ctrl+V не должен
             // отменить незавершённое копирование или прочитать старый объект.
             // Повторный Ctrl+C разрешён, но сама команда ещё не означает,
@@ -148,6 +159,7 @@ namespace FormulaWeave.Word
                 if (paste) Reject(true, "Word выполняет другую команду. Проверьте выделение перед вставкой.");
                 return paste;
             }
+            CommandDeadline = deadline;
             busy = true;
             Status = Connected;
             Advice = null;
@@ -155,7 +167,16 @@ namespace FormulaWeave.Word
             uint sequence = 0;
             try
             {
-                if (!paste) sequence = clipboard.Sequence;
+                if (paste && !clipboard.HasBrowserData()) return false;
+                uint initial = clipboard.Sequence;
+                sequence = initial;
+                // Получение отложенных данных может пропустить события Word.
+                // Запоминаем цель до чтения и никогда не привязываемся к новой.
+                Target target = null;
+                try { target = session.CaptureDocs(paste, null); }
+                catch (Exception) { if (!paste) throw; }
+                if (target != null && !Whole(target) && !(paste && target.Kind == "caret")) return false;
+                if (!Ready || !active() || generation != order) return paste;
                 DocsSlice slice = null;
                 bool structured = false;
                 if (paste)
@@ -165,18 +186,16 @@ namespace FormulaWeave.Word
                     try { slice = DocsSlice.Read(value, out structured); }
                     catch (Exception) { if (!structured) return false; }
                     if (slice == null && !structured) return false;
-                    // При ошибке проверки цели не отдаём известную формулу
-                    // штатной вставке. Обычное выделение явно пропускаем ниже.
+                    // При ошибке проверки цели не отдаём известную формулу штатной вставке.
                     acceptedPaste = true;
                 }
-                var target = session.CaptureDocs(paste, null);
-                if (!Whole(target) && !(paste && target.Kind == "caret")) return false;
-                if (!paste && (String.IsNullOrEmpty(target.Value) || target.Value.Length > 131072)) return false;
-                if (!Ready || generation != order || sequence == 0 || clipboard.Sequence != sequence)
+                if (target == null || !Ready || generation != order || !active() ||
+                    sequence == 0 || initial != sequence || clipboard.Sequence != sequence)
                 {
                     if (paste) Reject(true, Stale);
                     return paste;
                 }
+                if (!paste && (String.IsNullOrEmpty(target.Value) || target.Value.Length > 131072)) return false;
                 if (paste && slice == null)
                 {
                     Reject(true, Risk);
@@ -190,6 +209,11 @@ namespace FormulaWeave.Word
                 string message = paste ?
                     json.Serialize(new { id, token, kind = "paste", spacers = slice.Spacers, commands = slice.Commands }) :
                     json.Serialize(new { id, token, kind = "copy", omml = target.Value });
+                if (now() >= deadline)
+                {
+                    if (paste) Reject(true, Stale);
+                    return paste;
+                }
                 pending = command;
                 if (!paste) guardedSequence = sequence;
                 sending = true;
@@ -220,8 +244,8 @@ namespace FormulaWeave.Word
 
         private bool Current(Command command)
         {
-            return Ready && Object.ReferenceEquals(applying, command) && command.Token == command.Target.Token &&
-                generation == command.Generation && command.Age.ElapsedMilliseconds < 8000 && command.Sequence == clipboard.Sequence;
+            return Ready && active() && Object.ReferenceEquals(applying, command) && command.Token == command.Target.Token &&
+                generation == command.Generation && now() < CommandDeadline && command.Sequence == clipboard.Sequence;
         }
 
         private static string Text(XElement element, string key)
@@ -278,15 +302,23 @@ namespace FormulaWeave.Word
                     if (scope != null) Advice = "Формулу можно править. " + scope +
                         (Advice == null ? "" : " " + Advice);
                 }
-                else if (!command.Paste && kind == "copy" && DocsVocabulary.SafeLatex(value))
+                else if (!command.Paste && kind == "copy")
                 {
-                    var current = session.CaptureDocs(false, command.Target);
-                    if (!command.Target.Matches(current) || !Current(command))
+                    var copy = DocsCopy.Prepare(value);
+                    if (copy == null) { Reject(false, "Проверьте формулу в редакторе."); return; }
+                    // Вызовы Word выполняем до открытия буфера, после подготовки
+                    // всех данных. Под блокировкой остаётся только быстрая проверка.
+                    Action verifyTarget = delegate
                     {
-                        Reject(false, Stale, clipboard.Sequence == command.Sequence);
-                        return;
-                    }
-                    if (clipboard.Write(command.Sequence, value, () => Current(command)) && !PreviousClipboard())
+                        if (!Current(command) || !command.Target.Matches(session.CaptureDocs(false, command.Target)))
+                            throw new UserError(Bridge.Changed);
+                    };
+                    var result = clipboard.Write(command.Sequence, copy, verifyTarget, () => Current(command));
+                    if (!Ready || !active() || generation != command.Generation) return;
+                    if (result == DocsWrite.Refused)
+                        Reject(false, "Запись не началась. Проверьте выделение и повторите копирование.",
+                            clipboard.Sequence == command.Sequence);
+                    else if (result == DocsWrite.Written && !PreviousClipboard())
                     {
                         Status = "Скопировано для Google Docs";
                         if (scope != null) Advice = scope + " После вставки проверьте, что формула редактируется.";

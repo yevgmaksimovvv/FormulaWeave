@@ -66,15 +66,9 @@ namespace FormulaWeave.Word
         }
     }
 
-    internal sealed class EditorForm : Form
+    internal static class WebViewRuntime
     {
         private static bool configuredLoader;
-        private readonly WebView2 view;
-        private readonly object application, wordWindow, document;
-        private EditorBridge bridge;
-        private bool active;
-        private readonly OfflineSite site;
-        private bool navigated;
 
         internal static string PrepareLoader()
         {
@@ -92,6 +86,16 @@ namespace FormulaWeave.Word
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "FormulaWeave", "WebView2"); }
         }
+    }
+
+    internal sealed class EditorForm : Form
+    {
+        private readonly WebView2 view;
+        private readonly object application, wordWindow, document;
+        private EditorBridge bridge;
+        private bool active;
+        private readonly OfflineSite site;
+        private bool navigated;
 
         internal EditorForm(object application, object window)
         {
@@ -100,7 +104,7 @@ namespace FormulaWeave.Word
             this.application = application;
             wordWindow = window;
             document = ((dynamic)window).Document;
-            site = new OfflineSite(Path.Combine(PrepareLoader(), "web"));
+            site = new OfflineSite(Path.Combine(WebViewRuntime.PrepareLoader(), "web"));
             Text = "FormulaWeave";
             StartPosition = FormStartPosition.CenterParent;
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -112,7 +116,7 @@ namespace FormulaWeave.Word
             view = new WebView2 { Dock = DockStyle.Fill };
             view.CreationProperties = new CoreWebView2CreationProperties
             {
-                UserDataFolder = BrowserData
+                UserDataFolder = WebViewRuntime.BrowserData
             };
             Controls.Add(view);
             Shown += Initialize;

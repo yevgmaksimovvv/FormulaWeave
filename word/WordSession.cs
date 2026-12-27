@@ -314,9 +314,9 @@ namespace FormulaWeave.Word
                 int end = 0;
                 string stamp = null;
                 group.Execute(delegate {
-                    if (!ReadyToInsert(target, (object)range, structure) || current != null && !current())
+                    if (!ReadyToInsert(target, (object)range, structure))
                         throw new UserError(Bridge.Changed);
-                    group.BeforeWrite();
+                    group.BeforeWrite(current);
                     range.InsertXML(package);
                     group.RequireOwned();
                     if (!Active(target)) throw new UserError(WordRecord.Unknown);

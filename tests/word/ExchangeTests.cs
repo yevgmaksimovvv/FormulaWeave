@@ -16,32 +16,37 @@ namespace FormulaWeave.Tests
         {
             private uint sequence;
             internal bool ChangeOnRead;
-            internal Action BeforeWrite;
+            internal Action BeforeRead, BeforeWrite;
             public uint Sequence
             {
-                get { return ChangeOnRead ? sequence++ : sequence; }
+                get { Versions++; return ChangeOnRead ? sequence++ : sequence; }
                 set { sequence = value; }
             }
             internal string Payload = Input, Value;
-            internal int Reads, Writes;
-            internal bool Blocked, IgnoredWrite;
+            internal int Reads, Writes, Versions, Attempts, Probes;
+            internal bool Blocked, IgnoredWrite, Unconfirmed;
             internal MemoryClipboard() { Sequence = 15; }
+            public bool HasBrowserData() { Probes++; return Payload != null; }
             public bool Read(out string payload, out uint sequence)
             {
                 Reads++;
+                if (BeforeRead != null) BeforeRead();
                 payload = Payload;
                 sequence = Sequence;
                 return !Blocked && Payload != null;
             }
-            public bool Write(uint sequence, string formula, Func<bool> current)
+            public DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current)
             {
+                Attempts++;
                 if (BeforeWrite != null) BeforeWrite();
-                if (Blocked || !current() || sequence != Sequence) return false;
-                if (IgnoredWrite) return true;
+                verifyTarget();
+                if (Blocked || !current() || sequence != Sequence) return DocsWrite.Refused;
+                if (Unconfirmed) return DocsWrite.Unconfirmed;
+                if (IgnoredWrite) return DocsWrite.Written;
                 Writes++;
-                Value = formula;
+                Value = Encoding.Unicode.GetString(copy.UnicodeText, 0, copy.UnicodeText.Length - 2);
                 Sequence++;
-                return true;
+                return DocsWrite.Written;
             }
         }
 
