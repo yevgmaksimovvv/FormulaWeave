@@ -6,7 +6,7 @@ import {FileProblem, chooseFormula, saveFormula} from './io.js';
 
 const fileIcon = '<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-17a1 1 0 0 1 1-1ZM14 3v5h5M8.5 12h7m-7 4h5"/></svg>';
 const stale = 'Черновик изменился. Откройте окно файла заново.';
-const supportedText = 'Одна формула в UTF-8 (.tex, .mml, .xml, .txt) или одно окружение equation в .tex для правки степени.';
+const supportedText = 'Одна формула в UTF-8 (.tex, .mml, .xml, .txt) или окружения equation, align, gather и cases в .tex.';
 const modeName = format => types[format].name + ' · ' + types[format].suffix;
 
 function textBox(label, value) {
@@ -185,39 +185,53 @@ export function installFormulaFiles(editor) {
       const area = textBox('Текст .tex',session.original);
       source.append(element('strong','','Текст .tex'),area);
       ui.output.append(source);
-      if (!session.targets.length) {
-        return say('Только чтение. Не удалось однозначно определить степень или проверить команды. Исходный текст можно скопировать.',true);
+      const {issue,missing} = session;
+      if (issue) {
+        const offset = n => session.original.slice(0,n).replace(/\r\n/g,'\n').length;
+        area.setSelectionRange(offset(issue.start),offset(issue.end));
+        const line = area.value.slice(0,offset(issue.start)).split('\n').length;
+        say('Строка ' + line + '. ' + issue.message + (missing ? ' Введите команду завершения для вставки в копию.' : ' Только чтение.'),true);
       }
+      if (!session.targets.length && !missing) {
+        if (!issue) say('Только чтение. Не найдена степень или простой аргумент функции для точечной правки.');
+        return;
+      }
+      const hasArgument = session.targets.some(t => t.kind === 'argument');
       const target = element('select','ff-target');
       target.append(new Option('Выберите позицию',''));
       // Compute textarea offsets in one pass. Keep byte checks on the original.
       let cursor = 0, skipped = 0;
-      const positions = session.targets.map(({start,digit},i) => {
+      const positions = session.targets.map(({start,kind,value,environment,row},i) => {
         while (cursor < start) {
           if (session.original[cursor] === '\r' && session.original[cursor+1] === '\n') skipped++;
           cursor++;
         }
         const offset = start - skipped;
-        target.append(new Option((i+1) + '. Степень ' + digit + ' · позиция ' + (offset+1),String(i)));
+        target.append(new Option((i+1) + (kind === 'argument' ? '. Аргумент ' : '. Степень ') + value + ' · ' + environment + ', строка ' + row + ' · позиция ' + (offset+1),String(i)));
         return offset;
       });
-      const digit = element('input','ff-digit');
-      digit.inputMode = 'numeric';
+      const digit = element('input',missing ? 'ff-digit ff-repair' : 'ff-digit');
+      if (missing || hasArgument) digit.style.width = '13em';
+      else digit.inputMode = 'numeric';
       digit.autocomplete = 'off';
-      const picker = element('label','ff-picker','Показатель степени');
+      const picker = element('label','ff-picker',hasArgument ? 'Место правки' : 'Показатель степени');
       picker.append(target);
-      const value = element('label','ff-picker','Новая цифра (0–9)');
+      const value = element('label','ff-picker',missing ? 'Закрывающая команда' : hasArgument ? 'Новое значение' : 'Новая цифра (0–9)');
       value.append(digit);
       const actions = element('div','ff-actions');
-      const change = button('Заменить','ff-change');
+      const change = button(missing ? 'Вставить команду' : 'Заменить','ff-change');
       const undo = button('Отменить правку','ff-undo');
       const redo = button('Повторить','ff-redo');
       actions.append(change,undo,redo);
-      ui.output.append(element('p','ff-muted','Выберите одну позицию для замены в копии. Исходный файл и черновик останутся без изменений.'),picker,value,actions);
+      if (missing) ui.output.append(element('p','ff-muted','Вставьте ' + missing + ' в конце окружения.'),value,actions);
+      else ui.output.append(element('p','ff-muted',hasArgument ? 'В аргументе допустимы латинские буквы, цифры и знаки + или - между ними. Для степени введите одну цифру.' : 'Выберите одну позицию для замены в копии. Исходный файл и черновик останутся без изменений.'),picker,value,actions);
       const chosen = () => session.targets[target.value];
       function refresh() {
         target.disabled = digit.disabled = session.changed;
-        change.disabled = session.changed || !chosen() || !/^[0-9]$/.test(digit.value) || chosen().digit === digit.value;
+        const item = chosen();
+        const valid = missing ? digit.value === missing : item && digit.value !== item.value &&
+          (item.kind === 'argument' ? digit.value.length <= 64 && /^[a-zA-Z0-9]+(?:[+-][a-zA-Z0-9]+)*$/.test(digit.value) : /^[0-9]$/.test(digit.value));
+        change.disabled = session.changed || !valid;
         undo.disabled = !session.changed;
         redo.disabled = !session.canRedo;
         record = session.changed ? {format:'latex',copy:true,text:session.text,originalName:selected.name} : null;
@@ -225,17 +239,21 @@ export function installFormulaFiles(editor) {
       }
       function highlight() {
         const item = chosen();
+        if (missing) {
+          const end = area.value.length - session.original.slice(issue.start).replace(/\r\n/g,'\n').length;
+          return area.setSelectionRange(end-(session.changed ? missing.length : 0),end);
+        }
         if (!item) return area.setSelectionRange(0,0);
         // The textarea normalises CRLF. Never use its value or offsets for saving.
         const position = positions[target.value];
-        area.setSelectionRange(position,position+1);
+        area.setSelectionRange(position,position+(session.changed ? digit.value.length : item.value.length));
       }
       target.onchange = () => { highlight(); refresh(); };
       digit.oninput = refresh;
       let last;
       function act(action) {
         if (pending || equation !== session || !live()) return;
-        if (!action()) return say('Правка отклонена. Проверьте позицию и цифру.',true);
+        if (!action()) return say('Правка отклонена. Проверьте текст и место правки.',true);
         if (session.changed) {
           target.value = last.index;
           digit.value = last.digit;
@@ -243,11 +261,11 @@ export function installFormulaFiles(editor) {
         area.value = session.text;
         highlight();
         refresh();
-        say(session.changed ? 'В копии изменена одна цифра. Остальные байты совпадают.' : 'Правка отменена. Восстановлен исходный текст.');
+        say(session.changed ? 'Копия проверена. Байты за пределами правки совпадают.' : 'Правка отменена. Восстановлен исходный текст.');
         (session.changed ? undo : redo).focus();
       }
       change.onclick = () => act(() => {
-        if (!session.change(chosen(),digit.value)) return false;
+        if (!(missing ? session.repair(digit.value) : session.change(chosen(),digit.value))) return false;
         last = {index:target.value,digit:digit.value};
         return true;
       });
@@ -362,7 +380,7 @@ export function installFormulaFiles(editor) {
       } finally {
         complete(request);
         if (active === session && !pending) {
-          const field = equation && ui.output.querySelector(equation.targets.length ? '.ff-target' : '.ff-text');
+          const field = equation && ui.output.querySelector(equation.missing ? '.ff-repair' : equation.targets.length ? '.ff-target' : '.ff-text');
           (field || (ui.picker.hidden ? ui.choose : ui.select)).focus();
         }
       }

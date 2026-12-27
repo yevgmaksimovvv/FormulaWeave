@@ -1,80 +1,85 @@
 import {parseLatexSource} from '../core/source.js';
-import {blank} from '../core/tree.js';
+import {blank, limits} from '../core/tree.js';
+import {isEquation, scan} from './environments.js';
+export {isEquation};
 
-// Mask comments without moving any UTF-16 offsets. An escaped percent is literal.
-const visible = text => text.replace(/\\.|%[^\r\n]*/gs, part => part[0] === '%' ? ' '.repeat(part.length) : part);
-export const isEquation = text => /\\(?:begin|end)\s*\{\s*equation\b/.test(visible(text));
+// Explicit arguments only, never a command suffix or text inside a label.
+const call = /((?<![a-zA-Z\\])(?:[a-zA-Z]|\\(?:sin|cos|tan|cot|ln|log|exp|sqrt))\s*(?:\\left\s*)?([({])\s*)([a-zA-Z0-9]+(?:[+-][a-zA-Z0-9]+)*)\s*(?:\\right\s*)?([)}])/g;
+const argument = /^[a-zA-Z0-9]+(?:[+-][a-zA-Z0-9]+)*$/;
 
-// One equation in ordinary text or an article. Keep document commands outside the math parser.
 function locate(original) {
-  const code = visible(original);
-  const marks = [...code.matchAll(/\\(begin|end)\s*\{equation\}/g)];
-  if (marks.length !== 2 || marks[0][1] !== 'begin' || marks[1][1] !== 'end' || original.includes('^^')) return;
-  const [left,right] = marks;
-  let start = left.index + left[0].length, end = right.index;
-  let before = code.slice(0,left.index), after = code.slice(right.index + right[0].length);
-  if (before.includes('\\begin{document}')) {
-    if (!/\\end\{document\}\s*$/.test(after)) return;
-    before = before.replace(/^\s*(?:\\documentclass\{article\}\s*)?(?:\\usepackage\{amsmath\}\s*)?\\begin\{document\}/, '');
-    after = after.replace(/\\end\{document\}\s*$/, '');
+  const {environments,body,issue,missing} = scan(original);
+  if (issue) return {issue,missing,environments,targets:[]};
+  const ranges = new Map();
+  for (const env of environments) for (const [index,row] of env.rows.entries()) {
+    const {start,end} = row;
+    const context = {environment:env.name + (env.starred ? '*' : ''), row:index+1};
+    const expression = env.content ? env.content.slice(start-env.start,end-env.start) : body.slice(start,end);
+    const snapshot = parseLatexSource(expression);
+    if (!snapshot.tree || blank(snapshot.tree) || snapshot.warnings.length || ranges.size > limits.cells) {
+      return {issue:{start,end,message:'Не удалось проверить строку формулы.'},environments,targets:[]};
+    }
+    function visit(node) {
+      if (node.type === 'script' && node.position === 'side' && node.sup?.kind === 'number' && /^[0-9]$/.test(node.sup.value)) {
+        const range = snapshot.exponentRangeOf(node.sup,'utf16');
+        if (range) {
+          const left = start + range.start, right = start + range.end, digit = node.sup.value;
+          if (original.slice(left,right) === digit) ranges.set(Object.freeze({...context,kind:'exponent',start:left,end:right,digit,value:digit}),{snapshot,range});
+        }
+      }
+      for (const child of Object.values(node)) if (child && typeof child === 'object') visit(child);
+    }
+    visit(snapshot.tree);
+    for (const m of expression.matchAll(call)) {
+      const pos = start+m.index, left = pos+m[1].length, value = m[3];
+      if ((m[2] === '(') !== (m[4] === ')') || original.slice(pos,pos+m[0].length) !== m[0]) continue;
+      ranges.set(Object.freeze({...context,kind:'argument',value,start:left,end:left+value.length}),{});
+    }
+    if (ranges.size > limits.cells) return {issue:{start,end,message:'Слишком много мест правки.'},environments,targets:[]};
   }
-  const body = code.slice(start,end);
-  const label = /\\label\s*\{([\p{L}\p{N}:._-]+)\}/u.exec(body);
-  if (label) {
-    if (!body.slice(0,label.index).trim()) start += label.index + label[0].length;
-    else if (!body.slice(label.index + label[0].length).trim()) end = start + label.index;
-    else return;
-  }
-  for (const prose of [before,after]) {
-    const plain = prose.replace(/\\(?:eq)?ref\s*\{([\p{L}\p{N}:._-]+)\}/gu,
-      (match,key) => key === label?.[1] ? '' : match);
-    if (/[\\{}$#&^_]/.test(plain)) return;
-  }
-  // Reject other commands even inside arguments the parser may read as raw text.
-  const expression = code.slice(start,end);
-  if (/[\\$#&]/.test(expression.replace(/\\(?:(?:frac|sqrt|text)(?![a-zA-Z])|%)/g,''))) return;
-  const snapshot = parseLatexSource(original.slice(start,end));
-  if (!snapshot.tree || blank(snapshot.tree) || snapshot.warnings.some(w => !w.startsWith('Комментарии LaTeX'))) return;
-  return {snapshot,start,end};
+  return {environments,ranges,targets:[...ranges.keys()].sort((a,b) => a.start-b.start)};
 }
 
 export function openEquation({extension,text,bytes}) {
   if (extension !== '.tex' || !isEquation(text)) return null;
   const original = bytes ? new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes) : text;
   const encoder = new TextEncoder();
-  const input = bytes ?? encoder.encode(original);
-  const fragment = locate(original);
-  const ranges = new Map();
-  function visit(node) {
-    if (node.type === 'script' && node.position === 'side' && node.sup?.kind === 'number' && /^[0-9]$/.test(node.sup.value)) {
-      const range = fragment.snapshot.exponentRangeOf(node.sup,'utf16');
-      if (range) {
-        const start = fragment.start + range.start, end = fragment.start + range.end;
-        if (original.slice(start,end) === node.sup.value) ranges.set(Object.freeze({start,end,digit:node.sup.value}),range);
-      }
-    }
-    for (const child of Object.values(node)) if (child && typeof child === 'object') visit(child);
-  }
-  if (fragment) visit(fragment.snapshot.tree);
-  const targets = Object.freeze([...ranges.keys()].sort((a,b) => a.start-b.start));
+  const input = bytes ? new Uint8Array(bytes) : encoder.encode(original);
+  const {targets,environments,issue,missing,ranges} = locate(original);
   let current = original, revised;
+  function commit(start,end,value) {
+    const next = original.slice(0,start) + value + original.slice(end);
+    if (next.length > limits.source + Number(next.startsWith('\uFEFF'))) return false;
+    const before = encoder.encode(original.slice(0,start)).length;
+    const after = before + encoder.encode(original.slice(start,end)).length;
+    const insert = encoder.encode(value);
+    const output = encoder.encode(next);
+    const delta = insert.length - (after-before);
+    if (input.length+delta !== output.length || !output.every((byte,i) =>
+      byte === (i < before ? input[i] : i < before+insert.length ? insert[i-before] : input[i-delta]))) return false;
+    if (locate(next).issue) return false;
+    current = revised = next;
+    return true;
+  }
   return Object.freeze({
-    original, targets,
+    original, targets:Object.freeze(targets), environments, issue:issue && Object.freeze(issue), missing,
     get text() { return current; },
     get changed() { return current !== original; },
     get canRedo() { return !!revised && current === original; },
-    change(target,digit) {
-      const range = ranges.get(target);
-      if (!range || current !== original || typeof digit !== 'string' || !/^[0-9]$/.test(digit) || digit === target.digit) return false;
-      const edit = fragment.snapshot.replaceExponent(range,target.digit,digit);
-      if (!edit.ok || !edit.snapshot.tree) return false;
-      const next = original.slice(0,fragment.start) + edit.snapshot.source + original.slice(fragment.end);
-      const output = encoder.encode(next);
-      const offset = encoder.encode(original.slice(0,target.start)).length;
-      if (input.length !== output.length || input[offset] !== target.digit.charCodeAt(0) ||
-          !output.every((value,i) => value === (i === offset ? digit.charCodeAt(0) : input[i]))) return false;
-      current = revised = next;
-      return true;
+    repair(text) {
+      if (!missing || text !== missing || current !== original) return false;
+      const start = issue.start;
+      if (commit(start,start,text)) return true;
+      // A trailing comment can absorb the closer. Retry on a fresh line.
+      return start === original.length && commit(start,start,(original.match(/\r\n|[\r\n]/)?.[0] ?? '\n')+text);
+    },
+    change(target,value) {
+      const edit = ranges?.get(target);
+      if (!edit || current !== original || typeof value !== 'string' || value === target.value) return false;
+      if (target.kind === 'argument') {
+        if (value.length > 64 || !argument.test(value)) return false;
+      } else if (!/^[0-9]$/.test(value) || !edit.snapshot.replaceExponent(edit.range,target.digit,value).ok) return false;
+      return commit(target.start,target.end,value);
     },
     undo() {
       if (current === original) return false;
