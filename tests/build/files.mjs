@@ -5,7 +5,15 @@ import { pathToFileURL } from 'node:url';
 import { browser, word, cache, verify, checkImports } from '../../scripts/web-build.mjs';
 import { demoDocx, openDocx } from '../../src/docx/index.js';
 
-const { scripts } = await verify();
+const receipt = await verify();
+const { scripts } = receipt;
+for (const [kind, { entry, inputs }] of Object.entries(scripts)) {
+  for (const changed of [[entry], [...inputs, 'src/nonexistent.js'], [...inputs, entry]]) {
+    const manifest = structuredClone(receipt);
+    manifest.scripts[kind].inputs = changed;
+    await assert.rejects(verify({ manifest }), { message: 'Input list mismatch: ' + kind });
+  }
+}
 for (const name of ['src/word/index.js', 'src/word-tools/panel.js']) {
   assert.ok(scripts.word.inputs.includes(name));
   assert.ok(!scripts.browser.inputs.includes(name));

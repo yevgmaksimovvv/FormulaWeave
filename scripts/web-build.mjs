@@ -3,6 +3,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { build } from 'esbuild';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const cache = join(root, 'word/.cache/build');
@@ -56,6 +57,19 @@ export function checkImports(kind, inputs) {
   }
 }
 
+export async function compile(kind) {
+  const [entry, output] = entries[kind];
+  const { metafile, outputFiles } = await build({
+    absWorkingDir: root, entryPoints: [entry], outfile: output,
+    platform: 'browser', format: kind === 'processor' ? 'esm' : 'iife', target: 'es2022',
+    bundle: true, minify: true, legalComments: 'eof', metafile: true, write: false,
+  });
+  const inputs = Object.keys(metafile.inputs).sort();
+  checkImports(kind, inputs);
+  if (outputFiles.length !== 1 || metafile.outputs[output].imports.length) throw Error('Expected a standalone script');
+  return { data: outputFiles[0].contents, inputs };
+}
+
 const resources = [
   'index.html', 'app.css', 'app.js', 'mathlive-fonts.css', 'golos-cyrillic.woff2', 'golos-latin.woff2',
   'licenses/MathLive.txt', 'licenses/KaTeX.txt', 'licenses/Golos-OFL-1.1.txt', 'licenses/xmldom.txt', 'licenses/fflate.txt',
@@ -97,5 +111,10 @@ export async function verify({ manifest, web = word, exchange = join(cache, 'wor
       throw Error('Shared resource mismatch: ' + name);
     }
   }
+  await Promise.all(Object.keys(entries).map(async kind => {
+    const { data, inputs } = await compile(kind);
+    if (!isDeepStrictEqual(scripts[kind].inputs, inputs)) throw Error('Input list mismatch: ' + kind);
+    if (scripts[kind].sha256 !== digest(data)) throw Error('Rebuilt script mismatch: ' + kind);
+  }));
   return receipt;
 }

@@ -51,13 +51,31 @@ namespace FormulaWeave.Word {
 
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $word = Join-Path $source 'FormulaWeave.Word.dll'
-foreach ($mode in 'TRACE_HOST', 'TRACE_HOST,RELEASE', 'UNMARKED', 'RELEASE') {
-    & $compiler /nologo /target:library /platform:x64 /langversion:5 "/define:$mode" "/out:$word" $synthetic
+$exchange = Join-Path $work 'exchange.js'
+[IO.File]::WriteAllText($exchange, 'void 0;')
+$exchangeHash = (Get-FileHash -LiteralPath $exchange).Hash
+$embedded = "/resource:$exchange,FormulaWeave.Word.Exchange.js"
+foreach ($mode in 'TRACE_HOST', 'TRACE_HOST,RELEASE', 'UNMARKED', 'RELEASE,NATIVE',
+    'RELEASE,WRONG', 'RELEASE,EXTRA', 'RELEASE,LINKED', 'RELEASE') {
+    $resources = @(switch ($mode) {
+        'RELEASE,NATIVE' { }
+        'RELEASE,WRONG' { "/resource:$exchange,Other.js" }
+        'RELEASE,EXTRA' { $embedded; "/resource:$synthetic,Other.js" }
+        'RELEASE,LINKED' { "/linkresource:$exchange,FormulaWeave.Word.Exchange.js" }
+        default { $embedded }
+    })
+    & $compiler /nologo /target:library /platform:x64 /langversion:5 "/define:$mode" "/out:$word" @resources $synthetic
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build synthetic host.' }
     $bytes = [IO.File]::ReadAllBytes($word)
-    if ($mode.StartsWith('TRACE_HOST')) { Assert-Rejection { Assert-ReleaseHost $bytes } 'диагностическую' }
-    elseif ($mode -eq 'UNMARKED') { Assert-Rejection { Assert-ReleaseHost $bytes } 'Release' }
-    else { Assert-ReleaseHost $bytes }
+    $checkHost = { Assert-ReleaseHost $bytes $exchangeHash }
+    if ($mode.StartsWith('TRACE_HOST')) { Assert-Rejection $checkHost 'диагностическую' }
+    elseif ($mode -eq 'UNMARKED') { Assert-Rejection $checkHost 'Release' }
+    elseif ($mode -eq 'RELEASE') {
+        & $checkHost
+        $otherHash = Get-BytesHash ([Text.Encoding]::UTF8.GetBytes('void 1;'))
+        Assert-Rejection { Assert-ReleaseHost $bytes $otherHash } 'не совпадает'
+    }
+    else { Assert-Rejection $checkHost 'FormulaWeave.Word.Exchange.js' }
 }
 
 $pins = [ordered] @{ 'FormulaWeave.Word.dll' = Get-BytesHash $bytes }

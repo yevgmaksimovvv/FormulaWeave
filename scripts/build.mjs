@@ -1,9 +1,8 @@
-import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fontCredits } from './font-credits.mjs';
-import { root, browser, word, cache, stamp, entries, digest, checkImports, sourceHashes, verify } from './web-build.mjs';
+import { root, browser, word, cache, stamp, entries, digest, compile, sourceHashes, verify } from './web-build.mjs';
 
 const directory = specifier => fileURLToPath(new URL('.', import.meta.resolve(specifier)));
 const mathlive = directory('mathlive/fonts.css');
@@ -27,15 +26,7 @@ async function write(path, data) {
 }
 
 async function bundle([kind, [entry, output]]) {
-  const { metafile, outputFiles } = await build({
-    absWorkingDir: root, entryPoints: [entry], outfile: output,
-    platform: 'browser', format: kind === 'processor' ? 'esm' : 'iife', target: 'es2022',
-    bundle: true, minify: true, legalComments: 'eof', metafile: true, write: false,
-  });
-  const inputs = Object.keys(metafile.inputs).sort();
-  checkImports(kind, inputs);
-  if (outputFiles.length !== 1 || metafile.outputs[output].imports.length) throw Error('Expected a standalone script');
-  const data = outputFiles[0].contents;
+  const { data, inputs } = await compile(kind);
   await write(join(root, output), data);
   return [kind, { entry, output, inputs, bytes: data.length, sha256: digest(data) }];
 }

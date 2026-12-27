@@ -13,7 +13,7 @@ function Assert-PlainPath([string] $Path) {
     }
 }
 
-function Assert-ReleaseHost([byte[]] $Bytes) {
+function Assert-ReleaseHost([byte[]] $Bytes, [string] $ExchangeSha256) {
     # Inspect the PE and metadata without loading the input as executable code.
     $stream = [IO.MemoryStream]::new($Bytes, $false)
     $reader = [Reflection.PortableExecutable.PEReader]::new($stream)
@@ -59,6 +59,25 @@ function Assert-ReleaseHost([byte[]] $Bytes) {
             $body = [Reflection.Metadata.PEReaderExtensions]::GetMethodBody($reader, $rva)
             if ([BitConverter]::ToString($body.GetILBytes()).Contains($record)) {
                 throw 'Нельзя распространять диагностическую сборку надстройки.'
+            }
+        }
+
+        $name = 'FormulaWeave.Word.Exchange.js'
+        if ($meta.ManifestResources.Count -ne 1) { throw "В DLL нужен единственный ресурс $name." }
+        foreach ($handle in $meta.ManifestResources) {
+            $resource = $meta.GetManifestResource($handle)
+            if (!$resource.Implementation.IsNil -or !$meta.GetString($resource.Name).Equals($name)) {
+                throw "В DLL нужен встроенный ресурс $name."
+            }
+            $directory = $reader.PEHeaders.CorHeader.ResourcesDirectory
+            $section = $reader.GetSectionData($directory.RelativeVirtualAddress)
+            $entry = $section.GetReader($resource.Offset, $directory.Size - $resource.Offset)
+            $length = $entry.ReadInt32()
+            if ($length -lt 1 -or $length -gt 4MB -or $length -gt $entry.RemainingBytes) {
+                throw "Недопустимый размер ресурса $name."
+            }
+            if ((Get-BytesHash $entry.ReadBytes($length)) -ne $ExchangeSha256) {
+                throw "Ресурс $name в DLL не совпадает с веб-сборкой. Пересоберите надстройку Word."
             }
         }
     }

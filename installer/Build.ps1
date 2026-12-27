@@ -42,7 +42,6 @@ $digest = Get-BytesHash ([Text.Encoding]::UTF8.GetBytes(($fonts -join [char] 10)
 if ($digest -cne 'C014431D2030C416E8FACEDE074A463C2609A9AE845BA7FB4C10CC12E0C90835') {
     throw 'Изменился проверенный набор шрифтов Golos и KaTeX.'
 }
-Assert-ReleaseHost $files['FormulaWeave.Word.dll']
 # Freeze both variants against the same source receipt. Only take names
 # already checked by the payload allowlist. Never follow paths from JSON.
 $root = Split-Path -Parent $PSScriptRoot
@@ -50,7 +49,9 @@ $site = Join-Path $root 'dist'
 Assert-PlainPath $site
 $json = & node (Join-Path $root 'scripts\check-build.mjs') (Join-Path $WordRoot 'web') 2>&1
 if ($LASTEXITCODE -ne 0) { throw "Соберите обе версии редактора командой npm run build. $json" }
-$web = ($json | ConvertFrom-Json -AsHashtable).files
+$receipt = $json | ConvertFrom-Json -AsHashtable
+Assert-ReleaseHost $files['FormulaWeave.Word.dll'] $receipt.exchange
+$web = $receipt.files
 $browserFiles = [ordered] @{}
 foreach ($name in $files.Keys) {
     if (!$name.StartsWith('web/')) { continue }
