@@ -26,6 +26,11 @@ jobs:
         run: |
           $package = .\word\Build.ps1 -WebRoot .\dist -Name browser-check
           .\tests\word\Run.ps1 -Offline -ReleasePackage $package -CompareBuilds
+      - name: Check task pane lifecycle and message routing without Office
+        shell: pwsh
+        run: |
+          $probe = .\word\Build.ps1 -PaneProof -Offline -Name pane-check
+          .\tests\pane\Live.ps1 -Package $probe -ModelsOnly
       - name: Check numbering, references, grouped edits and isolated editor messages
         shell: pwsh
         run: .\tests\word-tools\Run.ps1

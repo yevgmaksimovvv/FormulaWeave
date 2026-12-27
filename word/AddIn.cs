@@ -73,7 +73,9 @@ namespace FormulaWeave.Word
         string GetCustomUI([In, MarshalAs(UnmanagedType.BStr)] string ribbonId);
     }
 
+#if !PANE_PROOF
     [ComVisible(true), Guid("B8262958-FED9-41F7-9B86-2416B96B8E00")]
+#endif
     [InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
     public partial interface IRibbonCommands
     {
@@ -81,8 +83,10 @@ namespace FormulaWeave.Word
         void OpenEditor([MarshalAs(UnmanagedType.IDispatch)] object control);
     }
 
+#if !PANE_PROOF
     [ComVisible(true), Guid("055B0F36-1EF3-4158-810B-11EBECE63B25"), ProgId("FormulaWeave.WordAddin")]
     [ClassInterface(ClassInterfaceType.None), ComDefaultInterface(typeof(IRibbonCommands))]
+#endif
     public sealed partial class AddIn : IDTExtensibility2, IRibbonExtensibility, IRibbonCommands
     {
         private object application;
