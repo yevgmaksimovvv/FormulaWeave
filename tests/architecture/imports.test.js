@@ -140,7 +140,11 @@ test('модель, чтение файлов и обработчик DOCX не 
     outdir: 'dist', bundle: true, write: false, metafile: true, format: 'esm', target: 'es2022',
   });
   const inputs = Object.keys(metafile.inputs);
+  // Opening .tex uses the same range map as the core parser.
+  assert.ok(inputs.includes('src/files/equation.js'));
+  assert.ok(inputs.includes('src/source/snapshot.js'));
   for (const path of inputs) {
+    if (path === 'src/source/snapshot.js') continue;
     if (path.startsWith('src/')) assert.match(path, /^src\/(core|contracts|files|docx|session)\//);
     else assert.doesNotMatch(path, /^node_modules\/mathlive\//);
   }

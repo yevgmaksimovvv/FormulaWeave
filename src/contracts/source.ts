@@ -28,6 +28,7 @@ export interface SourceSnapshot {
   readonly tree: FormulaNode | null;
   readonly warnings: readonly string[];
   rangeOf(node: FormulaNode, unit: SourceUnit): SourceRange | null;
+  exponentRangeOf(node: FormulaNode, unit: SourceUnit): SourceRange | null;
   replaceExponent(range: SourceRange, expected: string, digits: string): SourceEdit;
 }
 
