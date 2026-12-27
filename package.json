@@ -19,6 +19,7 @@
     "test:docx-ui": "node tests/docx/browser.mjs",
     "test:library": "node --test \"tests/library/*.test.js\"",
     "test:library:ui": "node tests/library/browser.mjs",
+    "test:storage": "node tests/library/storage.mjs",
     "measure:library": "node tests/library/measure.mjs",
     "test:word-tools-ui": "node tests/word-tools/browser.mjs",
     "test:contracts": "node --test \"tests/contracts/*.test.js\"",
