@@ -148,3 +148,9 @@
   .ff-modes [aria-pressed=true] {text-decoration:underline 2px;text-underline-offset:.25em}
   .ff-dialog button:focus-visible,.ff-trigger:focus-visible {outline:3px solid Highlight;outline-offset:1px}
 }
+
+.ff-output .ff-picker {margin-top:0}
+.ff-output .ff-source:first-child {margin-top:12px}
+.ff-dialog .ff-digit {width:5em;max-width:100%;padding:8px;border:1px solid var(--muted);border-radius:8px;font:inherit}
+.ff-actions {display:flex;flex-wrap:wrap;gap:6px}
+.ff-actions button {flex:1 1 auto;padding:6px 9px;font-size:13px}

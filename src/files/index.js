@@ -1,11 +1,12 @@
 import {button, element, labelButton, preview} from '../library/components.js';
 import {formats} from '../ui/model.js';
 import {types, readLocalFile, previewFile, previewExport} from './model.js';
+import {openEquation} from './equation.js';
 import {FileProblem, chooseFormula, saveFormula} from './io.js';
 
 const fileIcon = '<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-17a1 1 0 0 1 1-1ZM14 3v5h5M8.5 12h7m-7 4h5"/></svg>';
 const stale = 'Черновик изменился. Откройте окно файла заново.';
-const supportedText = 'Одна формула в UTF-8. Подойдут файлы .tex, .mml, .xml и .txt.';
+const supportedText = 'Одна формула в UTF-8 (.tex, .mml, .xml, .txt) или одно окружение equation в .tex для правки степени.';
 const modeName = format => types[format].name + ' · ' + types[format].suffix;
 
 function textBox(label, value) {
@@ -76,6 +77,7 @@ export function installFormulaFiles(editor) {
     const lifecycle = new AbortController();
     const session = {dispose};
     active = session;
+    let equation;
     let mode, selected, record, consent, pending, applying = false;
     let saving = preferred ?? (Object.hasOwn(types,snapshot.viewFormat) ? snapshot.viewFormat : snapshot.format);
     if (!Object.hasOwn(types, saving)) saving = 'latex';
@@ -139,7 +141,8 @@ export function installFormulaFiles(editor) {
       ui.close.disabled = ui.cancel.disabled = !!pending?.committing;
       if (consent) consent.disabled = busy;
       ui.submit.disabled = busy || !record || !!consent && !consent.checked;
-      ui.submit.textContent = mode === 'open' ? 'Открыть в редакторе' : 'Сохранить файл';
+      ui.output.inert = busy && !!equation;
+      ui.submit.textContent = equation ? 'Сохранить копию .tex' : mode === 'open' ? 'Открыть в редакторе' : 'Сохранить файл';
       ui.submit.hidden = mode === 'open' && !selected;
       ui.output.setAttribute('aria-busy',String(busy));
     }
@@ -177,12 +180,89 @@ export function installFormulaFiles(editor) {
         textBox('Исходник формулы', original.source));
       ui.output.append(details);
     }
+    function showEquation(session) {
+      const source = element('div','ff-source');
+      const area = textBox('Текст .tex',session.original);
+      source.append(element('strong','','Текст .tex'),area);
+      ui.output.append(source);
+      if (!session.targets.length) {
+        return say('Только чтение. Не удалось однозначно определить степень или проверить команды. Исходный текст можно скопировать.',true);
+      }
+      const target = element('select','ff-target');
+      target.append(new Option('Выберите позицию',''));
+      // Compute textarea offsets in one pass. Keep byte checks on the original.
+      let cursor = 0, skipped = 0;
+      const positions = session.targets.map(({start,digit},i) => {
+        while (cursor < start) {
+          if (session.original[cursor] === '\r' && session.original[cursor+1] === '\n') skipped++;
+          cursor++;
+        }
+        const offset = start - skipped;
+        target.append(new Option((i+1) + '. Степень ' + digit + ' · позиция ' + (offset+1),String(i)));
+        return offset;
+      });
+      const digit = element('input','ff-digit');
+      digit.inputMode = 'numeric';
+      digit.autocomplete = 'off';
+      const picker = element('label','ff-picker','Показатель степени');
+      picker.append(target);
+      const value = element('label','ff-picker','Новая цифра (0–9)');
+      value.append(digit);
+      const actions = element('div','ff-actions');
+      const change = button('Заменить','ff-change');
+      const undo = button('Отменить правку','ff-undo');
+      const redo = button('Повторить','ff-redo');
+      actions.append(change,undo,redo);
+      ui.output.append(element('p','ff-muted','Выберите одну позицию для замены в копии. Исходный файл и черновик останутся без изменений.'),picker,value,actions);
+      const chosen = () => session.targets[target.value];
+      function refresh() {
+        target.disabled = digit.disabled = session.changed;
+        change.disabled = session.changed || !chosen() || !/^[0-9]$/.test(digit.value) || chosen().digit === digit.value;
+        undo.disabled = !session.changed;
+        redo.disabled = !session.canRedo;
+        record = session.changed ? {format:'latex',copy:true,text:session.text,originalName:selected.name} : null;
+        updateButtons();
+      }
+      function highlight() {
+        const item = chosen();
+        if (!item) return area.setSelectionRange(0,0);
+        // The textarea normalises CRLF. Never use its value or offsets for saving.
+        const position = positions[target.value];
+        area.setSelectionRange(position,position+1);
+      }
+      target.onchange = () => { highlight(); refresh(); };
+      digit.oninput = refresh;
+      let last;
+      function act(action) {
+        if (pending || equation !== session || !live()) return;
+        if (!action()) return say('Правка отклонена. Проверьте позицию и цифру.',true);
+        if (session.changed) {
+          target.value = last.index;
+          digit.value = last.digit;
+        }
+        area.value = session.text;
+        highlight();
+        refresh();
+        say(session.changed ? 'В копии изменена одна цифра. Остальные байты совпадают.' : 'Правка отменена. Восстановлен исходный текст.');
+        (session.changed ? undo : redo).focus();
+      }
+      change.onclick = () => act(() => {
+        if (!session.change(chosen(),digit.value)) return false;
+        last = {index:target.value,digit:digit.value};
+        return true;
+      });
+      undo.onclick = () => act(session.undo);
+      redo.onclick = () => act(session.redo);
+      refresh();
+    }
     function reveal() {
       ui.output.replaceChildren();
       record = consent = null;
       say();
       try {
         if (mode === 'open' && !selected) return;
+        equation = mode === 'open' ? openEquation(selected) : null;
+        if (equation) return showEquation(equation);
         const data = mode === 'save' ? previewExport(snapshot, saving) : previewFile(selected, ui.select.value || undefined);
         const box = element('div', 'ff-expression');
         box.append(preview(data.tree));
@@ -227,7 +307,7 @@ export function installFormulaFiles(editor) {
       ui.select.value = initial || '';
     }
     function resetChoice() {
-      selected = null;
+      equation = selected = null;
       ui.choose.textContent = 'Выбрать файл';
       ui.choose.className = 'primary';
       ui.supported.textContent = supportedText;
@@ -268,7 +348,7 @@ export function installFormulaFiles(editor) {
         say('Проверяем запись…');
         const data = await readLocalFile(file);
         check(request);
-        selected = data;
+        selected = {...data,name:file.name};
         const txt = data.extension === '.txt';
         pickFormats(txt ? ['ascii','unicodemath'] : [],
           /[^\x00-\x7F]/u.test(data.text) ? 'unicodemath' : 'ascii');
@@ -281,14 +361,17 @@ export function installFormulaFiles(editor) {
         failure(error,'Не удалось открыть файл. Проверьте доступ и повторите выбор.',reading);
       } finally {
         complete(request);
-        if (active === session && !pending) (ui.picker.hidden ? ui.choose : ui.select).focus();
+        if (active === session && !pending) {
+          const field = equation && ui.output.querySelector(equation.targets.length ? '.ff-target' : '.ff-text');
+          (field || (ui.picker.hidden ? ui.choose : ui.select)).focus();
+        }
       }
     };
     ui.submit.onclick = async () => {
       if (!record || pending || consent && !consent.checked) return;
       if (!live()) return invalidate();
       const data = record;
-      if (mode === 'open') {
+      if (mode === 'open' && !data.copy) {
         applying = true;
         try {
           editor.setDraft(data.text, data.format, {context:null});
@@ -315,7 +398,7 @@ export function installFormulaFiles(editor) {
         });
         check(request);
         if (!result) return say('Сохранение отменено.');
-        preferred = data.format;
+        if (!data.copy) preferred = data.format;
         dispose();
         editor.notify(result);
       } catch (error) {

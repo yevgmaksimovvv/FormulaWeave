@@ -79,6 +79,10 @@ function build(source, read) {
       const address = addresses.get(node);
       return address && (unit === 'utf8' || unit === 'utf16') ? range(address, unit) : null;
     },
+    exponentRangeOf(node, unit) {
+      const address = addresses.get(node);
+      return address?.grouped !== undefined && (unit === 'utf8' || unit === 'utf16') ? range(address, unit) : null;
+    },
     replaceExponent(target, expected, digits) {
       if (target?.version !== version) return { ok: false, reason: 'stale' };
       const { unit, nodeId, start, end } = target;

@@ -1,3 +1,4 @@
+import {isEquation} from './equation.js';
 import {readInput, reviewInput, unique} from '../core/model.js';
 import {inspectTree} from '../core/inspection.js';
 import {previewRecord} from '../core/preview.js';
@@ -118,6 +119,7 @@ export async function readLocalFile(file) {
   if (text.includes('\0')) throw Error(encodingError);
   checkString(text);
   if (!text.trim()) throw Error('Файл пуст. Выберите файл с формулой.');
+  if (extension === '.tex' && isEquation(text)) return {text, extension, bytes:new Uint8Array(bytes)};
   return {text, extension};
 }
 
