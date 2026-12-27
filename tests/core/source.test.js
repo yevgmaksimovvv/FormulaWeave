@@ -116,6 +116,30 @@ test('неизвестные фрагменты, метки и неполные 
   }
 });
 
+function checkOpaque(fragment) {
+  const source = '\\label{first}𝑥^2+' + fragment;
+  const parsed = parseFormula(source, 'latex');
+  const snapshot = parseLatexSource(source);
+  assert.deepEqual(snapshot.tree, parsed.tree);
+  assert.deepEqual(snapshot.warnings, parsed.warnings);
+  const scripts = [];
+  function collect(node) {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'script') scripts.push(node);
+    Object.values(node).forEach(collect);
+  }
+  collect(snapshot.tree);
+  const [valid, ...hidden] = scripts;
+  assert.ok(hidden.length > 0, fragment);
+  for (const unit of ['utf8', 'utf16']) {
+    for (const node of hidden) assert.equal(snapshot.rangeOf(node.sup, unit), null, fragment);
+    const target = snapshot.rangeOf(valid.sup, unit);
+    const edit = snapshot.replaceExponent(target, '2', '3');
+    assert.equal(edit.snapshot.source, '\\label{first}𝑥^3+' + fragment);
+    assert.equal(edit.undo(edit.snapshot).snapshot.source, source);
+  }
+}
+
 test('определения, неизвестные аргументы и окружения не дают адресов для правки', () => {
   for (const fragment of [
     '\\newcommand{\\foo}[1]{x^2}',
@@ -123,29 +147,23 @@ test('определения, неизвестные аргументы и ок�
     '\\unknown{a}% комментарий\r\n [b]{\\frac{x^2}{y^2}}',
     '\\begin{verbatim}\r\nx^2\r\n\\end{verbatim}',
     '\\begin{custom}x^2+\\begin{equation}z^2\\end{equation}\\end{custom}',
-  ]) {
-    const source = '\\label{first}𝑥^2+' + fragment;
-    const parsed = parseFormula(source, 'latex');
-    const snapshot = parseLatexSource(source);
-    assert.deepEqual(snapshot.tree, parsed.tree);
-    assert.deepEqual(snapshot.warnings, parsed.warnings);
-    const scripts = [];
-    function collect(node) {
-      if (!node || typeof node !== 'object') return;
-      if (node.type === 'script') scripts.push(node);
-      Object.values(node).forEach(collect);
-    }
-    collect(snapshot.tree);
-    const [valid, ...hidden] = scripts;
-    assert.ok(hidden.length > 0, fragment);
-    for (const unit of ['utf8', 'utf16']) {
-      for (const node of hidden) assert.equal(snapshot.rangeOf(node.sup, unit), null, fragment);
-      const target = snapshot.rangeOf(valid.sup, unit);
-      const edit = snapshot.replaceExponent(target, '2', '3');
-      assert.equal(edit.snapshot.source, '\\label{first}𝑥^3+' + fragment);
-      assert.equal(edit.undo(edit.snapshot).snapshot.source, source);
-    }
+  ]) checkOpaque(fragment);
+});
+
+test('после удаления комментариев склеенное имя команды не подтверждает диапазоны', () => {
+  for (const eol of ['\r\n', '\r', '\n']) {
+    checkOpaque('\\fr%a' + eol + 'ac{x^2}{y^2}');
+    checkOpaque('\\fr%a' + eol + '%b' + eol + 'ac{x^2}{y^2}');
   }
+  checkOpaque('\\fr%a\n%b\r%c\r\nac{x^2}{y^2}');
+  checkOpaque('\\al%a\n%b\npha^2');
+  checkOpaque('\\la%a\n%b\nbel{first}x^2');
+  checkOpaque('\\displ%a\n%b\naystyle x^2');
+
+  const source = '\\frac%a\r\n%b\r\n{x^2}{y^2}';
+  const snapshot = parseLatexSource(source);
+  const target = snapshot.rangeOf(snapshot.tree.denominator.sup, 'utf8');
+  assert.equal(snapshot.replaceExponent(target, '2', '3').snapshot.source, '\\frac%a\r\n%b\r\n{x^2}{y^3}');
 });
 
 test('после превышения предела исходная запись остаётся доступна для правки', () => {

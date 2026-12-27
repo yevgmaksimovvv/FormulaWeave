@@ -116,6 +116,11 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
   const accept = value => peek() === value && (i++, true);
   const shift = trace ? cleaned.length - cleaned.trimStart().length : 0;
   const original = p => offsets ? offsets[shift + p] : shift + p;
+  // После удаления цепочки комментариев из разных частей записи может
+  // получиться знакомая команда. Для привязки её имя должно быть непрерывным.
+  const splitCommand = offsets && tokens.find(({ start, end }) =>
+    input[start] === '\\' && original(end - 1) - original(start) !== end - 1 - start);
+  const trustedEnd = splitCommand?.start ?? input.length;
   let opaqueEnd = 0;
   // После первой группы могут идти необязательные аргументы и тело
   // определения. Без сигнатуры команды границу угадывать нельзя.
@@ -135,8 +140,11 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
     opaqueEnd = tokens[j - 1].end;
   }
   const starts = trace && new WeakMap();
+  function canMap(start, end) {
+    return start >= opaqueEnd && (end ?? token(-1).end) <= trustedEnd;
+  }
   function mark(node, start, end, merged = false) {
-    if (trace && start >= opaqueEnd && (merged || !starts.has(node))) {
+    if (trace && canMap(start, end) && (merged || !starts.has(node))) {
       starts.set(node, start);
       trace.node(node, original(start), original((end ?? token(-1).end) - 1) + 1);
     }
@@ -509,7 +517,7 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
         node = script(atom(), sub, sup, 'pre');
       } else {
         node = script(node, sub, sup, place);
-        if (exponent && start >= opaqueEnd && place === 'side' && !empty(node.base)) {
+        if (exponent && canMap(start) && place === 'side' && !empty(node.base)) {
           trace.exponent(sup, original(exponent.start), original(exponent.end - 1) + 1, exponent.grouped);
         }
       }
