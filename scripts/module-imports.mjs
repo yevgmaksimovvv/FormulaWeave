@@ -1,5 +1,20 @@
 import ts from 'typescript';
 
+function isOrdinaryProperty(node) {
+  const owner = node.parent;
+  if (owner.name !== node) return false;
+  if (ts.isPropertyAccessExpression(owner)) {
+    const object = ts.skipOuterExpressions(owner.expression);
+    if (ts.isMetaProperty(object)) return false;
+    return !ts.isIdentifier(object) ||
+      !['module', 'global', 'globalThis', 'window', 'self'].includes(object.text);
+  }
+  // Shorthand {require} also reads the loader. Only skip explicit keys.
+  return ts.isPropertyAssignment(owner) || ts.isPropertyDeclaration(owner) ||
+    ts.isMethodDeclaration(owner) || ts.isAccessor(owner) ||
+    ts.isPropertySignature(owner) || ts.isMethodSignature(owner);
+}
+
 // Parse before bundling. Tree shaking and type erasure would hide dependencies.
 export function importsOf(file, text) {
   const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
@@ -42,7 +57,10 @@ export function importsOf(file, text) {
       add(node, node.expression);
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       add(node, node.arguments[0]);
-    } else if (ts.isIdentifier(node) && node.text === 'require') {
+    } else if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword &&
+               node.name.text !== 'meta') {
+      fail(node.getStart(tree), 'Неподдерживаемая форма импорта import.' + node.name.text + '.');
+    } else if (ts.isIdentifier(node) && node.text === 'require' && !isOrdinaryProperty(node)) {
       const call = node.parent;
       if (!ts.isCallExpression(call) || call.expression !== node) {
         fail(node.getStart(tree), 'Ожидается прямой вызов require со строковым литералом.');

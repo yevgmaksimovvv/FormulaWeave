@@ -35,6 +35,23 @@ test('без исполнения кода видны реэкспорты, ти
   ]) assert.throws(() => check(sample(code, 'src/core/example.ts')), /core → ui/, code);
 });
 
+test('import.meta доступен, неподдерживаемые import.defer и import.source дают диагностику', () => {
+  assert.deepEqual(check(sample("export const url = new URL('.', import.meta.url)")), []);
+  for (const phase of ['defer', 'source']) {
+    const code = "export const f=()=>import." + phase + "('../ui/editor.js')";
+    assert.throws(() => check(sample(code)), /src\/core\/fixture\.js:1:20 .*import\.(defer|source)/);
+  }
+});
+
+test('имя свойства require допустимо, ссылки на загрузчик и его псевдонимы запрещены', () => {
+  assert.deepEqual(check(sample('const obj = {require: true}; export const value = obj.require')), []);
+  for (const code of [
+    'const obj = {require}', 'const obj = {load: require}', 'const key = require.resolve',
+    'const load = module.require', 'const load = globalThis.require',
+  ]) assert.throws(() => check(sample(code)), /прямой вызов require/, code);
+  assert.throws(() => check(sample("const obj = {require: require('../ui/editor.js')}")), /core → ui/);
+});
+
 test('комментарии и строки не создают связей, JS может указать на TS', () => {
   const files = sample(`// require('mathlive')
     const text = "import('../ui/editor.js')";
