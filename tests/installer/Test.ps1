@@ -1,11 +1,15 @@
 #requires -Version 7.4
 [CmdletBinding()]
-param()
+param(
+    [string] $CacheDir = (Join-Path $PSScriptRoot '..\..\word\.cache'),
+    [switch] $Offline
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Run this synthetic suite with pwsh x64 on Windows.' }
 $installer = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\installer'))
+$CacheDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDir)
 . (Join-Path $installer 'Packaging.ps1')
 
 function Assert-Rejection([scriptblock] $Action, [string] $Expected) {
@@ -21,6 +25,44 @@ function Test-ProcessExit([string] $Executable, [string] $Argument, [int] $Code)
     if ($Argument -cnotin '--verify', '--invalid') { throw 'Unexpected test command.' }
     $process = Start-Process -FilePath $Executable -ArgumentList $Argument -PassThru -Wait -WindowStyle Hidden
     if ($process.ExitCode -ne $Code) { throw "Received code $($process.ExitCode) for $Argument, expected $Code." }
+}
+
+function Test-MetadataRefusals([hashtable] $Options) {
+    $folder = $Options.Folder
+    $bundle = Get-Content -LiteralPath (Join-Path $folder 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+    $name = 'FormulaWeave-0.1.0-Setup-x64.exe'
+    $zip = 'FormulaWeave-Portable-0.1.0.zip'
+    $markers = @{
+        FileVersion = '0.1.0.0'
+        InformationalVersion = "0.1.0+$($Options.Revision)"
+        Catalog = $bundle.catalogSHA256
+    }
+    foreach ($key in $markers.Keys) {
+        $image = [IO.File]::ReadAllBytes((Join-Path $folder $name))
+        $text = [Text.Encoding]::ASCII.GetString($image)
+        $offset = $text.IndexOf($markers[$key], [StringComparison]::Ordinal)
+        if ($offset -lt 0 -or $offset -ne $text.LastIndexOf($markers[$key], [StringComparison]::Ordinal)) {
+            throw "Expected a unique $key in the synthetic installer."
+        }
+        $image[$offset] = if ($image[$offset] -eq [byte][char]'0') { [byte][char]'1' } else { [byte][char]'0' }
+
+        # Refresh outer checksums so both readers must detect the metadata mismatch.
+        $probe = $Options.Clone()
+        $probe.Folder = "$folder-$key"
+        [void] (New-Item -ItemType Directory -Path $probe.Folder)
+        $exe = Join-Path $probe.Folder $name
+        [IO.File]::WriteAllBytes($exe, $image)
+        Copy-Item -LiteralPath (Join-Path $folder $zip) -Destination $probe.Folder
+        $bundle.artifacts[$name] = Get-BytesHash $image
+        $bundle | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $probe.Folder 'manifest.json')
+        $sums = foreach ($file in $name, $zip, 'manifest.json') {
+            "$((Get-FileHash -LiteralPath (Join-Path $probe.Folder $file)).Hash)  $file"
+        }
+        $sums | Set-Content -LiteralPath (Join-Path $probe.Folder 'SHA256SUMS.txt')
+        Test-ProcessExit $exe '--verify' 3
+        $reason = if ($key -eq 'Catalog') { 'Контрольная сумма встроенной описи' } else { 'Неверная версия, ревизия' }
+        Assert-Rejection { & $verifier @probe } $reason
+    }
 }
 
 $work = Join-Path $PSScriptRoot ('.local\' + [Guid]::NewGuid().ToString('N').Substring(0, 12))
@@ -133,7 +175,11 @@ foreach ($name in $files.Keys) {
 }
 Assert-Rejection { New-FormulaBundle $files $destination '0.1.0' $revision $browser } 'app.js'
 $browser['app.js'] = [Text.Encoding]::UTF8.GetBytes('synthetic browser entry')
-New-FormulaBundle $files $destination '0.1.0' $revision $browser | Out-Null
+Assert-Rejection { New-FormulaBundle $files $destination '0.1.0' $revision $browser -CacheDir $destination -Offline } 'разные каталоги'
+$emptyCache = Join-Path $work 'empty-cache'
+Assert-Rejection { New-FormulaBundle $files $destination '0.1.0' $revision $browser -CacheDir $emptyCache -Offline } 'Нет проверенного пакета'
+if (Test-Path -LiteralPath $destination) { throw 'Output created after failed restore.' }
+New-FormulaBundle $files $destination '0.1.0' $revision $browser -CacheDir $CacheDir -Offline:$Offline | Out-Null
 Assert-Rejection { New-FormulaBundle $files $destination '0.1.0' $revision } 'новый выходной каталог'
 $manifest = Get-Content -LiteralPath (Join-Path $destination 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
 if ($manifest.revision -cne $revision -or $manifest.files.Count -ne $files.Count -or $manifest.signed -or
@@ -142,14 +188,33 @@ if ($manifest.revision -cne $revision -or $manifest.files.Count -ne $files.Count
 }
 $check = @{
     Folder = $destination
+    RequireNet48 = $true
     Revision = $revision
     WordSha256 = $pins['FormulaWeave.Word.dll']
     EditorSha256 = Get-BytesHash $files['web/app.js']
 }
 $verifier = Join-Path $PSScriptRoot 'CheckBundle.ps1'
 & $verifier @check
+Test-MetadataRefusals $check
 $check.Revision = 'a' * 40
 Assert-Rejection { & $verifier @check } 'Ревизия'
+
+# Keep the previous compiler usable without downloading tools. The portable
+# archive must not depend on which compiler generated the two Windows programs.
+$legacy = Join-Path $work 'legacy'
+$legacyFiles = Get-PayloadFiles $source $pins
+New-FormulaBundle $legacyFiles $legacy '0.1.0' $revision $browser -CacheDir $emptyCache -Offline -LegacyCompiler | Out-Null
+$check.Folder = $legacy
+$check.Revision = $revision
+Assert-Rejection { & $verifier @check } 'целевая платформа'
+$check.RequireNet48 = $false
+& $verifier @check
+Test-MetadataRefusals $check
+$zip = 'FormulaWeave-Portable-0.1.0.zip'
+if ((Get-FileHash -LiteralPath (Join-Path $legacy $zip)).Hash -cne $manifest.artifacts[$zip]) {
+    throw 'Changing the installer compiler changed the portable ZIP.'
+}
+Test-ProcessExit (Join-Path $legacy 'FormulaWeave-0.1.0-Setup-x64.exe') '--invalid' 64
 
 $setup = Join-Path $destination 'FormulaWeave-0.1.0-Setup-x64.exe'
 Test-ProcessExit $setup '--verify' 0
@@ -163,7 +228,14 @@ $corrupt = Join-Path $work 'corrupt.exe'
 Test-ProcessExit $corrupt '--verify' 3
 
 $tests = Join-Path $work 'Tests.exe'
-Invoke-SetupCompiler $tests @('/target:exe', '/main:FormulaWeave.Setup.Scenarios', (Join-Path $PSScriptRoot 'Scenarios.cs'))
+$testRoot = Join-Path $installer '.local'
+$buildDir = New-WindowsBuildDirectory $testRoot
+try {
+    Expand-BuildTools $buildDir
+    Invoke-WindowsProject (Get-WindowsMSBuild) (Join-Path $PSScriptRoot 'Scenarios.csproj') $buildDir @('/p:Configuration=Release')
+    [IO.File]::Copy((Join-Path $buildDir 'bin\Tests.exe'), $tests)
+}
+finally { Remove-WindowsBuildDirectory $testRoot $buildDir }
 $junction = Join-Path $work 'junction'
 [void] (New-Item -ItemType Junction -Path $junction -Target $source)
 try {

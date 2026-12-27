@@ -1,0 +1,15 @@
+<Project ToolsVersion="Current" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>FormulaWeave-$(PackageVersion)-Setup-x64</AssemblyName>
+  </PropertyGroup>
+  <Import Project="Setup.props" />
+  <ItemGroup>
+    <EmbeddedResource Include="$(Work)FormulaWeave.files">
+      <LogicalName>FormulaWeave.files</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(Work)Payload.zip">
+      <LogicalName>Payload.zip</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>

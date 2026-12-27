@@ -1,0 +1,19 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Work>$(MSBuildThisFileDirectory).local\$(BuildId)\</Work>
+    <ApplicationManifest>$(MSBuildThisFileDirectory)Setup.manifest</ApplicationManifest>
+    <ApplicationIcon Condition="'$(OutputType)' == 'WinExe'">$(Work)App.ico</ApplicationIcon>
+  </PropertyGroup>
+  <Import Project="..\word\Windows.props" />
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Engine.cs;$(MSBuildThisFileDirectory)Package.cs;$(MSBuildThisFileDirectory)Program.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Registration.cs;$(MSBuildThisFileDirectory)SetupView.cs;$(MSBuildThisFileDirectory)WindowsPlatform.cs" />
+    <Compile Include="$(Work)Build.cs" Condition="'$(OutputType)' == 'WinExe'" />
+    <Reference Include="System;System.Core;System.Xml;System.Xaml;System.IO.Compression;PresentationFramework;PresentationCore;WindowsBase" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Setup.xaml">
+      <LogicalName>Setup.xaml</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+  <Import Project="$(Work)build\Microsoft.Net.Compilers.Toolset.props" />
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

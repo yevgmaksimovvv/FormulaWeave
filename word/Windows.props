@@ -1,0 +1,21 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- BuildTools.ps1 expands only the pinned net48 and Roslyn archives into Work. -->
+  <PropertyGroup>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <TargetFrameworkRootPath>$(Work)build\</TargetFrameworkRootPath>
+    <AssemblySearchPaths>{HintPathFromItem};{TargetFrameworkDirectory}</AssemblySearchPaths>
+    <Platform>x64</Platform>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>7.3</LangVersion>
+    <CodePage>65001</CodePage>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Optimize>true</Optimize>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <UseSharedCompilation>false</UseSharedCompilation>
+    <BaseIntermediateOutputPath>$(Work)obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <OutputPath>$(Work)bin\</OutputPath>
+    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
+    <CscToolPath>$(Work)tasks\net472</CscToolPath>
+  </PropertyGroup>
+</Project>

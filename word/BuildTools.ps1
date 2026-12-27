@@ -73,7 +73,7 @@ function New-WordOutput {
     finally { $zip.Dispose() }
 }
 
-function Invoke-WordProject {
+function Get-WindowsMSBuild {
     $finder = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
     $hint = 'Для сборки нужен MSBuild 17.14 из Visual Studio 2022 или Build Tools 2022.'
     if (!(Test-Path -LiteralPath $finder -PathType Leaf)) { throw $hint }
@@ -82,28 +82,46 @@ function Invoke-WordProject {
     $version = & $msbuild -nologo -version
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^17\.14\.') { throw $hint }
     Write-Host "MSBuild $version · Microsoft.Net.Compilers.Toolset 4.14.0 · net48 x64"
+    $msbuild
+}
+
+function New-WindowsBuildDirectory([string] $Root) {
     $id = [Guid]::NewGuid().ToString('N').Substring(0, 12)
-    $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '.cache'))
-    $work = Join-Path $root $id
+    $work = Join-Path $Root $id
     Assert-WordPath $work
     [void](New-Item -ItemType Directory -Path $work)
+    $work
+}
+
+function Remove-WindowsBuildDirectory([string] $Root, [string] $Work) {
+    $id = [IO.Path]::GetFileName($Work)
+    Assert-WordPath $work
+    $resolved = (Resolve-Path -LiteralPath $work).ProviderPath
+    if ($resolved -ne (Join-Path $root $id) -or $id -cnotmatch '^[0-9a-f]{12}$' -or
+        (Get-ChildItem -LiteralPath $resolved -Recurse -Force -Attributes ReparsePoint)) {
+        throw "Не удалось подтвердить путь. Рабочий каталог сохранён. $work"
+    }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+}
+
+function Invoke-WindowsProject([string] $MSBuild, [string] $Project, [string] $Work, [string[]] $Properties) {
+    $id = [IO.Path]::GetFileName($Work)
+    & $MSBuild $Project /nologo /noAutoResponse /nodeReuse:false /verbosity:minimal /target:Build `
+        "/p:BuildId=$id" @Properties | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Не удалось собрать проект $Project." }
+}
+
+function Invoke-WordProject {
+    $msbuild = Get-WindowsMSBuild
+    $root = Join-Path $PSScriptRoot '.cache'
+    $work = New-WindowsBuildDirectory $root
     try {
         Expand-BuildTools $work
         New-WordOutput
         if (!$NativeOnly) { [IO.File]::Copy($ExchangeScript, (Join-Path $work 'exchange.js')) }
         $configuration = if ($Diagnostics) { 'Diagnostics' } else { 'Release' }
         $project = Join-Path $PSScriptRoot 'FormulaWeave.Word.csproj'
-        & $msbuild $project /nologo /noAutoResponse /nodeReuse:false /verbosity:minimal /target:Build `
-            "/p:BuildId=$id" "/p:PackageName=$Name" "/p:Configuration=$configuration" "/p:NativeOnly=$NativeOnly" | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать надстройку Word.' }
+        Invoke-WindowsProject $msbuild $project $work @("/p:PackageName=$Name", "/p:Configuration=$configuration", "/p:NativeOnly=$NativeOnly")
         [IO.File]::Copy((Join-Path $work 'bin\FormulaWeave.Word.dll'), (Join-Path $output 'FormulaWeave.Word.dll'))
-    } finally {
-        Assert-WordPath $work
-        $resolved = (Resolve-Path -LiteralPath $work).ProviderPath
-        if ($resolved -ne (Join-Path $root $id) -or $id -cnotmatch '^[0-9a-f]{12}$' -or
-            (Get-ChildItem -LiteralPath $resolved -Recurse -Force -Attributes ReparsePoint)) {
-            throw "Не удалось подтвердить путь. Рабочий каталог сохранён. $work"
-        }
-        Remove-Item -LiteralPath $resolved -Recurse -Force
-    }
+    } finally { Remove-WindowsBuildDirectory $root $work }
 }
