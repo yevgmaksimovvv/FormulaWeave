@@ -1,4 +1,6 @@
 using System;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 
 namespace FormulaWeave.Word
 {
@@ -7,6 +9,27 @@ namespace FormulaWeave.Word
     // open another path to Word while a native command is in progress.
     internal sealed class EditorBridge : IDisposable
     {
+        // A public display mark carries no write authority. Never retain a closed
+        // document or window just to recognize a previously visited binding.
+        private static readonly ConditionalWeakTable<object, ConditionalWeakTable<object, string>> marks =
+            new ConditionalWeakTable<object, ConditionalWeakTable<object, string>>();
+        internal string Caption { get; private set; }
+        private string mark;
+
+        private void Describe()
+        {
+            string name = "";
+            try
+            {
+                string raw = (string)((dynamic)document).Name;
+                name = Regex.Replace(raw.Substring(raw.LastIndexOfAny(new[] { '/', '\\', ':' }) + 1),
+                    @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]", "").Trim();
+                if (name.Length > 96) name = name.Substring(0, Char.IsHighSurrogate(name[95]) ? 95 : 96) + "…";
+            }
+            catch (Exception) { name = ""; }
+            Caption = "FormulaWeave · Word " + mark + " · " + (name.Length == 0 ? "Документ" : name);
+        }
+
         private readonly object owner, application;
         private readonly Func<bool> active;
         private readonly Bridge editor;
@@ -30,6 +53,10 @@ namespace FormulaWeave.Word
         {
             document = doc;
             window = view;
+            mark = marks.GetOrCreateValue(doc).GetValue(view, key =>
+                Guid.NewGuid().ToString("N").Substring(0, 10).ToUpperInvariant());
+            editor.ChangeAddress(mark);
+            Describe();
             tools = new WordTools(application, owner, document, window, Ready, editor.Reset);
         }
 
@@ -56,9 +83,12 @@ namespace FormulaWeave.Word
             object view = app.ActiveWindow, doc = app.ActiveDocument;
             if (!Object.ReferenceEquals(doc, (object)((dynamic)view).Document) || !Ready())
                 throw new UserError(Bridge.Changed);
-            if (Object.ReferenceEquals(window, view) && Object.ReferenceEquals(document, doc)) return;
+            if (Object.ReferenceEquals(window, view) && Object.ReferenceEquals(document, doc))
+            {
+                Describe();
+                return;
+            }
             tools.Reset();
-            editor.ChangeAddress();
             Bind(doc, view);
         }
 

@@ -8,7 +8,7 @@ const mathmlSource = '<math><mi mathvariant="bold" mathcolor="#BB3333">x</mi></m
 
 export async function saveCurrent(ui) {
   const {page, find, press} = ui;
-  const command = page.getByRole('button', {name:'Сохранить текущую', exact:true});
+  const command = page.getByRole('button', {name:'В библиотеку', exact:true});
   const name = find('.fw-name input');
   const dialog = find('.fw-dialog');
   async function open(method, source) {
@@ -63,7 +63,7 @@ export async function saveCurrent(ui) {
     await ui.edit();
     assert.equal(await ui.source(), 'k+2');
   }
-  console.log('Сохранить текущую, три способа запуска, отмена и фокус OK');
+  console.log('В библиотеку, три способа запуска, отмена и фокус OK');
 }
 
 export async function mixedSources(ui) {

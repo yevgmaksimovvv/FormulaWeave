@@ -16,24 +16,37 @@ export async function saveDocx(name, prepare, validate) {
       suggestedName: name, types: [{description: 'Документ Word', accept: { [mime]: ['.docx'] }}],
       excludeAcceptAllOption: true,
     });
-    const target = await handle.getFile();
+    // Отмена в диалоге и прерывание prepare остаются AbortError.
+    // После выбора имени сбой файлового API требует явного сообщения.
+    let writing = false;
+    async function fileStep(run) {
+      try { return await run(); }
+      catch (error) {
+        if (error?.name !== 'AbortError') throw error;
+        throw Error(writing
+          ? 'Сохранение не подтверждено. Проверьте файл перед повторной записью.'
+          : 'Не удалось подготовить файл. Выберите другое имя или папку.');
+      }
+    }
+    const target = await fileStep(() => handle.getFile());
     if (target.size || !/\.docx$/i.test(target.name)) throw Error('Выберите новое имя DOCX. Документы с содержимым не заменяются.');
     const bytes = await prepare();
-    if ((await handle.getFile()).size) throw Error('Выбранный файл изменился. Укажите новое имя.');
+    if ((await fileStep(() => handle.getFile())).size) throw Error('Выбранный файл изменился. Укажите новое имя.');
     validate?.();
-    const stream = await handle.createWritable();
+    const stream = await fileStep(() => handle.createWritable());
     try {
       validate?.();
-      await stream.write(bytes);
-      if ((await handle.getFile()).size) throw Error('Файл изменился во время записи. Укажите новое имя.');
+      writing = true;
+      await fileStep(() => stream.write(bytes));
+      if ((await fileStep(() => handle.getFile())).size) throw Error('Файл изменился во время записи. Укажите новое имя.');
       validate?.();
-      await stream.close();
+      await fileStep(() => stream.close());
     } catch (error) {
       await stream.abort().catch(() => {});
       throw error;
     }
-    const saved = await handle.getFile();
-    if (saved.size !== bytes.length || !sameBytes(bytes, new Uint8Array(await saved.arrayBuffer())))
+    const saved = await fileStep(() => handle.getFile());
+    if (saved.size !== bytes.length || !sameBytes(bytes, new Uint8Array(await fileStep(() => saved.arrayBuffer()))))
       throw Error('Не удалось подтвердить содержимое сохранённого файла.');
     return { verified: true, message: 'Копия сохранена.' };
   }

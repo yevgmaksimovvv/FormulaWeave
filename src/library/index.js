@@ -30,7 +30,7 @@ function layout(panel) {
   query.autocomplete = 'off';
   query.spellcheck = false;
   box.append(glyph('search'), query);
-  const save = button('Сохранить текущую', 'primary', 'bookmark');
+  const save = button('В библиотеку', 'primary', 'bookmark');
   save.setAttribute('aria-haspopup', 'dialog');
   tools.append(box, save);
 
@@ -143,7 +143,7 @@ export function installLibrary(editor) {
         const open = button('К редактору');
         open.onclick = startEditing;
         ui.empty.replaceChildren(glyph('bookmark'), element('h2', '', 'Здесь будут ваши формулы'),
-          note('Введите формулу в редакторе, нажмите «Сохранить» и дайте ей название.'), open);
+          note('Введите формулу в редакторе, нажмите «В библиотеку» и дайте ей название.'), open);
       }
     }
     const rows = found.slice(page * pageSize, (page + 1) * pageSize).map(item => {
@@ -206,7 +206,7 @@ export function installLibrary(editor) {
       }
       if (before.mode === 'memory') content.push(caution(before.message));
       dialog.show({
-        label:'Сохранить в библиотеке', content, focus:name.input, action:'Сохранить',
+        label:'Сохранить в библиотеке', content, focus:name.input, action:'В библиотеку',
         submit:() => {
           assertDraft(editor, snapshot);
           return commit(before, addItem(before.items, {name:name.value(), ...data}), 'Формула добавлена в библиотеку.');

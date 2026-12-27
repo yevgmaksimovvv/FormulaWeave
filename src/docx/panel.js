@@ -131,6 +131,9 @@ export function attachDocx(editor) {
       $('name').textContent = name;
       total = doc.counts.formula;
       const stats = [formulaCount(total)];
+      const copy = el('span', 'dw-processor');
+      copy.id = 'dw-copy';
+      copy.dataset.number = String(job.id);
       for (const [kind, ...labels] of [
         ['field', 'поле', 'поля', 'полей'], ['ole', 'объект OLE', 'объекта OLE', 'объектов OLE'],
         ['picture', 'рисунок', 'рисунка', 'рисунков'],
@@ -140,7 +143,8 @@ export function attachDocx(editor) {
       }
       $('stats').title = candidate.mode === 'worker' ? 'Фоновая обработка DOCX' : 'Обработка DOCX в основном потоке';
       $('stats').setAttribute('aria-description', $('stats').title);
-      $('stats').replaceChildren(stats.join(' · '), el('span', 'dw-processor', $('stats').title));
+      $('stats').replaceChildren(stats.join(' · '), el('span', 'dw-processor', $('stats').title), copy);
+      describeCopy();
       message('reason', [doc.readOnly, ...doc.warnings].filter(Boolean).join(' '));
       filters.load(doc.sections, example);
       requestAnimationFrame(() => {
@@ -153,7 +157,7 @@ export function attachDocx(editor) {
         heading: 'Открыть другой документ?',
         content: [el('p', '', unverified
           ? 'Браузер не подтвердил сохранение копии. Проверьте загрузки перед открытием другого файла. История правок и отметки будут удалены.'
-          : 'Текущая история правок и отмеченные замены будут удалены. Сначала скачайте копию, если хотите сохранить изменения.')],
+          : 'Текущая история правок и отмеченные замены будут удалены. Сначала сохраните копию, если хотите сохранить изменения.')],
         action: unverified ? 'Убрать историю и открыть' : 'Открыть другой', accept: load,
         cancel() {
           cancelOffer = null;
@@ -239,7 +243,7 @@ export function attachDocx(editor) {
     bar.replaceChildren(range, move(-1, 'Назад'), move(1, 'Дальше'));
   }
   function hint({ applied, available, groupCount, matchCount }) {
-    if (applied) return 'Изменения готовы. Скачайте копию или продолжите поиск.';
+    if (applied) return 'Изменения готовы. Сохраните копию DOCX или продолжите поиск.';
     if (!groupCount) return '';
     if (!batch) return fields.kind.value === 'formula'
       ? 'Введите символ для групповой замены. Карандаш открывает формулу в редакторе.' : '';
@@ -296,7 +300,7 @@ export function attachDocx(editor) {
       }
       const visible = await request('page', { searchId, page, planId: prepared?.planId });
       if (update !== job) return;
-      draw(visible);
+      draw(visible, prepared);
       plan = prepared;
       return true;
     } catch (error) {
@@ -311,9 +315,10 @@ export function attachDocx(editor) {
     }
   }
 
-  function draw(visible) {
+  function draw(visible, prepared) {
     const { available = 0, groupCount = 0, applied: committed } = results ?? {};
-    message('hint', hint(results ?? {}));
+    message('hint', [prepared && 'Формул для замены в копии — ' + prepared.affectedFormulas + '.',
+      hint(results ?? {})].filter(Boolean).join(' '));
     const all = $('all');
     all.checked = available > 0 && selected.size === available;
     all.indeterminate = selected.size > 0 && !all.checked;
@@ -374,9 +379,15 @@ export function attachDocx(editor) {
   overflow.observe(panel);
   overflow.observe($('dialog'));
 
+  function describeCopy() {
+    const copy = $('copy');
+    copy.textContent = 'Копия №' + copy.dataset.number + ' · изменено формул — ' + doc.changedFormulas;
+  }
+
   async function changed(next) {
     const { results: review, ...status } = next;
     doc = { ...doc, ...status };
+    describeCopy();
     bridge.expire();
     message('alert');
     plan = null;

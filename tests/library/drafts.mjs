@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {resolve, sep} from 'node:path';
 import {chromium} from 'playwright';
-import {freshProfile} from './driver.mjs';
+import {freshProfile, run as runHost} from './driver.mjs';
+import {installHost} from './word.mjs';
 
 const origin = 'https://localtest.invalid';
 const dist = resolve('dist');
@@ -73,7 +74,10 @@ async function restore(open, n, i) {
 await freshProfile(async profile => {
   await run(profile, async open => {
     const pages = [await open(), await open()];
-    for (const p of pages) await p.selectOption('#format', 'latex');
+    for (const p of pages) {
+      await p.locator(panel + '[data-ready=yes]').waitFor();
+      await p.selectOption('#format', 'latex');
+    }
     await Promise.all(pages.map(async (p,i) => {
       await p.fill('#source', inputs[i]);
       await p.close();
@@ -159,3 +163,58 @@ await freshProfile(profile => run(profile, async open => {
   assert.deepEqual(await keys(p), []);
 }, true));
 console.log('Черновики, перезапуск, удаление и отказ хранения OK');
+
+await freshProfile(async profile => {
+  const options = {virtual:true, init:installHost};
+  await runHost(profile, async ({page, find}) => {
+    await find('#format').selectOption('latex');
+    await find('#source').fill('x');
+    await find('#word-insert').click();
+    await page.waitForFunction(() => window.testEditor.getDraft().context?.startsWith('word.'));
+    await find('#source').fill('y');
+  }, options);
+
+  await runHost(profile, async ({page, find}) => {
+    await page.waitForFunction(() => window.chrome.webview.calls.length === 1 &&
+      !document.querySelector('#word-selection').disabled);
+    await show(page);
+    const entry = find('.fw-draft-row').filter({hasText:'Word'});
+    await entry.locator('.fw-draft-open').click();
+    await page.waitForFunction(() => document.querySelector('#source').value === 'y');
+    assert.equal(await page.evaluate(() => window.testEditor.getDraft().context), null);
+    assert.ok(await find('#word-insert').isDisabled());
+    assert.deepEqual(await page.evaluate(() => window.chrome.webview.calls.map(c => c.action)), ['selection']);
+  }, options);
+});
+console.log('First edit after binding and restored Word draft without a write target OK');
+
+await freshProfile(async profile => {
+  await run(profile, async open => {
+    const a = await open(), b = await open();
+    const saved = () => a.waitForFunction(() =>
+      document.querySelector('.fw-recovery summary').textContent.includes('Сохранено локально'));
+    await a.locator(panel + '[data-ready=yes]').waitFor();
+    await a.selectOption('#format', 'latex');
+    await a.fill('#source', 'x+1');
+    await saved();
+    await show(b);
+    await count(b, 1);
+    await a.fill('#source', 'x+2');
+    await saved();
+    await b.locator('.fw-draft-delete').click();
+    await b.locator(panel + ' summary').filter({hasText:'Черновик изменился'}).waitFor();
+    await count(b, 1);
+    const check = await restore(open, 1, 0);
+    assert.equal(await check.inputValue('#source'), 'x+2');
+    await check.close();
+    await b.locator('.fw-draft-delete').click();
+    await count(b, 0);
+    await a.fill('#source', 'x+3');
+    await saved();
+  });
+  await run(profile, async open => {
+    const p = await restore(open, 1, 0);
+    assert.equal(await p.inputValue('#source'), 'x+3');
+  });
+});
+console.log('Stale deletion rejected and new edit isolated OK');

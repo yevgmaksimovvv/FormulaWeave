@@ -37,6 +37,8 @@ function installMocks(host) {
     let file = new File(mock.mode === 'existing' ? ['existing'] : [], name);
     return {
       async getFile() {
+        if (mock.mode === 'before' || mock.mode === 'after' && file.size)
+          throw new DOMException('private-path', 'AbortError');
         if (mock.mode === 'changed' && ++calls > 1) return new File(['changed'], name);
         return file;
       },
@@ -183,6 +185,8 @@ async function batch() {
   const snapshotTree = await dw('rows').ariaSnapshot();
   assert.match(snapshotTree, /Формула \(1\).*Абзац 3/);
   await snapshot('four-of-six');
+  assert.equal(await page.getByRole('button', { name: 'Сохранить копию DOCX', exact: true })
+    .and(page.locator('#dw-save')).innerText(), 'Сохранить копию DOCX');
   const first = page.locator('.dw-check input').first();
   await first.uncheck();
   await idle(page);
@@ -193,16 +197,19 @@ async function batch() {
   await dw('apply').focus();
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.activeElement.id === 'dw-save');
+  assert.match(await dw('copy').innerText(), /изменено формул — 4$/);
   await snapshot('after');
   await page.keyboard.press('Control+z');
   await idle(page);
   assert.equal(await dw('save').isEnabled(), true);
+  assert.match(await dw('copy').innerText(), /изменено формул — 0$/);
   const initial = await download();
   assert.deepEqual(unzipSync(initial.bytes), unzipSync(demoDocx()));
   await dw('redo').focus();
   await page.keyboard.press('Control+y');
   await idle(page);
   assert.match(await dw('count').innerText(), /4/);
+  assert.match(await dw('copy').innerText(), /изменено формул — 4$/);
   const result = await download();
   assert.equal(result.name, 'Период и температура — копия.docx');
   const expected = unzipSync(demoDocx());
@@ -236,11 +243,14 @@ async function individual() {
   await click('confirm');
   await dw('dialog').waitFor({ state: 'hidden' });
   assert.equal(await dw('rows').locator('.dw-row').count(), 1);
+  assert.match(await dw('copy').innerText(), /изменено формул — 1$/);
   const result = openDocx((await download()).bytes);
   const expression = result.search({ number: 1 })[0];
   assert.deepEqual(parseFormula(expression.omml).tree, parseFormula(latex, 'latex').tree);
   assert.equal(result.search({ field: 'SEQ' }).length, 6);
   await click('undo');
+  await idle(page);
+  assert.match(await dw('copy').innerText(), /изменено формул — 0$/);
   await page.locator('.dw-edit').first().click();
   await idle(page);
   await source.fill('a+b');
@@ -608,7 +618,7 @@ async function hostPicker() {
   await click('demo');
   await click('all');
   await click('apply');
-  for (const mode of ['cancel', 'existing', 'changed', 'extension', 'error', 'new']) {
+  for (const mode of ['cancel', 'before', 'existing', 'changed', 'extension', 'error', 'after', 'new']) {
     await page.evaluate(mode => { window.fileTest.mode = mode; }, mode);
     await click('save');
     await page.waitForFunction(() => !document.getElementById('dw-save').disabled);
@@ -620,11 +630,19 @@ async function hostPicker() {
     if (mode === 'cancel') assert.equal(await dw('alert').isVisible(), false);
     else if (mode !== 'new') assert.equal(await dw('alert').isVisible(), true);
     if (mode === 'new') {
-      assert.equal(state.closed, 1);
+      assert.equal(state.closed, 2);
       assert.equal(state.aborted, 1);
       assert.equal(openDocx(Uint8Array.from(state.bytes)).search({ symbol: 'τ' }).length, 4);
+    } else if (mode === 'after') {
+      assert.equal(state.closed, 1);
+      assert.match(await dw('alert').innerText(), /Сохранение не подтверждено/);
+      assert.doesNotMatch(await dw('alert').innerText(), /private-path/);
+      await click('example');
+      await dw('dialog').waitFor();
+      await click('cancel');
     } else assert.equal(state.closed, 0);
-    if (['cancel', 'existing', 'changed', 'extension'].includes(mode)) assert.equal(state.writes, 0);
+    if (mode === 'before') assert.match(await dw('alert').innerText(), /Не удалось подготовить файл/);
+    if (['cancel', 'before', 'existing', 'changed', 'extension'].includes(mode)) assert.equal(state.writes, 0);
   }
   await click('example');
   assert.equal(await dw('dialog').isVisible(), false, 'Подтверждённая запись не требует повторного согласия');
@@ -637,14 +655,18 @@ async function hostPicker() {
 }
 
 async function unconfirmedDownload() {
-  const { page, dw, click, snapshot, done } = await start(360, 760);
+  const { page, dw, click, upload, snapshot, done } = await start(360, 760);
   await page.evaluate(() => { HTMLAnchorElement.prototype.click = () => {}; });
   await click('demo');
   await click('all');
   await click('apply');
   await click('save');
   assert.match(await page.locator('#notification').innerText(), /список загрузок/);
-  await click('example');
+  const first = await dw('copy').innerText();
+  assert.match(first, /изменено формул — 4$/);
+  const number = await dw('copy').getAttribute('data-number');
+  const sameName = await dw('name').textContent();
+  await upload(demoDocx(), sameName);
   await dw('dialog').waitFor();
   assert.match(await dw('dialog-body').innerText(), /не подтвердил сохранение/);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'dw-cancel');
@@ -652,8 +674,14 @@ async function unconfirmedDownload() {
   await page.keyboard.press('Escape');
   assert.equal(await dw('undo').isEnabled(), true);
   assert.equal(await page.locator('.dw-added').count(), 4);
-  await click('example');
+  assert.equal(await dw('copy').innerText(), first);
+  await upload(demoDocx(), sameName);
+  await dw('dialog').waitFor();
   await click('confirm');
+  await idle(page);
+  assert.equal(await dw('name').textContent(), sameName);
+  assert.notEqual(await dw('copy').getAttribute('data-number'), number);
+  assert.match(await dw('copy').innerText(), /изменено формул — 0$/);
   assert.equal(await dw('dialog').isVisible(), false);
   assert.equal(await dw('undo').isEnabled(), false);
   await done('Неподтверждённое скачивание не сбрасывает правки без согласия');

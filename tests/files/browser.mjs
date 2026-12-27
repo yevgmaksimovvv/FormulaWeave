@@ -94,6 +94,8 @@ async function browser(ui) {
   await focused(ui,format);
   await find(format).selectOption('latex');
   await ui.audit('file-save-1149');
+  assert.equal(await page.getByRole('button', { name: 'Сохранить файл', exact: true })
+    .and(page.locator('.ff-footer .primary')).innerText(), 'Сохранить файл');
   await fit(ui);
   for (const colorScheme of ['dark','light']) {
     await page.emulateMedia({forcedColors:'active',colorScheme});

@@ -397,11 +397,11 @@ namespace FormulaWeave.Word
             return (string)value;
         }
 
-        internal void ChangeAddress()
+        internal void ChangeAddress(string mark)
         {
             Reset();
-            documentId = Guid.NewGuid().ToString("N");
-            windowId = Guid.NewGuid().ToString("N");
+            documentId = Guid.NewGuid().ToString("N") + "." + mark;
+            windowId = Guid.NewGuid().ToString("N") + "." + mark;
         }
 
         private void ValidateEnvelope(Dictionary<string, object> request, string id, string action)

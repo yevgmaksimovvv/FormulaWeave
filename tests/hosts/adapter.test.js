@@ -120,7 +120,8 @@ test('Запоздалый ответ и чужая ревизия не меня
   a.select('caret');
   b.select('caret', { windowId: 'w2', documentId: 'd2' });
   const target = await first;
-  await second;
+  const otherTarget = await second;
+  assert.notEqual(target.bindingMark, otherTarget.bindingMark);
   const options = { revision: target.revision, omml: xml };
   await assert.rejects(other.insert(options));
   await assert.rejects(client.execute('replace', options));
@@ -143,9 +144,17 @@ test('Запоздалый ответ и чужая ревизия не меня
   assert.equal(a.sent.at(-1).windowId, 'w2');
   a.select('equation', { omml: xml, documentId: 'd2', windowId: 'w2' });
   const confirmed = await update;
+  assert.equal(fresh.bindingMark, otherTarget.bindingMark);
+  assert.equal(confirmed.bindingMark, fresh.bindingMark);
   a.reply({ ok: false, error: 'Двойной ответ' });
   assert.equal(client.state.revision, confirmed.revision);
   assert.equal(client.state.status, 'ready');
+  const back = client.selection({ explicit: true });
+  a.select('caret');
+  assert.equal((await back).bindingMark, target.bindingMark);
+  const native = client.selection({ explicit: true });
+  a.select('caret', { windowId: '1'.repeat(32) + '.0123456789', documentId: '2'.repeat(32) + '.0123456789' });
+  assert.equal((await native).bindingMark, '0123456789');
   client.dispose();
   assert.deepEqual(client.capabilities, none);
   await assert.rejects(client.execute('read'));

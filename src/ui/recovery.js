@@ -21,7 +21,7 @@ export function installRecovery(editor, word) {
   document.querySelector('#editorPanel .quick').append(box);
 
   let current, context = null, busy = false, recovering = false, epoch = 0;
-  let writing = false, consent = null;
+  let writing = false, consent = null, probing = false, generation = 0, queued = null;
   const say = s => { if (status.textContent !== s) status.textContent = s; };
   function fail(error) {
     say(error instanceof Conflict ? error.message :
@@ -35,6 +35,7 @@ export function installRecovery(editor, word) {
     return { source, format, variant:a?.variant ?? null, color:a?.color?.toUpperCase() ?? null };
   }
   function detach() {
+    queued = null;
     current?.stop();
     current = null;
     consent = null;
@@ -45,15 +46,23 @@ export function installRecovery(editor, word) {
       detach();
       say('Запись удалена или изменилась. Следующая правка создаст новый черновик.');
     } else {
-      writing = false;
+      generation++;
+      probing = writing = false;
       toggle.checked = false;
       detach();
       fail(error);
     }
   }
   const inFlight = () => word && document.getElementById('word-selection')?.disabled;
-  async function restore(k, open) {
+  function outdated() {
+    refresh();
+    say('Черновик изменился. Проверьте обновлённый список.');
+    summary.focus();
+  }
+  async function restore(k, open, same) {
     if (busy) return;
+    try { if (!same()) return outdated(); }
+    catch (error) { fail(error); return; }
     if (inFlight()) return say('Дождитесь ответа Word.');
     const valid = editor.checkpoint();
     if (!valid()) return say('Завершите ввод символа.');
@@ -66,6 +75,7 @@ export function installRecovery(editor, word) {
     busy = true;
     try {
       const result = await read(k);
+      if (!same()) return outdated();
       if (!valid() || !result.current() || editor.getPanel() !== 'editor' || inFlight()) {
         say('Ввод изменился. Выберите черновик заново.');
         return;
@@ -83,7 +93,7 @@ export function installRecovery(editor, word) {
   function refresh() {
     consent = null;
     list.replaceChildren();
-    for (const { k, label, damaged } of records()) {
+    for (const { k, label, damaged, same } of records()) {
       const row = element('div', 'fw-draft-row');
       const open = button('Восстановить', 'fw-draft-open');
       const del = button('Удалить', 'fw-draft-delete');
@@ -93,17 +103,22 @@ export function installRecovery(editor, word) {
       row.setAttribute('aria-label', label);
       row.append(title, open, del);
       list.append(row);
-      open.onclick = () => restore(k, open);
+      open.onclick = () => restore(k, open, same);
       del.onclick = async () => {
         if (busy) return;
         busy = true;
-        if (current?.k === k) detach();
         try {
-          await erase(k);
+          if (!same()) return outdated();
+          const deletion = erase(k, same);
+          if (current?.k === k) detach();
+          await deletion;
           refresh();
           say('Удалено. Текст в редакторе оставлен.');
           summary.focus();
-        } catch { say('Удаление не подтверждено. Проверьте список.'); }
+        } catch (error) {
+          if (error instanceof Conflict) outdated();
+          else say('Удаление не подтверждено. Проверьте список.');
+        }
         finally { busy = false; }
       };
     }
@@ -119,10 +134,13 @@ export function installRecovery(editor, word) {
       // Opening the current host selection is not an edit.
       if (context != null) return;
     }
-    const value = snapshot(draft);
-    const id = ++epoch;
     try {
-      if (!writing || !toggle.checked || !enabled()) return;
+      if (current?.removed) detach();
+      if (!toggle.checked || !enabled()) return;
+      if (probing) { queued = draft; return; }
+      if (!writing) return;
+      const value = snapshot(draft);
+      const id = ++epoch;
       if (value.source === '') {
         const key = current?.started && current.k;
         if (!key) return;
@@ -153,12 +171,27 @@ export function installRecovery(editor, word) {
     say('Скопируйте выделенный текст в отдельный файл.');
   };
   function checkStorage() {
-    writing = true;
-    probe().catch(error => { if (writing) block(error); });
+    const version = ++generation;
+    probing = true;
+    box.dataset.ready = 'pending';
+    probe().then(() => {
+      if (version !== generation || !toggle.checked) return;
+      probing = false;
+      writing = true;
+      box.dataset.ready = 'yes';
+      const last = queued;
+      queued = null;
+      if (last && last.revision === editor.getDraft().revision) changed(last);
+    }).catch(error => {
+      if (version !== generation) return;
+      box.dataset.ready = 'no';
+      block(error);
+    });
   }
   toggle.onchange = () => {
     detach();
-    writing = false;
+    generation++;
+    probing = writing = false;
     try {
       enable(toggle.checked);
       say(toggle.checked ? 'Включено для следующих правок' : 'Выключено. Прежние записи оставлены.');
@@ -167,15 +200,26 @@ export function installRecovery(editor, word) {
   };
   box.ontoggle = () => {
     if (box.open) { try { refresh(); } catch (error) { fail(error); } }
-    else { consent = null; manual.hidden = true; manual.value = ''; }
+    else { list.replaceChildren(); consent = null; manual.hidden = true; manual.value = ''; }
   };
   window.addEventListener('storage', event => {
     if (!directoryEvent(event)) return;
     try {
-      if (!enabled()) { toggle.checked = writing = false; detach(); say('Выключено'); }
+      if (!enabled()) {
+        generation++;
+        toggle.checked = probing = writing = false;
+        detach();
+        say('Выключено');
+      } else if (current?.removed) {
+        detach();
+        say('Черновик удалён в другом окне. Текст остался в редакторе.');
+      }
       if (box.open) refresh();
     } catch (error) { block(error); }
   });
+  // A successful insertion binds a previously detached draft without
+  // delivering a text edit. The next actual keystroke must be persisted.
+  editor.onBind(next => { detach(); context = next; });
   editor.onChange(changed);
   try {
     toggle.checked = enabled();

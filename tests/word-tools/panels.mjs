@@ -94,7 +94,7 @@ async function scenario(open, output, report, width, scale) {
     assert.match(styled, /245BBC.*mathbf/);
     await inspect('editor', true);
     await press('#word-insert');
-    await p.waitForFunction(() => document.querySelector('#word-insert').textContent === 'Заменить формулу');
+    await p.waitForFunction(() => document.querySelector('#word-target').textContent.includes('Заменить 1 формулу'));
     const initial = await requests('insert');
     assert.equal(initial.length, 1);
     assert.match(initial[0].omml, /m:val="b".*w:val="245BBC"/);
@@ -136,7 +136,7 @@ async function scenario(open, output, report, width, scale) {
     assert.equal(await find('#word-insert').innerText(), 'Подтвердить замену');
     await nav('library');
     await nav('editorPanel');
-    assert.equal(await find('#word-insert').innerText(), 'Заменить формулу');
+    assert.equal(await find('#word-insert').innerText(), 'Применить в Word');
     await press('#word-insert');
     assert.equal(await find('#word-insert').innerText(), 'Подтвердить замену');
     assert.equal((await requests('insert')).length, 1);

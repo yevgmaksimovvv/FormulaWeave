@@ -36,7 +36,12 @@ async function locked(k, fn) {
   });
 }
 
-export const enabled = () => localStorage.getItem(off) !== '1';
+export function enabled() {
+  const flag = localStorage.getItem(off);
+  if (flag === null || flag === '0') return true;
+  if (flag === '1') return false;
+  throw new InvalidRecord();
+}
 export function enable(on) { localStorage.setItem(off, on ? '0' : '1'); }
 export const directoryEvent = e => e.key === null || e.key.startsWith(root);
 
@@ -58,7 +63,9 @@ export function records() {
     if (marker === '-' || marker === null) continue;
     const [, kind, time, doc] = parts(k);
     const label = names[kind] + ' · ' + new Date(+time).toLocaleString() + ' · ' + doc.slice(0, 6);
-    result.push({ k, time:+time, label, damaged:marker !== '1' });
+    const raw = localStorage.getItem(journal(k));
+    const same = () => localStorage.getItem(k) === marker && localStorage.getItem(journal(k)) === raw;
+    result.push({ k, time:+time, label, damaged:marker !== '1', same });
   }
   return result.sort((a, b) => b.time - a.time);
 }
@@ -110,9 +117,9 @@ async function finishDelete(k) {
   });
 }
 
-export async function erase(k) {
+export async function erase(k, same) {
   parts(k);
-  if (localStorage.getItem(k) === null) throw stale();
+  if (localStorage.getItem(k) === null || (same && !same())) throw stale();
   localStorage.setItem(k, '-');
   localStorage.removeItem(journal(k));
   await finishDelete(k);
@@ -147,16 +154,17 @@ export function writer(kind) {
     }
   }
 
+  const writable = () => !stopped && enabled() && localStorage.getItem(k) === '1';
   async function drain() {
     try {
       while (latest) {
         // One active transaction and one replaceable pending input.
         await new Promise(resolve => setTimeout(resolve, 60));
-        if (localStorage.getItem(k) !== '1' || !enabled()) return false;
+        if (!writable()) throw stale();
         await locked(k, async (scope, win) => {
-          live(k);
+          if (!writable()) throw stale();
           const slot = await scope.draft(win);
-          live(k);
+          if (!writable()) throw stale();
           if (slot.revision !== base) throw stale();
           const value = latest;
           const plan = slot.prepare(value);
@@ -164,7 +172,7 @@ export function writer(kind) {
           write(pack(k, base, plan.revision, value));
           flight = plan.revision;
           latest = null;
-          await plan.commit();
+          await plan.commit(writable);
           base = flight;
           flight = null;
           live(k);
@@ -196,5 +204,5 @@ export function writer(kind) {
     return running ??= drain();
   }
 
-  return Object.freeze({ k, save, stop() { stopped = true; }, get started() { return started; } });
+  return Object.freeze({ k, save, stop() { stopped = true; }, get removed() { return started && localStorage.getItem(k) !== '1'; }, get started() { return started; } });
 }

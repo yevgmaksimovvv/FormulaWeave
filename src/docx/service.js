@@ -43,9 +43,13 @@ function occurrence(hit, id, first) {
 
 export function createDocxService(core) {
   let doc, documentId, found, binding, pending, redoPreview;
+  let originalMath;
 
   function status() {
-    return { documentId, revision: doc.revision, dirty: doc.dirty, canUndo: doc.canUndo, canRedo: doc.canRedo };
+    // transact сохраняет порядок объектов. Учитываем повторную правку и отмену.
+    const changedFormulas = doc.dirty ? doc.objects.reduce((n, item, i) =>
+      n + Number(item.kind === 'formula' && item.omml !== originalMath[i]), 0) : 0;
+    return { documentId, revision: doc.revision, changedFormulas, dirty: doc.dirty, canUndo: doc.canUndo, canRedo: doc.canRedo };
   }
 
   function cancel() {
@@ -64,6 +68,7 @@ export function createDocxService(core) {
     for (const item of next.objects) counts[item.kind]++;
     documentId = uniqueId();
     doc = next;
+    originalMath = next.objects.map(item => item.omml);
     reset();
     redoPreview = null;
     return { ...status(), counts, readOnly: doc.readOnly, warnings: doc.warnings, sections: doc.sections };
@@ -113,7 +118,7 @@ export function createDocxService(core) {
     const planId = uniqueId();
     const preview = reviewPlan(plan);
     pending = { planId, plan, bindingId: editorBinding, preview };
-    return { planId, total: plan.total, warnings: plan.warnings,
+    return { planId, total: plan.total, affectedFormulas: plan.changes.length, warnings: plan.warnings,
       change: plan.total === 1 ? preview.comparison(plan.changes[0].item) : null };
   }
 

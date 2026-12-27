@@ -1,6 +1,8 @@
 // File handles and streams live entirely in memory. A held promise can
 // complete in any order, including after another dialog has taken focus.
 export function setupPicker() {
+  // Isolate file-picker rollback from automatic draft writes in this fixture.
+  localStorage.setItem('fw.draft1.off', '1');
   const requests = [];
   let next = 0;
   window.picker = {

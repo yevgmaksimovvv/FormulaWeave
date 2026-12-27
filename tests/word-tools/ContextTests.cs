@@ -28,7 +28,10 @@ namespace FormulaWeave.Word
 
             var first = new SimApp();
             var other = new SimApp();
-            other.ActiveDocument.Name = "Новый.docx";
+            var home = first.ActiveWindow;
+            var originalDoc = first.ActiveDocument;
+            originalDoc.Name = "C:\\private\\\u202ECase\r\n.docx";
+            other.ActiveDocument.Name = "D:/private/Case.docx";
             other.ActiveDocument.Prefix = "B";
             bool visible = true;
             object core = new object();
@@ -43,6 +46,22 @@ namespace FormulaWeave.Word
             read = () => new { version = 1, action = "selection", id = next(),
                 windowId = initial["windowId"], documentId = initial["documentId"] };
             Assert((string)initial["text"] == "A", "Исходное выделение активного окна.");
+            var a = session.Caption;
+            Assert(a.EndsWith(" · Case.docx") && !a.Contains("private"), "Без пути и управляющих символов.");
+            first.ActiveDocument = other.ActiveDocument;
+            first.ActiveWindow = other.ActiveWindow;
+            var secondWindow = send(refresh());
+            Assert((bool)secondWindow["ok"] && a != session.Caption && session.Caption.EndsWith(" · Case.docx"),
+                "У одинаковых имён разные метки.");
+            first.ActiveDocument = originalDoc;
+            first.ActiveWindow = home;
+            var back = send(refresh());
+            Assert((bool)back["ok"] && session.Caption == a &&
+                !Equals(back["windowId"], initial["windowId"]) && !Equals(back["documentId"], initial["documentId"]) &&
+                !Equals(back["token"], initial["token"]) && !(bool)send(read())["ok"],
+                "Обратный переход вернул подпись, старый адрес недействителен.");
+            initial = back;
+            other.ActiveDocument.Name = "Новый.docx";
             visible = false;
             session.ResetTools();
             first.ActiveDocument = other.ActiveDocument;
@@ -99,6 +118,19 @@ namespace FormulaWeave.Word
             var restored = send(refresh());
             Assert((bool)send(write(restored))["ok"] &&
                 probe.Writes == 1, "Явное выделение после активации.");
+            changed.ActiveDocument.Name = "Case.docx";
+            originalDoc.Name = "Case.docx";
+            var fromA = send(refresh());
+            var captionA = session.Caption;
+            first.ActiveDocument = originalDoc;
+            first.ActiveWindow = home;
+            Assert(!(bool)send(write(fromA))["ok"] && probe.Writes == 1, "Не писать при смене одноимённого окна.");
+            var rebound = send(refresh());
+            Assert((bool)rebound["ok"] && session.Caption != captionA &&
+                session.Caption.EndsWith(" · Case.docx"), "Идентификация нового окна с тем же именем.");
+            Assert(!(bool)send(write(fromA))["ok"] && probe.Writes == 1, "Повторная привязка не оживляет старую цель.");
+            var fromB = send(refresh());
+            Assert((bool)send(write(fromB))["ok"] && probe.Writes == 2, "Одна запись по новой цели.");
             session.Dispose();
         }
 

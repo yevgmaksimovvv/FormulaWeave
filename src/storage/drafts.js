@@ -58,10 +58,12 @@ async function load(key, signal) {
   /** @param {Draft | null} value */
   function plan(value) {
     const revision = crypto.randomUUID();
-    async function commit() {
+    /** @param {() => boolean} [allowed] */
+    async function commit(allowed) {
       const next = await encode(key, revision, value);
       await access([key], ([current], table) => {
         signal.throwIfAborted();
+        if (allowed && !allowed()) throw new Conflict('Запись остановлена.');
         if (current !== before) throw new Conflict('Черновик изменился. Откройте его заново.');
         table.put(next, key);
       });
