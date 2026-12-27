@@ -90,7 +90,7 @@ if ([IO.Path]::GetPathRoot($work) -ne [IO.Path]::GetPathRoot($OutDir)) {
 }
 Write-Host "FormulaWeave $version · $revision"
 Write-Host "1/4  Проверяем исходники. Рабочая папка $work"
-$inputs = @('package.json', 'package-lock.json', 'scripts', 'src', 'word', 'installer', 'tests/installer/CheckBundle.ps1')
+$inputs = @('package.json', 'package-lock.json', 'tsconfig.typecheck.json', 'scripts', 'src', 'word', 'installer', 'tests/installer/CheckBundle.ps1')
 $tree = Invoke-SourceGit (@('ls-tree', '-r', $revision, '--') + $inputs)
 $entries = foreach ($line in $tree) {
     if ($line -cnotmatch '\A100(?:644|755) blob ([0-9a-f]{40})\t(.+)\z') { throw 'В исходниках допускаются только обычные файлы.' }

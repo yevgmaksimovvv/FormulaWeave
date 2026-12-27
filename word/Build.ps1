@@ -43,9 +43,9 @@ function Assert-WebBuild {
         }
         # Имена берём из текущего проекта, не читаем пути из файла кэша.
         $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
-        $names = @('package.json', 'package-lock.json', 'scripts/build.mjs', 'scripts/font-credits.mjs')
+        $names = @('package.json', 'package-lock.json', 'tsconfig.typecheck.json', 'scripts/build.mjs', 'scripts/font-credits.mjs')
         $names += @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -File -Recurse -Force |
-            Where-Object { $_.Extension -cin '.js','.mjs','.json','.html','.css' } |
+            Where-Object { $_.Extension -cmatch '^\.(?:[cm]?[jt]s|[jt]sx|json|html|css)$' } |
             ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') })
         if (@($stampData.sources.PSObject.Properties).Count -ne $names.Count) { throw 'Изменился состав исходников.' }
         foreach ($name in $names) {
