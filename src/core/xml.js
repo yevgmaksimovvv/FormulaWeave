@@ -1,4 +1,4 @@
-import { DOMParser } from '@xmldom/xmldom';
+import { parseRoot } from './xml-dom.js';
 import { checkDepth, checkString, limits } from './tree.js';
 
 export const mathML = 'http://www.w3.org/1998/Math/MathML';
@@ -9,8 +9,9 @@ export const strictWord = 'http://purl.oclc.org/ooxml/wordprocessingml/main';
 const xmlns = 'http://www.w3.org/2000/xmlns/';
 const xml = 'http://www.w3.org/XML/1998/namespace';
 
+const invalidXml = 'Некорректный XML. Проверьте разметку, пространства имён и ссылки на символы.';
 function invalid() {
-  throw new Error('Некорректный XML. Проверьте разметку, пространства имён и ссылки на символы.');
+  throw new Error(invalidXml);
 }
 
 // Ограничить глубину до создания DOM. В комментариях и CDATA скобки и ссылки — обычный текст.
@@ -68,12 +69,7 @@ function preflight(input) {
 export function readXML(value) {
   const input = value.trim();
   preflight(input);
-  try {
-    const parser = new DOMParser({ onError: invalid, locator: false });
-    return parser.parseFromString(input, 'application/xml').documentElement;
-  } catch {
-    invalid();
-  }
+  return parseRoot(input, invalidXml);
 }
 
 export function children(element) {

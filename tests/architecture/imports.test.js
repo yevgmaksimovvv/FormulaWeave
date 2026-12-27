@@ -91,6 +91,16 @@ test('положение панели рядом с моделью не разр
   }
 });
 
+test('импорты библиотек ZIP и XML запрещены за пределами адаптеров', () => {
+  for (const [file, dependency] of [
+    ['src/core/xml.js', '@xmldom/xmldom'],
+    ['src/docx/xml.js', '@xmldom/xmldom'],
+    ['src/docx/archive.js', 'fflate'],
+  ]) {
+    assert.throws(() => check(sample("import '" + dependency + "'", file)), /пакет или путь запрещён/);
+  }
+});
+
 test('исключение относится к одному именованному импорту между двумя файлами', () => {
   const file = 'src/docx/math.js';
   const model = 'src/ui/model.js';
