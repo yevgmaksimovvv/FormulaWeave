@@ -127,6 +127,33 @@ namespace FormulaWeave.Word
             return true;
         }
 
+        private bool Active(int order)
+        {
+            return Ready && active() && generation == order && now() < CommandDeadline;
+        }
+
+        private bool Current(int order, uint sequence)
+        {
+            return Active(order) && clipboard.Sequence == sequence;
+        }
+
+        private bool StillSelected(Target target, bool paste, int order, uint sequence)
+        {
+            try
+            {
+                return Current(order, sequence) && target.Matches(session.CaptureDocs(paste, target)) &&
+                    Current(order, sequence);
+            }
+            catch (Exception) { return false; }
+        }
+
+        private bool CancelStale(bool paste, uint sequence)
+        {
+            if (!paste && sequence != 0 && Ready) guardedSequence = sequence;
+            Reject(paste, Stale, false);
+            return true;
+        }
+
         internal bool Begin(bool paste)
         {
             if (!active()) return false;
@@ -140,7 +167,7 @@ namespace FormulaWeave.Word
                 bool copying = pending != null && !pending.Paste || applying != null && !applying.Paste;
                 Reject(true, copying ?
                     "Копирование ещё идёт. Дождитесь сообщения «Скопировано для Google Docs» и повторите Ctrl+V." :
-                    "В буфере прежние данные. Скопируйте нужную формулу заново или выключите «Обмен с Docs».");
+                    "Новая копия не подтверждена. Скопируйте нужную формулу заново или выключите «Обмен с Docs».");
                 return true;
             }
             if (!Ready)
@@ -156,50 +183,56 @@ namespace FormulaWeave.Word
             pending = null; // и обычная команда отменяет прошлый незавершённый запрос
             if (busy)
             {
-                if (paste) Reject(true, "Word выполняет другую команду. Проверьте выделение перед вставкой.");
-                return paste;
+                Reject(paste, "Word выполняет другую команду. Проверьте выделение.", false);
+                return true;
             }
             CommandDeadline = deadline;
             busy = true;
             Status = Connected;
             Advice = null;
-            bool acceptedPaste = false, sending = false;
+            bool sending = false;
             uint sequence = 0;
+            Target target = null;
             try
             {
-                if (paste && !clipboard.HasBrowserData()) return false;
-                uint initial = clipboard.Sequence;
-                sequence = initial;
-                // Получение отложенных данных может пропустить события Word.
-                // Запоминаем цель до чтения и никогда не привязываемся к новой.
-                Target target = null;
-                try { target = session.CaptureDocs(paste, null); }
-                catch (Exception) { if (!paste) throw; }
-                if (target != null && !Whole(target) && !(paste && target.Kind == "caret")) return false;
-                if (!Ready || !active() || generation != order) return paste;
-                DocsSlice slice = null;
-                bool structured = false;
+                sequence = clipboard.Sequence;
                 if (paste)
                 {
-                    string value;
-                    if (!clipboard.Read(out value, out sequence)) return false;
-                    try { slice = DocsSlice.Read(value, out structured); }
-                    catch (Exception) { if (!structured) return false; }
-                    if (slice == null && !structured) return false;
-                    // При ошибке проверки цели не отдаём известную формулу штатной вставке.
-                    acceptedPaste = true;
+                    bool browser = clipboard.HasBrowserData();
+                    if (!Current(order, sequence)) return CancelStale(true, sequence);
+                    if (!browser) return false;
                 }
-                if (target == null || !Ready || generation != order || !active() ||
-                    sequence == 0 || initial != sequence || clipboard.Sequence != sequence)
-                {
-                    if (paste) Reject(true, Stale);
-                    return paste;
-                }
+                // Получение отложенных данных может пропустить события Word.
+                // Запоминаем цель до чтения и никогда не привязываемся к новой.
+                target = session.CaptureDocs(paste, null);
+                if (!Current(order, sequence)) return CancelStale(paste, sequence);
+                if (!Whole(target) && !(paste && target.Kind == "caret")) return false;
+                if (sequence == 0) return CancelStale(paste, sequence);
                 if (!paste && (String.IsNullOrEmpty(target.Value) || target.Value.Length > 131072)) return false;
-                if (paste && slice == null)
+
+                DocsSlice slice = null;
+                if (paste)
                 {
-                    Reject(true, Risk);
-                    return true;
+                    string value = null;
+                    DocsReadResult read;
+                    try { read = clipboard.Read(sequence, () => Active(order), out value); }
+                    catch (Exception) { read = DocsReadResult.Pass; }
+                    if (read == DocsReadResult.Stale) return CancelStale(true, sequence);
+                    bool structured = false;
+                    if (read == DocsReadResult.Payload)
+                    {
+                        try { slice = DocsSlice.Read(value, out structured); }
+                        catch (Exception) { /* Сохраняем признак распознанной структуры. */ }
+                    }
+                    // Даже отказ чтения мог пропустить смену выделения. Только
+                    // прежней цели разрешаем штатную вставку или запрос клиенту.
+                    if (!StillSelected(target, true, order, sequence)) return CancelStale(true, sequence);
+                    if (slice == null)
+                    {
+                        if (!structured) return false;
+                        Reject(true, Risk);
+                        return true;
+                    }
                 }
                 var command = new Command { Target = target, Token = target.Token, Paste = paste,
                     Sequence = sequence, Generation = order };
@@ -209,11 +242,7 @@ namespace FormulaWeave.Word
                 string message = paste ?
                     json.Serialize(new { id, token, kind = "paste", spacers = slice.Spacers, commands = slice.Commands }) :
                     json.Serialize(new { id, token, kind = "copy", omml = target.Value });
-                if (now() >= deadline)
-                {
-                    if (paste) Reject(true, Stale);
-                    return paste;
-                }
+                if (!Current(order, sequence)) return CancelStale(paste, sequence);
                 pending = command;
                 if (!paste) guardedSequence = sequence;
                 sending = true;
@@ -221,31 +250,27 @@ namespace FormulaWeave.Word
                 Status = paste ? "Проверка формулы из Docs…" : "Подготовка. Не вставляйте до «Скопировано».";
                 return true;
             }
-            catch (Exception error)
+            catch (Exception)
             {
                 pending = null;
-                if (sending) StopChannel();
-                if (!paste && !sending && error is UserError && error.Message == Bridge.Changed)
+                if (!sending) return CancelStale(paste, sequence);
+                bool nativeCopy = !paste && StillSelected(target, false, order, sequence);
+                StopChannel();
+                if (nativeCopy)
                 {
-                    if (sequence != 0 && Ready) guardedSequence = sequence;
-                    Reject(false, Stale, false);
-                    return true;
+                    Status = "Нет связи. Штатное копирование Word.";
+                    return false;
                 }
-                if (acceptedPaste)
-                {
-                    Reject(true, sending ? NoLink : Stale);
-                    return true;
-                }
-                Status = sending ? "Нет связи. Штатное копирование Word." : Connected;
-                return false;
+                Reject(paste, paste ? NoLink : Stale, false);
+                return true;
             }
             finally { busy = false; }
         }
 
         private bool Current(Command command)
         {
-            return Ready && active() && Object.ReferenceEquals(applying, command) && command.Token == command.Target.Token &&
-                generation == command.Generation && now() < CommandDeadline && command.Sequence == clipboard.Sequence;
+            return Object.ReferenceEquals(applying, command) && command.Token == command.Target.Token &&
+                Current(command.Generation, command.Sequence);
         }
 
         private static string Text(XElement element, string key)
@@ -313,8 +338,10 @@ namespace FormulaWeave.Word
                         if (!Current(command) || !command.Target.Matches(session.CaptureDocs(false, command.Target)))
                             throw new UserError(Bridge.Changed);
                     };
-                    var result = clipboard.Write(command.Sequence, copy, verifyTarget, () => Current(command));
+                    uint cleared;
+                    var result = clipboard.Write(command.Sequence, copy, verifyTarget, () => Current(command), out cleared);
                     if (!Ready || !active() || generation != command.Generation) return;
+                    if (result == DocsWrite.Unconfirmed && cleared != 0) guardedSequence = cleared;
                     if (result == DocsWrite.Refused)
                         Reject(false, "Запись не началась. Проверьте выделение и повторите копирование.",
                             clipboard.Sequence == command.Sequence);

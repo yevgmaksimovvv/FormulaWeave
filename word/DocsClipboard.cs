@@ -25,12 +25,14 @@ namespace FormulaWeave.Word
     // неопределённым. Не обещаем, что Windows сохранила прежнюю копию.
     internal enum DocsWrite { Refused, Unconfirmed, Written }
 
+    internal enum DocsReadResult { Pass, Stale, Payload }
+
     internal interface IDocsClipboard
     {
         uint Sequence { get; }
         bool HasBrowserData();
-        bool Read(out string payload, out uint sequence);
-        DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current);
+        DocsReadResult Read(uint expected, Func<bool> current, out string payload);
+        DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current, out uint cleared);
     }
 
     // Эти вызовы доступны только обработчику команд Word. У страницы нет API
@@ -52,35 +54,38 @@ namespace FormulaWeave.Word
                 IsClipboardFormatAvailable(firefox) != IsClipboardFormatAvailable(chromium);
         }
 
-        public bool Read(out string payload, out uint sequence)
+        public DocsReadResult Read(uint expected, Func<bool> current, out string payload)
         {
             payload = null;
-            sequence = 0;
-            uint initial = Sequence;
-            if (initial == 0 || !OpenClipboard(owner)) return false;
+            if (expected == 0 || !current()) return DocsReadResult.Stale;
+            if (!OpenClipboard(owner)) return DocsReadResult.Pass;
             try
             {
-                if (Sequence != initial) return false;
+                if (Sequence != expected || !current()) return DocsReadResult.Stale;
                 bool moz = IsClipboardFormatAvailable(firefox);
-                if (moz == IsClipboardFormatAvailable(chromium) || IsClipboardFormatAvailable(FileDrop)) return false;
+                if (moz == IsClipboardFormatAvailable(chromium) || IsClipboardFormatAvailable(FileDrop)) return DocsReadResult.Pass;
+                // Номер принадлежит исходной команде. Не принимаем новую копию
+                // за исходную, даже если изменился только момент открытия буфера.
+                if (Sequence != expected || !current()) return DocsReadResult.Stale;
                 IntPtr handle = GetClipboardData(moz ? firefox : chromium);
-                if (handle == IntPtr.Zero) return false;
+                if (Sequence != expected || !current()) return DocsReadResult.Stale;
+                if (handle == IntPtr.Zero) return DocsReadResult.Pass;
                 ulong length = GlobalSize(handle).ToUInt64();
-                if (length < 8 || length > ClipPayload.MaxBytes) return false;
+                if (length < 8 || length > ClipPayload.MaxBytes) return DocsReadResult.Pass;
                 byte[] bytes = new byte[(int)length];
                 IntPtr pointer = GlobalLock(handle);
-                if (pointer == IntPtr.Zero) return false;
+                if (pointer == IntPtr.Zero) return DocsReadResult.Pass;
                 try { Marshal.Copy(pointer, bytes, 0, bytes.Length); }
                 finally { GlobalUnlock(handle); }
-                sequence = Sequence;
                 string format = moz ? ClipPayload.FirefoxFormat : ClipPayload.ChromiumFormat;
-                return sequence != 0 && ClipPayload.TryReadDocs(format, bytes, out payload);
+                return ClipPayload.TryReadDocs(format, bytes, out payload) ? DocsReadResult.Payload : DocsReadResult.Pass;
             }
             finally { CloseClipboard(); }
         }
 
-        public DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current)
+        public DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current, out uint cleared)
         {
+            cleared = 0;
             if (sequence == 0 || copy == null) return DocsWrite.Refused;
             byte[] data = copy.UnicodeText;
             IntPtr memory = GlobalAlloc(Moveable, (UIntPtr)data.Length);
@@ -97,7 +102,11 @@ namespace FormulaWeave.Word
                 try
                 {
                     if (!current() || Sequence != sequence || !EmptyClipboard()) return DocsWrite.Refused;
-                    if (SetClipboardData(UnicodeText, memory) == IntPtr.Zero) return DocsWrite.Unconfirmed;
+                    if (SetClipboardData(UnicodeText, memory) == IntPtr.Zero)
+                    {
+                        cleared = Sequence;
+                        return DocsWrite.Unconfirmed;
+                    }
                     memory = IntPtr.Zero; // теперь память принадлежит Windows
                     return DocsWrite.Written;
                 }

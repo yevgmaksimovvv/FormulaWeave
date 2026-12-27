@@ -211,20 +211,76 @@ namespace FormulaWeave.Tests
             var unknown = new ServiceCase(Selected());
             unknown.Connect();
             unknown.Clipboard.Unconfirmed = true;
+            uint previous = unknown.Clipboard.Sequence;
             Check(unknown.Service.Begin(false), "pending before uncertain OS handoff");
-            unknown.Receive(unknown.Reply(false));
+            string duplicate = unknown.Reply(false);
+            unknown.Receive(duplicate);
+            unknown.Receive(duplicate);
             Check(unknown.Service.Status == "Не скопировано. Проверьте буфер." &&
-                unknown.Clipboard.Attempts == 1 && unknown.Service.Begin(true) &&
-                unknown.Clipboard.Reads == 0, "no retry or promise about old data after uncertain handoff");
-            var read = new ServiceCase(new FakeWord());
-            read.Connect();
-            read.Clipboard.Blocked = true;
-            Check(!read.Service.Begin(true) && read.Posts == 1 && read.Unchanged, "busy clipboard leaves native path");
-            read.Clipboard.Blocked = false;
-            read.Clipboard.BeforeRead = () => read.App.ActiveDocument.Range(1, 1).Select();
-            Check(read.Service.Begin(true), "delayed clipboard rendering");
-            read.Receive(read.Reply(true));
-            Check(read.Unchanged, "do not retarget a paste during delayed clipboard rendering");
+                unknown.Clipboard.Attempts == 1 && unknown.Clipboard.Writes == 0 &&
+                unknown.Clipboard.Value == null && unknown.Clipboard.Sequence > previous &&
+                unknown.Service.Begin(true) && unknown.Clipboard.Reads == 0 &&
+                unknown.App.ActiveDocument.Writes == 0, "guard the cleared version after failed OS handoff");
+            unknown.Clipboard.Sequence++;
+            Check(!unknown.Service.Begin(true), "next external copy releases cleared-version guard");
+            CheckReadBoundaries();
+        }
+
+        private static void CheckReadBoundaries()
+        {
+            foreach (bool paste in new[] { false, true })
+            foreach (string change in new[] { "copy", "deadline" })
+            {
+                var test = new ServiceCase(Selected());
+                test.Connect();
+                test.App.ActiveDocument.OnReadXml = delegate {
+                    test.App.ActiveDocument.OnReadXml = null;
+                    if (change == "deadline") test.Time = 8000;
+                    else
+                    {
+                        test.Clipboard.Value = "newer";
+                        test.Clipboard.Sequence++;
+                    }
+                };
+                Check(test.Service.Begin(paste) && !test.Service.Waiting && test.Posts == 1 &&
+                    test.Clipboard.Reads == 0 && test.Clipboard.Attempts == 0 &&
+                    test.Clipboard.Value == (change == "deadline" ? "prior" : "newer") &&
+                    test.Service.Advice != null && test.App.ActiveDocument.Writes == 0,
+                    "no stale native command, read or dispatch after WordOpenXML: " + change);
+            }
+
+            foreach (string change in new[] { "copy", "deadline", "generation" })
+            {
+                var test = new ServiceCase(new FakeWord());
+                test.Connect();
+                test.Clipboard.BeforeRead = delegate {
+                    if (change == "copy") test.Clipboard.Sequence++;
+                    if (change == "deadline") test.Time = 8000;
+                    if (change == "generation") test.Service.Begin(false);
+                };
+                Check(test.Service.Begin(true) && !test.Service.Waiting && test.Posts == 1 &&
+                    test.Clipboard.Reads == 0 && test.Unchanged && test.Service.Advice != null,
+                    "invalidated before GetClipboardData: " + change);
+            }
+
+            foreach (string source in new[] { "ordinary", "malformed", "busy", "error", "formula" })
+            foreach (bool moved in new[] { false, true })
+            {
+                var test = new ServiceCase(new FakeWord());
+                test.Connect();
+                test.Clipboard.Blocked = source == "busy";
+                if (source == "ordinary") test.Clipboard.Payload = WordText;
+                if (source == "malformed") test.Clipboard.Payload = "{";
+                test.Clipboard.BeforeRead = delegate {
+                    if (moved) test.App.ActiveDocument.Range(1, 1).Select();
+                    if (source == "error") throw new InvalidOperationException();
+                };
+                bool handled = test.Service.Begin(true);
+                bool pending = !moved && source == "formula";
+                Check(handled == (moved || pending) && test.Service.Waiting == pending &&
+                    test.Posts == (pending ? 2 : 1) && test.Unchanged &&
+                    (test.Service.Advice != null) == moved, "native fallback requires unchanged target: " + source);
+            }
         }
 
         // Run each variant in a fresh process. Only the converter is delayed.

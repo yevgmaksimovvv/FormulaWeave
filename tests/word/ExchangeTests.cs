@@ -27,21 +27,30 @@ namespace FormulaWeave.Tests
             internal bool Blocked, IgnoredWrite, Unconfirmed;
             internal MemoryClipboard() { Sequence = 15; }
             public bool HasBrowserData() { Probes++; return Payload != null; }
-            public bool Read(out string payload, out uint sequence)
+            public DocsReadResult Read(uint expected, Func<bool> current, out string payload)
             {
-                Reads++;
+                payload = null;
                 if (BeforeRead != null) BeforeRead();
+                if (expected == 0 || Sequence != expected || !current()) return DocsReadResult.Stale;
+                if (Blocked || Payload == null) return DocsReadResult.Pass;
+                Reads++;
                 payload = Payload;
-                sequence = Sequence;
-                return !Blocked && Payload != null;
+                return DocsReadResult.Payload;
             }
-            public DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current)
+            public DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current, out uint cleared)
             {
+                cleared = 0;
                 Attempts++;
                 if (BeforeWrite != null) BeforeWrite();
                 verifyTarget();
                 if (Blocked || !current() || sequence != Sequence) return DocsWrite.Refused;
-                if (Unconfirmed) return DocsWrite.Unconfirmed;
+                if (Unconfirmed)
+                {
+                    Payload = Value = null;
+                    Sequence++;
+                    cleared = Sequence;
+                    return DocsWrite.Unconfirmed;
+                }
                 if (IgnoredWrite) return DocsWrite.Written;
                 Writes++;
                 Value = Encoding.Unicode.GetString(copy.UnicodeText, 0, copy.UnicodeText.Length - 2);
@@ -156,7 +165,8 @@ namespace FormulaWeave.Tests
             var c = new ExchangeCase(true);
             var doc = c.App.ActiveDocument;
             c.Clipboard.ChangeOnRead = true;
-            Check(!c.Exchange.Begin(false) && !c.Exchange.Waiting, "clipboard changed while capturing selection");
+            Check(c.Exchange.Begin(false) && !c.Exchange.Waiting && c.Exchange.Advice != null &&
+                (string)c.Request["kind"] == "hello", "stale capture must suppress native copy too");
             c.Clipboard.ChangeOnRead = false;
             Check(c.Exchange.Begin(false) && c.Clipboard.Reads == 0 && c.Clipboard.Writes == 0, "copy pending only");
             Check(c.Request.Count == 4 && ((string)c.Request["omml"]).StartsWith("<m:oMath"), "only selected OMML");
