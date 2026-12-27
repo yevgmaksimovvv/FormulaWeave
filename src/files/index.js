@@ -287,8 +287,8 @@ export function installFormulaFiles(editor, opened) {
           // A plain cases fragment was already supported by the formula editor.
           // Keep the import path available alongside precise editing.
           let fragment = false;
-          if (!equation.issue && equation.environments.length &&
-              equation.environments.every(env => env.name === 'cases' && !env.starred)) {
+          if (/\\begin\s*\{cases\}/.test(selected.text) &&
+              !/\\(?:begin|end)\s*\{(?:(?:equation|align|gather)\*?|cases\*)\}/.test(selected.text)) {
             try { fragment = !!previewFile(selected); } catch { /* Retain the exact source. */ }
           }
           if (!fragment || equation.targets.length) {

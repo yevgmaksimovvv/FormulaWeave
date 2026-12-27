@@ -121,12 +121,13 @@ async function equationCopy(ui) {
   assert.ok(await find(submit).isDisabled());
   await click(cancel);
   assert.equal(await ui.source(),formula);
-  for (const text of ['1','f(x)']) {
+  const branches = '\\begin{cases}1&x>0\\\\0&x<0\\end{cases}';
+  for (const cases of [branches, '\\[' + branches + '\\]', branches.replace('1&','\\mathbf{x}&'),
+      branches.replace('1&','f(x)&')]) {
     await click(trigger);
     await click(open);
-    const cases = '\\begin{cases}'+text+'&x>0\\\\0&x<0\\end{cases}';
     await upload(ui,'ветви.tex',cases);
-    if (text !== '1') await click('.ff-as-formula');
+    if (cases.includes('f(x)')) await click('.ff-as-formula');
     assert.equal(await find(submit).innerText(),'Открыть в редакторе');
     if (await find(agree).count()) await find(agree).check();
     await click(submit);
