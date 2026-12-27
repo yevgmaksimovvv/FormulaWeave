@@ -88,6 +88,10 @@ $probeStamp = Join-Path $probe 'word-exchange.build.json'
 $probeWeb = Join-Path $probe 'web'
 $probeApp = Join-Path $probeWeb 'app.js'
 Copy-Item -LiteralPath $site -Destination $probeWeb -Recurse
+function Assert-ProbeBuild {
+    & node (Join-Path $project 'scripts\check-build.mjs') $probeWeb $probeScript | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Проверка отклонила точную копию сборки.' }
+}
 function Assert-WebBuildRejected([string] $Case) {
     try {
         & (Join-Path $word 'Build.ps1') -WebRoot $probeWeb -ExchangeScript $probeScript -CacheDir $CacheDir -Offline | Out-Null
@@ -102,8 +106,7 @@ Copy-Item -LiteralPath $manifest -Destination $probe
 Set-Content -LiteralPath $probeScript -Value 'void 0;' -Encoding UTF8
 Assert-WebBuildRejected 'подмена скрипта'
 Copy-Item -LiteralPath $worker -Destination $probeScript -Force
-& node (Join-Path $project 'scripts\check-build.mjs') $probeWeb $probeScript | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Проверка отклонила точную копию сборки.' }
+Assert-ProbeBuild
 Set-Content -LiteralPath $probeApp -Value 'void 0;' -Encoding UTF8
 Assert-WebBuildRejected 'подмена редактора'
 Copy-Item -LiteralPath (Join-Path $project 'dist\app.js') -Destination $probeApp -Force
@@ -120,4 +123,7 @@ foreach ($source in 'src/app.js','src/contracts/tree.ts','tsconfig.typecheck.jso
 }
 Set-Content -LiteralPath $probeStamp -Value '{"version":0}' -Encoding UTF8
 Assert-WebBuildRejected 'сборка не завершена'
+# Повторно проверяем восстановленный комплект. CI возвращает код последнего вызова Node.
+Copy-Item -LiteralPath $manifest -Destination $probeStamp -Force
+Assert-ProbeBuild
 Write-Output "OK. Файлов редактора проверено — $($files.Count). Пройдены 9 проверок отказа."
