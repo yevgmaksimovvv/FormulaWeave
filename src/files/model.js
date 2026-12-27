@@ -20,7 +20,7 @@ const formatError = 'Расширение файла не соответству
 const commands = new Set([
   ...signs.keys(), ...functions, ...styles.keys(), ...marks.keys(), ...spaces.keys(),
   ...environments.keys(), ...delimiters.keys(),
-  ...('sqrt root frac dfrac tfrac cfrac binom dbinom tbinom genfrac begin end substack eqarray ' +
+  ...('sqrt root frac dfrac tfrac cfrac binom dbinom tbinom bmod genfrac begin end substack eqarray ' +
     'left right mleft mright middle abs norm text textrm mbox operatorname color textcolor ' +
     'overset stackrel underset boxed cancel phantom placeholder backslash displaystyle textstyle ' +
     'scriptstyle scriptscriptstyle limits nolimits of textbackslash textasciicircum textasciitilde').split(' '),

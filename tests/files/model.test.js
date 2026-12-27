@@ -56,6 +56,26 @@ test('Расширение .tex задаёт LaTeX даже без команд.
   }
 });
 
+test('Оператор bmod загружается из .tex и сохраняется без расширения списка прочих команд', async () => {
+  const source = String.raw`a\bmod b`;
+  const input = previewFile(await readLocalFile(file(source,'remainder.tex')));
+  assert.equal(input.format,'latex');
+  assert.equal(input.text,source);
+  assert.deepEqual(input.warnings,[]);
+  assert.deepEqual(input.tree.children[1],{type:'symbol',kind:'operator',value:'mod'});
+  const draft = makeDraft(input.text,input.format);
+  const saved = previewExport(draft,'latex');
+  assert.equal(saved.text,source);
+  assert.deepEqual(saved.warnings,[]);
+  const reopened = previewFile(await readLocalFile(file(saved.text,'saved.tex')));
+  assert.deepEqual(reopened.tree,input.tree);
+  assert.match(previewExport(draft,'mathml').text,/<mo>mod<\/mo>/);
+  assert.match(previewExport(draft,'omml').warnings.join(' '),/mod/);
+  for (const command of ['bmodExtra','Bmod','unknown','input']) {
+    assert.throws(()=>read(source+'+\\'+command+'{q}'),/исполняемых команд/);
+  }
+});
+
 test('Из дроби и системы получаются пять самостоятельных файлов с повторным разбором', async () => {
   for (const source of [fraction,system]) {
     const draft = makeDraft(source,'latex',{context:'test-only-context'});
