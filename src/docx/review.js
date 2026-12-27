@@ -5,9 +5,10 @@ export function preview(item, core, budget) {
   try {
     if (core?.parseFormula && core?.serializeFormula) {
       const input = core.parseFormula(omml, 'omml');
+      warnings.push(...input.warnings);
       const output = core.serializeFormula(input.tree, 'mathml');
+      warnings.push(...output.warnings);
       mathml = output.text;
-      warnings.push(...input.warnings, ...output.warnings);
     } else warnings.push('Для предварительного просмотра MathML нужен редактор формул.');
   } catch {
     warnings.push('Предпросмотр недоступен. Проверьте исходную разметку формулы.');

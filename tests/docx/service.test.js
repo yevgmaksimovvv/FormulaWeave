@@ -27,6 +27,34 @@ function client(bytes = sample(), core) {
 const query = { symbol: 'x', role: 'numerator' };
 const edit = (targetId, text = 'z') => ({ edits: [{ targetId, text }] });
 
+test('ошибка MathML на последней странице сохраняет предупреждение чтения в плане и сравнении', () => {
+  const bytes = sample(basic.repeat(pageSize) + p(formula(run('x+777'))));
+  let lastBefore;
+  const { send } = client(bytes, {
+    parseFormula(source, format) {
+      const read = core.parseFormula(source, format);
+      if (!source.includes('x+777')) return read;
+      lastBefore = read.tree;
+      return { ...read, warnings: ['read-last-warning'] };
+    },
+    serializeFormula(tree, format) {
+      if (format === 'mathml' && tree === lastBefore) throw Error('Ошибка записи MathML');
+      return core.serializeFormula(tree, format);
+    },
+  });
+  const { searchId } = send('search', { query: { symbol: 'x' } });
+  const { targetIds } = send('all', { searchId });
+  const edits = targetIds.map(targetId => ({ targetId, text: 'z' }));
+  const { planId, warnings } = send('prepare', { edits });
+  const expected = ['read-last-warning', 'Предпросмотр недоступен. Проверьте исходную разметку формулы.'];
+  assert.deepEqual(warnings, expected);
+  const [last] = send('page', { searchId, planId, page: 1 }).changes;
+  assert.deepEqual(last.before.warnings, expected);
+  assert.equal(last.before.mathml, null);
+  assert.deepEqual(last.after.warnings, []);
+  assert.match(last.after.mathml, />z</);
+});
+
 test('до показа последней страницы видны предупреждения чтения и записи, отмена отзывает всю группу', () => {
   const bytes = sample(basic.repeat(pageSize) + p(formula(run('x+777'))));
   const { send } = client(bytes, {

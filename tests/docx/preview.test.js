@@ -77,6 +77,20 @@ test('при превышении бюджета сравнений не ост�
   assert.deepEqual(unzipSync(doc.exportCopy()), unzipSync(bytes));
 });
 
+test('бюджет учитывает предупреждения каждой формулы даже при ошибке записи MathML', () => {
+  const bytes = sample(basic.repeat(8));
+  const warning = 'a'.repeat(1024 * 1024);
+  const doc = openDocx(bytes, {
+    parseFormula: () => ({ tree: {}, warnings: [warning] }),
+    serializeFormula() { throw Error('Ошибка записи MathML'); },
+  });
+  const edits = doc.search({ symbol: 'x' }).map(target => ({ target, text: 'z' }));
+  assert.equal(doc.plan(edits.slice(0, -1)).total, 7);
+  assert.throws(() => doc.plan(edits), /Предпросмотр слишком велик/);
+  assert.equal(doc.revision, 0);
+  assert.deepEqual(unzipSync(doc.exportCopy()), unzipSync(bytes));
+});
+
 test('повреждённая замена в конце группы оставляет документ целым', () => {
   const bytes = sample(basic.repeat(25));
   const doc = openDocx(bytes);
