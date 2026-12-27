@@ -28,13 +28,15 @@ async function fromKeyboard(page, confirm) {
 }
 
 async function rapidDialogs(start) {
-  const ui = await start(930, 810);
-  const { page, dw, nav, click, upload, download, done } = ui;
-  const checkbox = dw('dialog').getByRole('checkbox');
-  let downloads = 0;
-  page.on('download', () => downloads++);
+  let total = 0;
+  // Chromium can suppress a burst of downloads in one tab. Keep the rapid
+  // keyboard sequences intact and check every file in a fresh context per width.
   for (const width of [930, 320]) {
-    await page.setViewportSize({ width, height: 810 });
+    const ui = await start(width, 810);
+    const { page, dw, nav, click, upload, download, done } = ui;
+    const checkbox = dw('dialog').getByRole('checkbox');
+    let downloads = 0;
+    page.on('download', () => downloads++);
     for (const source of [plain, matrix]) {
       await open(ui, source);
       for (const n of [1, 2, 4, 0]) {
@@ -76,19 +78,21 @@ async function rapidDialogs(start) {
         assert.equal(await page.locator('#source').inputValue(), source);
       }
     }
+    assert.equal(downloads, 8);
+    total += downloads;
+    const input = sample();
+    await upload(input);
+    await dw('document').waitFor();
+    await ui.name('find').fill('x');
+    await ui.name('replace').fill('t');
+    await click('all');
+    await click('apply');
+    assert.equal(xmlText((await download()).bytes), xmlText(input).replace('x+1', 't+1'));
+    await nav('editor');
+    assert.equal(await page.locator('#source').inputValue(), matrix);
+    await done(`LibreOffice — ${width} пикселей, 8 быстрых повторных открытий, Esc, старые команды и правка обычной копии`);
   }
-  assert.equal(downloads, 16);
-  const input = sample();
-  await upload(input);
-  await dw('document').waitFor();
-  await ui.name('find').fill('x');
-  await ui.name('replace').fill('t');
-  await click('all');
-  await click('apply');
-  assert.equal(xmlText((await download()).bytes), xmlText(input).replace('x+1', 't+1'));
-  await nav('editor');
-  assert.equal(await page.locator('#source').inputValue(), matrix);
-  await done('LibreOffice — 16 быстрых повторных открытий, Esc, старые команды и правка обычной копии');
+  assert.equal(total, 16);
 }
 
 async function scopeAndSelection(start) {
@@ -282,6 +286,25 @@ async function viewports(start) {
   await done('LibreOffice — клавиатура, описание матрицы, узкая панель, DPR 2 и принудительные цвета');
 }
 
+async function firstWidePreview(start) {
+  const ui = await start(980, 795);
+  const { page, dw, done } = ui;
+  const cells = Array.from({ length: 20 }, (_, i) => i === 9 ? '' : String(i + 10));
+  await open(ui, '\\begin{matrix}' + cells.join('&') + '\\end{matrix}');
+  await dw('grid-scroll').waitFor();
+  await settle(page);
+  const preview = dw('dialog').locator('.dw-math');
+  assert.match(await dw('grid-size').innerText(), /1 × 20/);
+  assert.equal(await preview.getAttribute('aria-describedby'), 'dw-grid-scroll');
+  assert.equal(await preview.getAttribute('tabindex'), '0');
+  assert.ok(await dw('libreoffice').evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await preview.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Escape');
+  assert.ok(await dw('single').evaluate(el => el === document.activeElement));
+  await done('LibreOffice — подсказка и фокус при первом открытии матрицы 1 × 20');
+}
+
 async function wideGrid(start) {
   const ui = await start(320, 680);
   const { page, dw, snapshot, download, done } = ui;
@@ -344,6 +367,7 @@ export async function writerBrowser(start) {
   await scopeAndSelection(start);
   await picker(start);
   await viewports(start);
+  await firstWidePreview(start);
   await wideGrid(start);
   await untouchedDocument(start);
 }
