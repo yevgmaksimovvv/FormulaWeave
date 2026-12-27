@@ -97,7 +97,7 @@ test('Ручное исправление добавляет только под
 });
 
 test('У аргумента команды и правой части дроби разные границы',async()=>{
-  for (const fragment of ['\\frac f{x}', '\\frac{a}f(x)', 'x^f(x)']) {
+  for (const fragment of ['\\frac f{x}', '\\frac{a}f(x)', 'x^f(x)', '\\frac+f(x)', '\\frac + f(x)']) {
     const source = '\\begin{equation}'+fragment+'+g(x)\\end{equation}';
     const session = await open(source);
     assert.deepEqual(session.targets.map(t=>t.start), [source.indexOf('g(x)')+2],fragment);

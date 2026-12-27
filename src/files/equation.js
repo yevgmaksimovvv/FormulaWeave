@@ -30,7 +30,14 @@ function locate(original) {
       for (const child of Object.values(node)) if (child && typeof child === 'object') visit(child);
     }
     visit(snapshot.tree);
+    // An unbraced numerator can itself look like an operator in front
+    // of a function call. The token after it belongs to the denominator.
+    const denominators = new Set();
+    for (const part of expression.matchAll(/\\frac(?![A-Za-z])\s*(?:[^\s{}\\]|\\[a-zA-Z]+|\\.)\s*/gu)) {
+      denominators.add(part.index + part[0].length);
+    }
     for (const m of expression.matchAll(call)) {
+      if (denominators.has(m.index)) continue;
       const pos = start+m.index, left = pos+m[1].length, value = m[3];
       // A single letter before a brace can be the ungrouped numerator
       // of \frac f{x}. Only commands take a braced function argument.
