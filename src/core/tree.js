@@ -1,4 +1,4 @@
-/** @import { FormulaNode as Expr, NodeOf, Warn } from '../contracts/tree.js' */
+/** @import { EmptyRow, FormulaNode as Expr, NodeOf, Warn } from '../contracts/tree.js' */
 
 export const limits = Object.freeze({
   source: 131072, nodes: 10000, depth: 48, xmlDepth: 128, cells: 4096,
@@ -7,7 +7,7 @@ export const limits = Object.freeze({
 // Отсутствующий аргумент обозначается null. Пустая ячейка или группа — row без детей.
 /** @type {(children: Expr[]) => Expr} */
 export const row = children => children.length === 1 ? children[0] : { type: 'row', children };
-/** @param {Expr | null | undefined} node */
+/** @param {Expr | null | undefined} node @returns {node is EmptyRow} */
 export const empty = node => node?.type === 'row' && node.children.length === 0;
 /** @type {(value: string) => NodeOf<'text'>} */
 export const text = value => ({ type: 'text', value });
@@ -30,8 +30,17 @@ export const fraction = (numerator, denominator, bar = 'bar') =>
   ({ type: 'fraction', numerator, denominator, bar });
 /** @type {(body: Expr, degree?: Expr | null) => NodeOf<'root'>} */
 export const root = (body, degree = null) => ({ type: 'root', body, degree });
-/** @type {(base: Expr, sub: Expr | null, sup: Expr | null, position?: NodeOf<'script'>['position']) => NodeOf<'script'>} */
-export const script = (base, sub, sup, position = 'side') => ({ type: 'script', base, sub, sup, position });
+/**
+ * @param {Expr} base
+ * @param {[Expr, Expr | null, NodeOf<'script'>['position']?] | [null, Expr, NodeOf<'script'>['position']?]} args
+ * @returns {NodeOf<'script'>}
+ */
+export function script(base, ...args) {
+  const [sub, sup, position = 'side'] = args;
+  if (sub === null && sup === null) throw Error('Для индекса нужна хотя бы одна позиция.');
+  const indices = sub === null ? { sub: null, sup } : { sub, sup };
+  return { type: 'script', base, ...indices, position };
+}
 /** @type {(left: string, body: Expr, right: string) => NodeOf<'fence'>} */
 export const fence = (left, body, right) => ({ type: 'fence', left, body, right });
 /** @type {(body: Expr, mark: string, position?: NodeOf<'accent'>['position']) => NodeOf<'accent'>} */
@@ -129,6 +138,22 @@ function requireValue(test) {
   if (!test) throw new Error('Некорректный узел дерева формулы. Проверьте тип, свойства и аргументы.');
 }
 
+// Служебные знаки форматирования сохраняются в исходнике, но сами
+// по себе не заполняют аргумент. Учитываем содержимое невидимых групп.
+/** @param {string} value */
+export function hasVisibleText(value) {
+  return /[^\p{White_Space}\p{Cf}]/u.test(value);
+}
+
+/** @param {Expr | null | undefined} node @returns {boolean} */
+export function blank(node) {
+  if (!node) return true;
+  if (node.type === 'row') return node.children.every(blank);
+  if (node.type === 'style') return blank(node.body);
+  if (node.type === 'fence') return !hasVisibleText(node.left) && !hasVisibleText(node.right) && blank(node.body);
+  return (node.type === 'text' || node.type === 'symbol') && !hasVisibleText(node.value);
+}
+
 // Сериализатор принимает в том числе JSON из редактора. Проверяем его до обхода,
 // включая размеры повторно использованных поддеревьев и все значения атрибутов.
 /**
@@ -137,15 +162,6 @@ function requireValue(test) {
  */
 export function checkTree(tree, warn) {
   let count = 0, characters = 0, cells = 0;
-  /**
-   * @param {Expr} node
-   * @returns {boolean}
-   */
-  function blank(node) {
-    if (node.type === 'row') return node.children.every(blank);
-    if (node.type === 'style') return blank(node.body);
-    return (node.type === 'text' || node.type === 'symbol') && !/[^\s\u200B-\u200F\u2060-\u2064\uFEFF]/u.test(node.value);
-  }
   /** @param {string} value */
   function string(value) {
     checkString(value);
@@ -159,11 +175,11 @@ export function checkTree(tree, warn) {
   function visit(node, depth) {
     checkDepth(depth);
     if (++count > limits.nodes) throw new Error('Слишком много элементов в формуле.');
-    requireValue(node && typeof node === 'object' && !Array.isArray(node));
+    requireValue(node && typeof node === 'object' && !Array.isArray(node) && !('version' in node));
     /** @param {Expr} x */
     const child = x => visit(x, depth + 1);
     /** @param {Expr | null} x */
-    const maybe = x => { if (x != null) child(x); };
+    const maybe = x => { if (x !== null) child(x); };
     switch (node.type) {
       case 'row':
         requireValue(Array.isArray(node.children));
@@ -227,8 +243,8 @@ export function checkTree(tree, warn) {
         }
         break;
       case 'style':
-        requireValue(node.variant == null || variants.has(node.variant));
-        if (node.color != null) {
+        requireValue(node.variant === null || variants.has(node.variant));
+        if (node.color !== null) {
           string(node.color);
           requireValue(/^#[0-9A-Fa-f]{6}$/.test(node.color));
         }

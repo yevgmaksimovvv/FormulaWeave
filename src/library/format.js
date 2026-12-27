@@ -1,3 +1,4 @@
+import {isTemplate} from '../contracts/input.js';
 import {decorate} from '../ui/appearance.js';
 import {templateOutcome} from '../core/result.js';
 export {withAppearance} from '../ui/appearance.js';
@@ -31,6 +32,7 @@ export function createFormatting(editor, makeDraft) {
   }
 
   function read(item) {
+    if (!isTemplate(item)) throw Error('Проверьте формат записи в библиотеке.');
     const {source, format} = item;
     const base = makeDraft(source, format, {warnings:item.review ? [review] : []});
     requireReady(base);

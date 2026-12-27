@@ -1,6 +1,7 @@
 import { readOMML } from '../core/omml-input.js';
-import { checkString, checkTree } from '../core/tree.js';
-import { children, readXML, strictOffice, strictWord, word } from '../core/xml.js';
+import { inspectTree } from '../core/inspection.js';
+import { checkString, checkTree, hasVisibleText, limits } from '../core/tree.js';
+import { children, office, readXML, strictOffice, strictWord, word } from '../core/xml.js';
 
 // Word добавляет описание столбцов при сохранении матрицы. Ядро читает
 // ячейки из строк. Для сверки пропускаем только наблюдавшуюся разметку.
@@ -33,21 +34,74 @@ function checkWarning(warning) {
   throw Error();
 }
 
-function checkedTree(xml) {
+// Пустые m:e матрицы и отдельные аргументы из Docs допустимы.
+// Для обязательной позиции проверяем сам аргумент, а не текст всей формулы.
+const requiredBody = new Set([
+  'rad', 'sSub', 'sSup', 'sSubSup', 'sPre', 'limLow', 'limUpp',
+  'eqArr', 'bar', 'acc', 'groupChr', 'phant', 'borderBox',
+]);
+
+function requiredArgument(el) {
+  const parent = el.parentNode.localName;
+  switch (el.localName) {
+    case 'num': case 'den': case 'lim': case 'fName': return true;
+    case 'sub': case 'sup': return parent !== 'sPre' && parent !== 'nary';
+    case 'e': return requiredBody.has(parent);
+    default: return false;
+  }
+}
+
+function checkedTree(xml, forEdit = false, warn = checkWarning) {
   checkString(xml);
   const root = readXML(xml), ns = root.namespaceURI;
-  const tree = readOMML(root, checkWarning);
-  checkTree(tree, checkWarning);
+  if (forEdit && (ns !== office || root.localName !== 'oMath')) throw Error();
+  const tree = readOMML(root, warn);
+  checkTree(tree, warn);
+  // У Docs выражение после суммы может быть соседним узлом той же строки.
+  if (forEdit && inspectTree(tree, true).missing.length) throw Error();
   const w = ns === strictOffice ? strictWord : word;
+  let hasContent = false;
   for (const el of Array.from(root.getElementsByTagName('*'))) {
+    if (forEdit && el.namespaceURI === ns) {
+      if (el.localName === 'm' || el.localName === 't' && hasVisibleText(el.textContent)) hasContent = true;
+      if (requiredArgument(el) && !children(el).some(item =>
+        item.localName !== 'r' || hasVisibleText(item.textContent))) throw Error();
+    }
     if (el.namespaceURI !== ns && el.namespaceURI !== w) throw Error();
+    if (el.namespaceURI === ns && el.localName === 'argPr') {
+      const parts = children(el);
+      if (parts.length > 1 || parts.some(child => child.namespaceURI !== ns ||
+          child.localName !== 'argSz' || children(child).length)) throw Error();
+    }
     if (el.namespaceURI === ns && el.localName === 'mrPr') throw Error();
     if (el.namespaceURI === ns && el.localName === 'mcs' && !validColumns(el, ns)) throw Error();
     if (el.namespaceURI === w && el.localName !== 'rPr' && children(el).length) throw Error();
     if (el.namespaceURI === ns && el.localName === 'pos' &&
         !['top','bot'].includes(el.getAttributeNS(ns, 'val'))) throw Error();
   }
+  if (forEdit && !hasContent) throw Error();
   return tree;
+}
+
+// При чтении выделения можно предупредить о потере размера аргумента.
+// Это не меняет правил сверки ответа после записи.
+export function inspectWordSelection(xml) {
+  const warnings = new Set();
+  checkedTree(xml, true, warning => {
+    if (warning !== 'Свойство OMML «m:argPr» опущено. Сверьте результат с оригиналом.') checkWarning(warning);
+    warnings.add(warning);
+  });
+  return Object.freeze([...warnings]);
+}
+
+export const ommlTooLong = `Разметка OMML слишком длинная. Редактор принимает до ${limits.source} кодовых единиц UTF-16.`;
+
+export function checkWordInsert(xml) {
+  if (typeof xml === 'string' && xml.length > limits.source) throw Error(ommlTooLong);
+  try { checkedTree(xml, true); }
+  catch {
+    throw Error('Повреждённая или неподдерживаемая структура формулы Office Math. Проверьте обязательные аргументы.');
+  }
 }
 
 // The returned Word markup can contain extra run properties or merge adjacent

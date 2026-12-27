@@ -47,9 +47,11 @@ namespace FormulaWeave.Word
             return new Target(null, null, 0, 0, 0, 0, 0, "unsupported", reason, null, null, false);
         }
 
+        internal bool Writable { get { return Kind == "caret" || Kind == "text" || Kind == "equation"; } }
+
         internal bool Matches(Target other)
         {
-            return other != null && Kind != "unsupported" && Kind == other.Kind &&
+            return other != null && Writable && Kind == other.Kind &&
                 Object.ReferenceEquals(Document, other.Document) && Object.ReferenceEquals(Window, other.Window) &&
                 SelectionStart == other.SelectionStart && SelectionEnd == other.SelectionEnd &&
                 Start == other.Start && End == other.End && Length == other.Length &&
@@ -394,6 +396,7 @@ namespace FormulaWeave.Word
         private string Success(string id, Target target)
         {
             RequireActive();
+            if (!target.Writable && target.Kind != "unsupported") throw new UserError(Invalid);
             var response = new Dictionary<string, object> {
                 {"id", id}, {"ok", true}, {"token", target.Token}, {"kind", target.Kind}
             };
@@ -433,7 +436,7 @@ namespace FormulaWeave.Word
                 if (request.Count != (hasFlag ? 5 : 4) || (hasFlag && !(flag is bool))) throw new UserError(Invalid);
                 Target target = current;
                 if (target == null || target.Token != Field(request, "token")) throw new UserError(Changed);
-                if (target.Kind == "unsupported")
+                if (!target.Writable)
                     throw new UserError("Выберите одно уравнение, короткий текст или точку вставки в основном тексте.");
                 if (target.Kind == "text" && !(hasFlag && (bool)flag))
                     throw new UserError("Подтвердите замену выделенного текста формулой.");

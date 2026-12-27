@@ -1,8 +1,9 @@
+import {isTemplate} from '../contracts/input.js';
+export {faces} from '../contracts/input.js';
+
 // The file is a versioned set of recipes, never a second, potentially
 // contradictory tree. Rebuild every expression with the editor's input checks.
 export const limits = Object.freeze({items: 200, name: 72, bytes: 2 * 1024 * 1024, source: 262144});
-const formats = new Set(['latex', 'ascii', 'unicodemath', 'omml', 'mathml']);
-export const faces = Object.freeze(['normal', 'bold', 'italic', 'bold-italic']);
 const encoder = new TextEncoder();
 const invalid = 'Проверьте файл библиотеки. Нужен JSON, сохранённый в FormulaWeave.';
 const oversized = 'В библиотеке может быть до 200 формул и 262 144 знаков исходного текста. Размер JSON ограничен 2 МБ.';
@@ -39,9 +40,7 @@ function readItem(raw) {
   if (raw?.review === true) keys.push('review');
   fields(raw, keys);
   const {name, format, source, variant, color} = raw;
-  assert(formats.has(format) && typeof source === 'string' && source.trim());
-  assert(variant === null || faces.includes(variant));
-  assert(color === null || typeof color === 'string' && /^#[\dA-F]{6}$/u.test(color));
+  assert(isTemplate(raw));
   const item = {name:cleanName(name), format, source, variant, color};
   if (raw.review) item.review = true;
   return Object.freeze(item);

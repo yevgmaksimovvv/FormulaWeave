@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Xml;
@@ -99,6 +100,48 @@ namespace FormulaWeave.Word
             Require(index == children.Length);
         }
 
+        // Ignore whitespace and Unicode formatting controls, including surrogate pairs.
+        private static bool Visible(string value)
+        {
+            for (int i = 0; i < value.Length; i++)
+            {
+                if (!Char.IsWhiteSpace(value, i) &&
+                    CharUnicodeInfo.GetUnicodeCategory(value, i) != UnicodeCategory.Format) return true;
+                if (Char.IsSurrogatePair(value, i)) i++;
+            }
+            return false;
+        }
+
+        private static bool VisiblePart(XElement part)
+        {
+            return VisiblePart(part, 0);
+        }
+
+        private static bool VisiblePart(XElement part, int depth)
+        {
+            if (depth > 80 || part.Name.Namespace != M || !Expressions.Contains(part.Name.LocalName)) return false;
+            if (part.Name == M + "r") return part.Elements(M + "t").Any(t => Visible(t.Value));
+            if (part.Name != M + "d") return true;
+            var pr = part.Element(M + "dPr");
+            if (Visible(Property(pr, M + "begChr", "(")) || Visible(Property(pr, M + "endChr", ")"))) return true;
+            var fields = part.Elements(M + "e");
+            if (fields.Skip(1).Any() && Visible(Property(pr, M + "sepChr", "|"))) return true;
+            return fields.Elements().Any(child => VisiblePart(child, depth + 1));
+        }
+
+        // A matrix cell may be empty. Docs can place an operand next to its
+        // function or large operator rather than inside the corresponding e.
+        private static readonly HashSet<string> RequiredBodies = Words(
+            "rad sSub sSup sSubSup sPre limLow limUpp eqArr bar acc groupChr phant borderBox");
+
+        private static bool RequiredArgument(XElement element, string key)
+        {
+            if (key == "num" || key == "den" || key == "lim" || key == "fName") return true;
+            if (key == "sub" || key == "sup")
+                return element.Parent.Name != M + "sPre" && element.Parent.Name != M + "nary";
+            return key == "e" && RequiredBodies.Contains(element.Parent.Name.LocalName);
+        }
+
         private static void Validate(XElement element, int depth, ref int remaining)
         {
             Require(depth <= 80 && --remaining >= 0);
@@ -118,12 +161,22 @@ namespace FormulaWeave.Word
             else if (Arguments.Contains(key))
             {
                 Require(attrs.Length == 0 && children.All(Expressions.Contains));
+                if (RequiredArgument(element, key))
+                    Require(element.Elements().Any(VisiblePart));
             }
             else if (Shapes.ContainsKey(key) || key == "rPr")
             {
                 Require(attrs.Length == 0);
                 CheckOrder(children, key == "rPr" ? (children.Contains("nor") ? "nor" : "scr? sty") : Shapes[key]);
                 if (key == "d") Require(children.Length - 1 <= 64);
+                if (key == "sPre" || key == "nary")
+                {
+                    bool indexed = element.Elements(M + "sub").Concat(element.Elements(M + "sup"))
+                        .Elements().Any(VisiblePart);
+                    if (key == "sPre") Require(indexed);
+                    else if (indexed) Require(element.Element(M + "e").Elements().Any(VisiblePart) ||
+                        element.ElementsAfterSelf().Any(VisiblePart));
+                }
                 if (key == "rad" && !children.Contains("deg"))
                     Require(children.Contains("radPr") && IsOn((string)element.Element(M + "radPr")
                         .Elements(M + "degHide").Select(d => d.Attribute(M + "val")).FirstOrDefault()));
@@ -171,7 +224,7 @@ namespace FormulaWeave.Word
             int remaining = 8192;
             Validate(math, 1, ref remaining);
             // A matrix whose cells are still empty is a valid Word structure.
-            Require(math.Descendants(M + "t").Any(t => !String.IsNullOrWhiteSpace(t.Value)) ||
+            Require(math.Descendants(M + "t").Any(t => Visible(t.Value)) ||
                 math.Descendants(M + "m").Any());
             DeclareNamespaces(math);
             var document = new XElement(W + "document", new XAttribute(XNamespace.Xmlns + "w", W.NamespaceName),
