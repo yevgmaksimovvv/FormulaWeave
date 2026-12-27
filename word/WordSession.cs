@@ -359,6 +359,7 @@ namespace FormulaWeave.Word
 
     internal sealed class Bridge
     {
+        internal const string IdPrefix = "formulaweave.word.";
         internal const string Changed = "Документ или выделение изменилось. Заново получите выделение из Word.";
         private const string Invalid = "Некорректная команда редактора.";
         private readonly IWordSession session;
@@ -405,15 +406,14 @@ namespace FormulaWeave.Word
 
         private void ValidateEnvelope(Dictionary<string, object> request, string id, string action)
         {
-            const string prefix = "formulaweave.word.";
             object version;
             long sequence;
             if (!request.TryGetValue("version", out version) || !Object.Equals(version, 1) ||
-                !id.StartsWith(prefix, StringComparison.Ordinal) ||
-                !Int64.TryParse(id.Substring(prefix.Length), System.Globalization.NumberStyles.None,
+                !id.StartsWith(IdPrefix, StringComparison.Ordinal) ||
+                !Int64.TryParse(id.Substring(IdPrefix.Length), System.Globalization.NumberStyles.None,
                     System.Globalization.CultureInfo.InvariantCulture, out sequence) ||
                 sequence <= lastRequest || sequence > 9007199254740991L ||
-                id != prefix + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                id != IdPrefix + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 throw new UserError(Invalid);
             lastRequest = sequence;
             request.Remove("version");
