@@ -47,7 +47,7 @@ export function openEquation({extension,text,bytes}) {
   const ranges = new Map();
   function visit(node) {
     if (node.type === 'script' && node.position === 'side' && node.sup?.kind === 'number' && /^[0-9]$/.test(node.sup.value)) {
-      const range = fragment.snapshot.rangeOf(node.sup,'utf16');
+      const range = fragment.snapshot.exponentRangeOf(node.sup,'utf16');
       if (range) {
         const start = fragment.start + range.start, end = fragment.start + range.end;
         if (original.slice(start,end) === node.sup.value) ranges.set(Object.freeze({start,end,digit:node.sup.value}),range);

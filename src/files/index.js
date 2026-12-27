@@ -190,8 +190,16 @@ export function installFormulaFiles(editor) {
       }
       const target = element('select','ff-target');
       target.append(new Option('Выберите позицию',''));
-      session.targets.forEach(({start,digit},i) => {
-        target.append(new Option((i+1) + '. Степень ' + digit + ' · позиция ' + (start+1),String(i)));
+      // Compute textarea offsets in one pass. Keep byte checks on the original.
+      let cursor = 0, skipped = 0;
+      const positions = session.targets.map(({start,digit},i) => {
+        while (cursor < start) {
+          if (session.original[cursor] === '\r' && session.original[cursor+1] === '\n') skipped++;
+          cursor++;
+        }
+        const offset = start - skipped;
+        target.append(new Option((i+1) + '. Степень ' + digit + ' · позиция ' + (offset+1),String(i)));
+        return offset;
       });
       const digit = element('input','ff-digit');
       digit.inputMode = 'numeric';
@@ -219,7 +227,7 @@ export function installFormulaFiles(editor) {
         const item = chosen();
         if (!item) return area.setSelectionRange(0,0);
         // The textarea normalises CRLF. Never use its value or offsets for saving.
-        const position = session.text.slice(0,item.start).replace(/\r\n/g,'\n').length;
+        const position = positions[target.value];
         area.setSelectionRange(position,position+1);
       }
       target.onchange = () => { highlight(); refresh(); };

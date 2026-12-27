@@ -86,3 +86,11 @@ test('Неизвестный макрос или неоднозначный ди
     assert.equal(session.changed,false);
   }
 });
+
+test('Показываем только степени с однозначным диапазоном для замены', async () => {
+  const input = simple.replace('x^2','x^{{2}}+y^2');
+  const session = await open(input);
+  assert.deepEqual(session.targets.map(t => t.start), [input.indexOf('y^2') + 2]);
+  assert.ok(session.change(session.targets[0],'3'));
+  assert.equal(session.text,input.replace('y^2','y^3'));
+});

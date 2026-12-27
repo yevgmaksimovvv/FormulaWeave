@@ -60,6 +60,9 @@ async function changeSecond(ui) {
   assert.equal(await find('.ff-target option').count(),3);
   assert.ok(await find(submit).isDisabled());
   await find('.ff-target').selectOption('1');
+  const end = await find(content).evaluate(el => el.selectionEnd);
+  assert.ok((await find('.ff-target option:checked').innerText()).endsWith('позиция ' + end));
+  assert.equal((await find(content).inputValue()).slice(end-1,end),'2');
   await find('.ff-digit').fill('3');
   await click('.ff-change');
   await checkText(ui,corrected);
