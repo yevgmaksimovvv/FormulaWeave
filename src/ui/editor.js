@@ -3,14 +3,17 @@ import { icon, mark } from './icons.js';
 import { setupPalette } from './palette.js';
 import { setupDialogs } from './dialogs.js';
 import { observeOverflow } from './overflow.js';
-import { formats, targets, unique, exportDraft, project, editableText, makeDraft } from './model.js';
+import {
+  formats, targets, unique, exportDraft, project, editableText, makeDraft,
+  maxVisualMatrixCells, matchesVisualMatrices, matrixCursorShift,
+} from './model.js';
 import { createSession } from './session.js';
 import { describe, linkDescription } from './description.js';
 import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachControls } from './controls.js';
 import { installFieldAppearance, toField, fromField } from './appearance.js';
-import { readFieldText } from './field-text.js';
+import { readFieldText, readExpandedFieldText } from './field-text.js';
 
 const $ = id=>document.getElementById(id);
 function text(node,value) { if(node.textContent!==value) node.textContent=value; }
@@ -28,7 +31,7 @@ export function createEditor() {
   MathfieldElement.fontsDirectory=null;
   MathfieldElement.soundsDirectory=null;
   MathfieldElement.locale='ru';
-  const field=new MathfieldElement({mathVirtualKeyboardPolicy:'manual'});
+  const field=new MathfieldElement({mathVirtualKeyboardPolicy:'manual',maxMatrixCols:maxVisualMatrixCells});
   field.id='editor';
   field.setAttribute('aria-label','Формула');
   $('field').append(field);
@@ -39,6 +42,19 @@ export function createEditor() {
   const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
   const session=createSession();
   const shell=createShell();
+  // При попытке добавить столбец к уже полной строке MathLive отклоняет
+  // команду до события input. Различаем отказ во вставке и край курсора.
+  let atColumnLimit=false;
+  field.addEventListener('beforeinput',event=>{
+    if(event.inputType!=='insertText' ||
+        !session.current.draft.matrices?.some(({rows})=>rows[0].length===field.maxMatrixCols)) return;
+    atColumnLimit=true;
+    queueMicrotask(()=>{atColumnLimit=false;});
+  });
+  field.addEventListener('announce',event=>{
+    if(atColumnLimit && event.detail?.command==='plonk')
+      shell.notify(`Достигнут предел столбцов на холсте — ${maxVisualMatrixCells}. Продолжите в строке ввода.`,'warning');
+  });
   const source=$('source'), format=$('format');
   const canvas=document.querySelector('.canvas'), empty=canvas.querySelector('.empty');
   const updateOverflow=observeOverflow(field,$('field'));
@@ -128,15 +144,28 @@ export function createEditor() {
     const {draft,selection}=session.current;
     painting=true;
     visualWarning='';
-    let projected='';
+    let projected='',checked=null;
     try {
       // Only core-generated LaTeX reaches the renderer. The original source
       // (including XML, pasted text and unsupported commands) stays in the model.
       field.disabled=false;
-      const preview=editableText(draft.appearance?.base ?? draft);
+      const base=draft.appearance?.base ?? draft;
+      const preview=editableText(base);
       projected=toField(preview??'');
       replaceExpression(projected);
       if (field.errors.length) throw Error();
+      if(preview!==null && base.matrices?.length) {
+        checked=readFieldText(field,null,null,projected);
+        const expanded=readExpandedFieldText(field,projected,checked);
+        if(expanded===null || !matchesVisualMatrices(base,fromField(expanded))) {
+          replaceExpression('');
+          field.disabled=true;
+          visualWarning=expanded===null
+            ? 'Не удалось сверить подписи ячеек матрицы. Правьте запись в строке ввода.'
+            : 'Визуальное поле меняет ячейки матрицы. Правьте запись в строке ввода.';
+          return;
+        }
+      }
       if(selection && selection.ranges.every(r=>r.every(offset=>offset>=0 && offset<=field.lastOffset))) {
         field.selection=selection;
       }
@@ -150,7 +179,7 @@ export function createEditor() {
       // Silent setValue also bypasses this mirror. Keep the actual textbox
       // value consistent after loading, clearing or travelling in history.
       if(sink) text(sink,field.selectionIsCollapsed?'':field.getValue(field.selection,'latex-expanded'));
-      fieldText=readFieldText(field,null,null,projected);
+      fieldText=checked && !field.disabled ? checked : readFieldText(field,null,null,projected);
       lastValue=fieldText.latex;
       painting=false;
     }
@@ -214,7 +243,9 @@ export function createEditor() {
     const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,visualWarning);
     const hints=ready && !copyError ? unique(draft.advisory?.split('\n'),output?.advisory) : [];
     const hintOnly=hints.length && !warnings.length;
-    const warning=kind==='slots'?'':error || copyError || unique(warnings,hints).join('\n');
+    const warning=kind==='slots'
+      ? field.disabled ? unique(draft.previewWarnings,visualWarning).join('\n') : ''
+      : error || copyError || unique(warnings,hints).join('\n');
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
     toggle($('copy'),'disabled',!ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);
@@ -304,9 +335,15 @@ export function createEditor() {
     lastValue=next.latex;
     pendingShortcut=true;
     visualWarning='';
+    const previous=session.current.draft;
     session.edit(next.source,true,session.current.view,next.warning);
-    session.select(field.selection);
-    update(session.current.draft.promoted);
+    const {draft}=session.current;
+    const sourceOnly=(draft.appearance?.base ?? draft).preview===null;
+    const shift=matrixCursorShift(previous,draft);
+    const selection=field.selection;
+    session.select(shift ? {...selection,ranges:selection.ranges.map(r=>r.map(offset=>offset+shift))} : selection);
+    update(draft.promoted || sourceOnly || !!shift);
+    if(sourceOnly) source.focus();
   }
   function insert(latex,template=null) {
     if(field.disabled) return shell.notify('Сначала завершите правку в строке ввода.','warning');

@@ -2,6 +2,9 @@ import { mathLiveDraftSource, parseFormula, serializeFormula } from '../core/ind
 import { checkString, checkTree } from '../core/tree.js';
 import { argumentAdvice } from '../clipboard/arguments.js';
 
+// Одна строка может занимать весь лимит ячеек визуального редактора.
+export const maxVisualMatrixCells = 256;
+
 export const formats = Object.freeze({
   latex:'LaTeX', unicodemath:'UnicodeMath', mathml:'MathML', omml:'OMML', ascii:'ASCII',
 });
@@ -50,16 +53,17 @@ function fractionHint(part, label) {
 
 export function inspectTree(tree, supplied=false) {
   const missing = [];
+  const matrices = [];
   let advisory = '';
   const kinds = new Set();
   let cells = 0, count = 0, emptyCell = false, emptyLastLine = false, separateBody = false;
-  function visit(node, followed=false) {
+  function visit(node, followed=false, fence=null) {
     if (!node) return;
     count++;
     kinds.add(node.type);
-    const required = (item, message) => {
+    const required = (item, message, fence=null) => {
       if (blank(item)) missing.push(message);
-      visit(item);
+      visit(item, false, fence);
     };
     function requiredBody(message) {
       // Сосед после обязательного, но пустого аргумента, как и прежде,
@@ -90,6 +94,7 @@ export function inspectTree(tree, supplied=false) {
         if (node.sup) required(node.sup, 'Заполните верхний индекс.');
         break;
       case 'matrix':
+        if (node.layout === 'matrix') matrices.push({ rows:node.rows, left:fence?.left, right:fence?.right });
         if (node.layout==='equations' && blank(node.rows.at(-1)[0])) emptyLastLine=true;
         for (const [index,line] of node.rows.entries()) for (const item of line) {
           cells++;
@@ -102,19 +107,20 @@ export function inspectTree(tree, supplied=false) {
         break;
       case 'function':
         visit(node.name);
-        if (node.body.type==='fence') required(node.body.body, 'Заполните аргумент функции.');
+        if (node.body.type==='fence') required(node.body.body, 'Заполните аргумент функции.',node.body);
         else if (node.name.type==='script') requiredBody('Заполните аргумент функции.');
         else visit(node.body);
         break;
       case 'accent': case 'enclosure':
         required(node.body, 'Заполните выражение под знаком оформления.');
         break;
-      case 'fence': case 'style': visit(node.body); break;
+      case 'fence': visit(node.body, false, node); break;
+      case 'style': visit(node.body, false, fence); break;
     }
   }
   visit(tree);
   if (!missing.length && blank(tree)) missing.push('Введите выражение.');
-  return { missing, advisory, emptyCell, emptyLastLine, separateBody, kinds, cells, count };
+  return { missing, advisory, emptyCell, emptyLastLine, separateBody, kinds, cells, count, matrices };
 }
 
 export function emptyDraft(context = null) {
@@ -141,8 +147,23 @@ function restoreSlots(tree, tex) {
   return serializeFormula(decorated, 'mathlive').text.replaceAll(marker, '\\placeholder{}');
 }
 
+const countSlots = text => (text.match(/\\placeholder(?:\[[^\]]*\])?\s*\{/g) || []).length;
+
+function matrixRestriction({cells,matrices},slots) {
+  if(cells>maxVisualMatrixCells) return `Для визуального ввода доступно до ${maxVisualMatrixCells} ячеек на формулу. Правьте запись в строке ввода.`;
+  for(const {rows} of matrices) {
+    if(rows.some(line=>line.length!==rows[0].length))
+      return 'Выровняйте строки в поле «Быстрый ввод», чтобы на холсте не появились лишние ячейки.';
+    if(!slots && rows[0].length===1 && blank(rows.at(-1)[0]))
+      return 'Визуальное поле может пропустить последнюю пустую строку матрицы. Правьте запись в строке ввода.';
+  }
+  return '';
+}
+
 function previewFor(tree, inspection, slots) {
-  if (inspection.cells > 256 || inspection.count > 2400) return {
+  const restriction=matrixRestriction(inspection,slots);
+  if (restriction) return {text:null,warnings:[restriction]};
+  if (inspection.count > 2400) return {
     text:null, warnings:['Крупная формула доступна в строке ввода и в описании структуры.'],
   };
   try {
@@ -212,8 +233,7 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
   const parsed = provided
     ? { tree:structuredClone(provided), source, format, warnings:extra }
     : parseFormula(source, format);
-  const slots = !provided && ['latex','mathlive'].includes(parsed.format)
-    ? (source.match(/\\placeholder(?:\[[^\]]*\])?\s*\{/g) || []).length : 0;
+  const slots = !provided && ['latex','mathlive'].includes(parsed.format) ? countSlots(source) : 0;
   const group = visual && source.includes('\\mleft.') ? templateGroups(parsed,slots) : null;
   const tree = group?.tree ?? parsed.tree;
   const inspection = inspectTree(tree,!!provided);
@@ -221,14 +241,17 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
       (parsed.format==='mathlive' || provided && ['auto','latex'].includes(parsed.format))) {
     source=mathLiveDraftSource(source,tree);
   }
-  // MathLive can omit the braces around an exponent or a final empty row.
-  // Restore them in the LaTeX shown in the source field, including standalone gathered.
-  if (visual && (group || inspection.emptyLastLine || !slots && /[\^_]/.test(source))) {
+  // Keep the field's one-sided matrix spelling local to the renderer. As
+  // for omitted script braces and final gathered rows, show ordinary LaTeX.
+  const explicitCases = source.includes('\\left\\{') &&
+    inspection.matrices.some(({left,right})=>left==='{' && right==='');
+  if (visual && (group || inspection.emptyLastLine || explicitCases || !slots && /[\^_]/.test(source))) {
     const canonical=serializeFormula(tree,'latex');
     source=slots?restoreSlots(tree,canonical.text):canonical.text;
     if (!slots) extra.push(...canonical.warnings);
   }
-  const preview = visual ? {text:group?.preview,warnings:[]} : previewFor(tree,inspection,slots);
+  const preview = visual && !matrixRestriction(inspection,slots)
+    ? {text:group?.preview,warnings:[]} : previewFor(tree,inspection,slots);
   const detached = provided && argumentAdvice(tree, true)?.advisory;
   const provenance = unique(warnings,parsed.warnings,extra,
     inspection.separateBody && (detached || 'Аргумент записан отдельно от оператора. Проверьте границы выражения после переноса.'));
@@ -241,13 +264,47 @@ export function makeDraft(source, format = 'auto', options = {}, visual = false)
     source, format:parsed.format==='mathlive'?'latex':parsed.format, tree, context,
     ready:kind==='ready' || kind==='notice', kind,
     error:incomplete ? unique(inspection.missing).join(' ') : slots?'Заполните пустые поля формулы.':'',
-    slots:Math.max(slots, inspection.missing.length),
+    slots:Math.max(slots, inspection.missing.length), matrices:inspection.matrices,
     // A typing hint is local to this tree. It is not a conversion loss.
     advisory:unique(inspection.advisory, !inspection.separateBody && detached).join('\n'),
     detachedAdvice:!!detached,
     warnings:notices, provenance, preview:preview.text, previewWarnings:preview.warnings, kinds:inspection.kinds,
     promoted:!!group?.promoted,
   };
+}
+
+// MathLive может вернуть в value исходную запись, даже если на холсте
+// появились другие строки. Сверяем развёрнутую запись фактического поля.
+export function matchesVisualMatrices(draft, expanded) {
+  if (!draft.matrices?.length) return true;
+  function same(a,b) {
+    if(a===b || a==null && b==null) return true;
+    if(!a || !b || typeof a!=='object' || typeof b!=='object') return false;
+    if(Array.isArray(b)) return Array.isArray(a) && a.length===b.length && b.every((v,i)=>same(a[i],v));
+    return Object.keys(b).every(key=>same(a[key],b[key]));
+  }
+  try {
+    if(countSlots(expanded)!==countSlots(draft.source)) return false;
+    const actual=parseFormula(expanded,'mathlive').tree;
+    return same(draft.matrices, inspectTree(actual).matrices);
+  } catch {
+    return false;
+  }
+}
+
+// При добавлении третьего столбца внешний разделитель становится отдельной
+// парой границ MathLive. Позиции внутри неё смещаются на одну в обе стороны.
+export function matrixCursorShift(before, after) {
+  if (!before.matrices?.length || before.matrices.length !== after.matrices?.length) return 0;
+  for (const [i, old] of before.matrices.entries()) {
+    const next = after.matrices[i];
+    if (old.left !== '{' || old.right !== '' || old.left !== next.left || old.right !== next.right ||
+        old.rows.length !== next.rows.length) continue;
+    const start = old.rows[0].length, end = next.rows[0].length;
+    if (start === 2 && end === 3) return 1;
+    if (start === 3 && end === 2) return -1;
+  }
+  return 0;
 }
 
 export function editableText(draft) {

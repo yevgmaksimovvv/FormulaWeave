@@ -121,6 +121,9 @@ export function writeLatex(tree, warn, mathlive) {
         const { body, left, right } = node;
         if (body.type === 'matrix' && body.layout === 'matrix') {
           for (const [name, [l, r]] of environments) {
+            // У cases в MathLive отдельный предел столбцов. Для широкой
+            // сетки используем ниже явную левую скобку вокруг matrix.
+            if (mathlive && name === 'cases' && body.rows.some(line => line.length > 2)) continue;
             if (left === l && right === r && (l || r)) return matrix(body, name);
           }
         }

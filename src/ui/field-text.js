@@ -168,6 +168,26 @@ function encode(value) {
 // spelling once. Later replacements affect only the contents of text groups.
 export function readFieldText(field, previous=null, selection=null, preview=null) {
   const latex=selection ? field.getValue(selection,'latex') : field.value;
+  return readRuns(field,previous,selection,preview,latex);
+}
+
+// A cached field value can conceal wrapped rows. Check the actual expanded
+// layout while retaining only spellings verified against live mtext values.
+export function readExpandedFieldText(field,preview,current) {
+  const latex=field.getValue('latex-expanded');
+  if(current.warning) return null;
+  if(!current.runs.length) return latex;
+  const expanded=latex===current.latex ? current : readRuns(field,current,null,preview,latex);
+  if(expanded.warning || expanded.runs.length!==current.runs.length) return null;
+  try {
+    for(const run of expanded.runs) spelling(run);
+    return expanded.source;
+  } catch {
+    return null;
+  }
+}
+
+function readRuns(field,previous,selection,preview,latex) {
   if(!latex.includes('\\text{')) return {latex,source:latex,signature:'',runs:[]};
   try {
     const slots=groups(latex);
