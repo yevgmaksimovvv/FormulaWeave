@@ -162,11 +162,17 @@ export async function checkContrast(ui, colorScheme, width) {
   await find('#format').selectOption('latex');
   const inline = '\\textcolor[HTML]{222D42}{x}';
   await ui.set(inline);
-  await page.waitForFunction(() => {
+  // MathLive can replace the glyph between locator resolution and evaluation.
+  // Wait only for the new expression. Capture even an empty color as a result.
+  const sample = await page.waitForFunction(() => {
     const field = document.getElementById('editor');
-    return field.shadowRoot.querySelector('.ML__mathit')?.textContent === 'x';
+    const glyphs = field.shadowRoot.querySelectorAll('.ML__mathit');
+    if (glyphs.length !== 1 || !glyphs[0].isConnected || glyphs[0].textContent !== 'x') return;
+    return {color:getComputedStyle(glyphs[0]).color};
   });
-  assert.equal(await style(field,'color'), colors.CanvasText);
+  const {color} = await sample.jsonValue();
+  await sample.dispose();
+  assert.equal(color, colors.CanvasText);
   assert.equal(await ui.source(),inline);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),width);
   console.log('Принудительные цвета, клавиатура и данные OK',colorScheme,width);
