@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $word = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\word')).FullName
 $build = Join-Path $word 'Build.ps1'
+$CacheDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDir)
 $Package = (Get-Item -LiteralPath $Package).FullName
 $legacy = & $build -CacheDir $CacheDir -Offline -LegacyCompiler
 $diagnostic = & $build -CacheDir $CacheDir -Offline -NativeOnly -Diagnostics
@@ -100,17 +101,22 @@ Write-Host "OK. COM, ссылки и модуль обмена совпадаю�
 # An offline build must reject a missing or altered archive before compiling.
 $probe = Join-Path $PSScriptRoot ('.local\probe-' + [Guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $probe)
+$retryName = Split-Path -Leaf $probe
+$retryOutput = Join-Path $word "dist\$retryName"
 function Assert-ArchiveRejected([string] $Reason) {
-    try { & $build -NativeOnly -Offline -CacheDir $probe | Out-Null }
+    try { & $build -NativeOnly -Offline -CacheDir $probe -Name $retryName | Out-Null }
     catch {
         if (!$_.Exception.Message.Contains($Reason)) { throw }
+        if (Test-Path -LiteralPath $retryOutput) { throw "После отказа остался каталог $retryOutput." }
         return
     }
     throw "Сборка не отклонила кэш. $Reason"
 }
-$archives = @('microsoft.web.webview2.1.0.3650.58.nupkg',
-                  'microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg',
-                  'microsoft.net.compilers.toolset.4.14.0.nupkg')
+$archives = @(
+    'microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg',
+    'microsoft.net.compilers.toolset.4.14.0.nupkg',
+    'microsoft.web.webview2.1.0.3650.58.nupkg'
+)
 foreach ($name in $archives) {
     Assert-ArchiveRejected "Нет проверенного пакета $name"
     $path = Join-Path $probe $name
@@ -118,6 +124,10 @@ foreach ($name in $archives) {
     Assert-ArchiveRejected 'SHA-256'
     [IO.File]::Copy((Join-Path $CacheDir $name), $path, $true)
 }
+$retry = & $build -NativeOnly -Offline -CacheDir $probe -Name $retryName
+if ($retry -ne $retryOutput -or !(Test-Path -LiteralPath (Join-Path $retryOutput $dll) -PathType Leaf)) {
+    throw 'Не удалось повторить сборку с прежним именем после восстановления кэша.'
+}
 foreach ($name in $archives) { [IO.File]::Delete((Join-Path $probe $name)) }
 [IO.Directory]::Delete($probe)
-Write-Host 'OK. Сборка без сети отклонила три отсутствующих и три повреждённых пакета.'
+Write-Host 'OK. Шесть отказов без частичных результатов. После восстановления кэша сборка с тем же именем прошла.'

@@ -54,6 +54,25 @@ function Expand-BuildTools([string] $Work) {
     }
 }
 
+function New-WordOutput {
+    $files = [ordered]@{
+        'lib/net462/Microsoft.Web.WebView2.Core.dll' = 'Microsoft.Web.WebView2.Core.dll'
+        'lib/net462/Microsoft.Web.WebView2.WinForms.dll' = 'Microsoft.Web.WebView2.WinForms.dll'
+        'runtimes/win-x64/native/WebView2Loader.dll' = 'WebView2Loader.dll'
+        'LICENSE.txt' = 'WebView2-LICENSE.txt'
+        'NOTICE.txt' = 'WebView2-NOTICE.txt'
+    }
+    $zip = Open-BuildPackage 'Microsoft.Web.WebView2' '1.0.3650.58' '911A472128C82AC8BAA0C486C23342CC9DD6E7DC50D754E676726642CA065C60'
+    try {
+        Assert-WordPath $output
+        [void](New-Item -ItemType Directory -Path $output)
+        foreach ($item in $files.GetEnumerator()) {
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($item.Key), (Join-Path $output $item.Value))
+        }
+    }
+    finally { $zip.Dispose() }
+}
+
 function Invoke-WordProject {
     $finder = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
     $hint = 'Для сборки нужен MSBuild 17.14 из Visual Studio 2022 или Build Tools 2022.'
@@ -70,6 +89,7 @@ function Invoke-WordProject {
     [void](New-Item -ItemType Directory -Path $work)
     try {
         Expand-BuildTools $work
+        New-WordOutput
         if (!$NativeOnly) { [IO.File]::Copy($ExchangeScript, (Join-Path $work 'exchange.js')) }
         $configuration = if ($Diagnostics) { 'Diagnostics' } else { 'Release' }
         $project = Join-Path $PSScriptRoot 'FormulaWeave.Word.csproj'
