@@ -21,7 +21,14 @@ export class Channel {
   }
 
   reply(data, id = this.sent.at(-1).id) {
-    for (const listener of this.listeners) listener({ data: { id, ...data } });
+    const request = this.sent.find(item => item.id === id);
+    const envelope = request?.version === 1 ? { version: 1, action: request.action, windowId: 'w1', documentId: 'd1',
+      ...(request.token ? { previousToken: request.token } : {}) } : {};
+    this.deliver({ id, ...envelope, ...data });
+  }
+
+  deliver(data) {
+    for (const listener of this.listeners) listener({ data });
   }
 
   select(kind, extra = {}) {

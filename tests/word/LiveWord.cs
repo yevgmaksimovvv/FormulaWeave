@@ -46,7 +46,7 @@ namespace FormulaWeave.Tests
 
         private static Dictionary<string, object> Send(Bridge bridge, object payload, bool expected)
         {
-            var response = (Dictionary<string, object>)Json.DeserializeObject(bridge.Dispatch(Json.Serialize(payload)));
+            var response = (Dictionary<string, object>)Json.DeserializeObject(DocumentClient.Send(bridge, payload));
             if ((bool)response["ok"] != expected)
                 throw new InvalidOperationException(expected ? (string)response["error"] : "Unexpected success");
             return response;
@@ -91,7 +91,7 @@ namespace FormulaWeave.Tests
             string token = Select(bridge, "text");
             Insert(bridge, token, "x", false, false);
             Check((string)doc.Content.Text == initial, "unconfirmed text untouched");
-            token = Insert(bridge, token, "x", true, true);
+            token = Insert(bridge, Select(bridge, "text"), "x", true, true);
             Check((int)doc.OMaths.Count == 1, "one Word OMath after text replacement");
             Insert(bridge, token, "z", false, true);
             Check((int)doc.OMaths.Count == 1, "one Word OMath after edit");

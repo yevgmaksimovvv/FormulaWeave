@@ -118,7 +118,7 @@ namespace FormulaWeave.Tests
 
         private static Dictionary<string, object> Request(Bridge editor, object command, bool ok)
         {
-            string response = editor.Dispatch(Json.Serialize(command));
+            string response = DocumentClient.Send(editor, command);
             Check(!response.Contains("private document information") && !response.Contains("Head | Tail"), "no diagnostics or document leakage");
             var result = (Dictionary<string, object>)Json.DeserializeObject(response);
             Check((bool)result["ok"] == ok, "unexpected response: " + response);
@@ -128,7 +128,7 @@ namespace FormulaWeave.Tests
         private static Dictionary<string, object> Selection(Bridge editor, string kind)
         {
             var result = Request(editor, new { id = "selection", action = "selection" }, true);
-            Check((string)result["kind"] == kind && (string)result["id"] == "selection", "selection " + kind);
+            Check((string)result["kind"] == kind, "selection " + kind);
             return result;
         }
 
@@ -159,30 +159,43 @@ namespace FormulaWeave.Tests
                 Func<object, Dictionary<string, object>> send = command =>
                     (Dictionary<string, object>)Json.DeserializeObject(panel.Dispatch(sender, OfflineSite.Entry,
                         OfflineSite.Entry, Json.Serialize(command)));
-                var startup = new { id = "open", action = "selection" };
-                var refresh = new { id = "user", action = "selection", refresh = true };
-                Func<object, object> write = token => new { id = "write", action = "insert", token = token,
-                    omml = Fraction("x") };
-                var selection = send(startup);
+                int n = 0;
+                Func<bool, object> read = refresh => {
+                    var fields = new Dictionary<string, object> {
+                        {"version", 1}, {"id", "formulaweave.word." + ++n}, {"action", "selection"}
+                    };
+                    if (refresh) fields.Add("refresh", true);
+                    return fields;
+                };
+                Func<Dictionary<string, object>, object> write = selected => new {
+                    version = 1, id = "formulaweave.word." + ++n, action = (string)selected["kind"] == "caret" ? "insert" : "replace",
+                    windowId = selected["windowId"], documentId = selected["documentId"], token = selected["token"],
+                    omml = Fraction("x")
+                };
+                var selection = send(read(false));
                 Check((string)selection["kind"] == "caret", "visible startup");
-                Check((bool)send(write(selection["token"]))["ok"] && first.Writes == 1, "active insertion");
-                selection = send(refresh);
+                Check((bool)send(write(selection))["ok"] && first.Writes == 1, "active insertion");
+                selection = send(read(true));
                 Check((string)selection["kind"] == "equation", "explicit active read");
                 visible = false;
                 panel.ResetTools();
                 var next = new FakeDocument();
                 app.ActiveDocument = next;
                 app.ActiveWindow = new FakeWindow(next);
-                Check(!(bool)send(refresh)["ok"], "inactive explicit read");
+                Check(!(bool)send(read(true))["ok"], "inactive explicit read");
                 visible = true;
-                Check(!(bool)send(startup)["ok"] && !(bool)send(write(selection["token"]))["ok"],
+                var stale = new { version = 1, id = "formulaweave.word." + ++n, action = "selection",
+                    windowId = selection["windowId"], documentId = selection["documentId"] };
+                Check(!(bool)send(stale)["ok"] && !(bool)send(write(selection))["ok"],
                     "stale startup and write in different document");
-                var current = send(refresh);
-                Check((bool)send(write(current["token"]))["ok"] && next.Writes == 1 &&
+                var current = send(read(true));
+                Check(!Equals(current["windowId"], selection["windowId"]) && !Equals(current["documentId"], selection["documentId"]),
+                    "new address after explicit rebind");
+                Check((bool)send(write(current))["ok"] && next.Writes == 1 &&
                     first.Writes == 1, "new window after explicit rebind");
-                selection = send(refresh);
+                selection = send(read(true));
                 app.UndoRecord.OnStart = panel.ResetTools;
-                Check(!(bool)send(write(selection["token"]))["ok"] && next.Writes == 1 && next.Undos == 0,
+                Check(!(bool)send(write(selection))["ok"] && next.Writes == 1 && next.Undos == 0,
                     "deactivation just before editor InsertXML");
             }
         }
@@ -219,10 +232,12 @@ namespace FormulaWeave.Tests
             object earlier = Selection(editor, "caret")["token"];
             object token = Selection(editor, "caret")["token"];
             Insert(editor, earlier, false);
+            token = Selection(editor, "caret")["token"];
             Request(editor, new { id = "v2", version = 2, action = "insert", token = token, omml = Fraction("x") }, false);
             var future = new Target(null, null, 0, 0, 0, 0, 0, "future", null, null, null, false);
             Check(!future.Writable && !future.Matches(future), "unknown selection kind");
             Check(doc.Writes == 0 && word.UndoRecord.Starts == 0, "unknown version modified document");
+            token = Selection(editor, "caret")["token"];
             Request(editor, new { id = "x", action = "insert", token = token, omml = "<malformed" }, false);
             Check(doc.Writes == 0, "bad XML reached Word");
             string denominator = "<m:den>" + Run("y−2") + "</m:den>";
@@ -241,13 +256,16 @@ namespace FormulaWeave.Tests
                 Wrap("<m:m><m:mr><m:e/><m:e><m:f><m:num>" + Run("x") + "</m:num><m:den/></m:f></m:e></m:mr></m:m>")
             })
             {
+                token = Selection(editor, "caret")["token"];
                 Request(editor, new { id = "invalid", action = "insert", token = token, omml = invalid }, false);
                 Check(doc.Writes == 0 && word.UndoRecord.Starts == 0, "invalid expression reached Word");
             }
+            token = Selection(editor, "caret")["token"];
             var inserted = Insert(editor, token, true);
             Check((string)inserted["kind"] == "equation" && ((string)inserted["omml"]).Contains("x+1"), "equation feedback");
             Insert(editor, token, false);
-            var edited = Insert(editor, inserted["token"], true, false, "z");
+            Insert(editor, inserted["token"], false);
+            var edited = Insert(editor, Selection(editor, "equation")["token"], true, false, "z");
             Check(doc.Writes == 2 && doc.Text == "Head [z+1y−2]| Tail\r", "edit in place");
             Check(word.UndoRecord.Starts == 2 && word.UndoRecord.Ends == 2, "one undo per change");
             doc.Range(6, 6).Select();
@@ -271,8 +289,8 @@ namespace FormulaWeave.Tests
             var selected = Selection(editor, "text");
             Check((string)selected["text"] == "He" && !selected.ContainsKey("omml"), "selected text only");
             Insert(editor, selected["token"], false);
-            Request(editor, new { id = "x", action = "insert", token = selected["token"], omml = Fraction("q"), replaceText = "true" }, false);
-            Insert(editor, selected["token"], true, true);
+            Request(editor, new { id = "x", action = "insert", token = Selection(editor, "text")["token"], omml = Fraction("q"), replaceText = "true" }, false);
+            Insert(editor, Selection(editor, "text")["token"], true, true);
             Check(doc.Text.StartsWith("[x+1y−2]ad "), "confirmed text replacement");
             Request(editor, new { id = "x", action = "selection", file = "secret" }, false);
             Request(editor, new { id = "x", action = "save" }, false);
@@ -493,6 +511,7 @@ namespace FormulaWeave.Tests
                 Xml();
                 Session();
                 VisibleSession();
+                Protocol();
                 VerifyHistoryBoundary();
                 VerifyWrites();
                 Offline();

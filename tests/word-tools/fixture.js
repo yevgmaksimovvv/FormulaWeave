@@ -74,7 +74,7 @@ export function simulateWord({ data, delayEditor }) {
       editorToken = 'editor.' + ++stamp;
       return row ? { token: editorToken, kind: 'equation', omml: row.omml } : { token: editorToken, kind: 'caret' };
     }
-    if (action === 'insert') {
+    if (action === 'insert' || action === 'replace') {
       if (!editorToken || request.token !== editorToken || !request.omml) fail();
       let index = items.findIndex(item => item.id === channel.editorId);
       if (index < 0) {
@@ -157,6 +157,10 @@ export function simulateWord({ data, delayEditor }) {
       let reply;
       try { reply = { id, ok: true, ...dispatch(command) }; }
       catch (error) { reply = { id, ok: false, error: error.message }; }
+      if (!command.action.startsWith('tools.')) {
+        Object.assign(reply, { version: 1, action: command.action, windowId: 'w1', documentId: 'd1' });
+        if (command.token) reply.previousToken = command.token;
+      }
       if (this.hold === command.action) this.held.push(reply);
       else send(reply);
     },

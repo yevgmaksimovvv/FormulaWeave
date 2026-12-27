@@ -18,8 +18,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/node
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Test editor model and Word client
-        run: node --test "tests/ui/*.test.js" "tests/word/*.test.js" "tests/word-tools/*.test.js"
+      - name: Test document protocol, editor model and Word client
+        run: node --test "tests/hosts/*.test.js" "tests/ui/*.test.js" "tests/word/*.test.js" "tests/word-tools/*.test.js"
       - run: npm run build
       - name: Check Release DLL, embedded Docs converter and undo history without Office
         shell: pwsh

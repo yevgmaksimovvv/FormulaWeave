@@ -77,7 +77,8 @@ export async function mixedSources(ui) {
         const channel = window.chrome.webview;
         const [request] = channel.calls;
         channel.dispatchEvent(new MessageEvent('message', {
-          data:{ok:true,id:request.id,token:'selection-1',kind:'equation',omml},
+          data:{version:1,action:'selection',windowId:'w1',documentId:'d1',
+            ok:true,id:request.id,token:'selection-1',kind:'equation',omml},
         }));
       }, source);
       await find('#word-insert:enabled').waitFor();

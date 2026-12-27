@@ -131,7 +131,7 @@ test('Поздний первый ответ не меняет выбранну�
 
 test('Только явный выбор разрешает повторное чтение. При деактивации остаётся черновик', async () => {
   const { editor, controller, webview, apply, read } = open();
-  assert.deepEqual(Object.keys(webview.sent[0]).sort(), ['action', 'id']);
+  assert.deepEqual(Object.keys(webview.sent[0]).sort(), ['action', 'id', 'version']);
   webview.select('caret');
   await controller.ready;
   editor.edit('q');
@@ -489,4 +489,22 @@ test('ошибка чтения текста не позволяет отпра�
   assert.equal(apply.textContent, 'Подтвердить замену');
   assert.equal(webview.sent.length, 2);
   controller.dispose();
+});
+
+test('При несовместимом хосте исходник доступен, прежняя цель отозвана', async t => {
+  const { editor, controller, webview, apply, read } = open();
+  t.after(() => controller.dispose());
+  webview.select('caret');
+  await controller.ready;
+  editor.edit('\\frac{x}{2}');
+  const before = editor.getDraft();
+  for (const header of [{}, { version: 2, action: 'selection', documentId: 'd1', windowId: 'w1' }]) {
+    const refresh = read.click();
+    webview.deliver({ id: webview.sent.at(-1).id, ok: true, token: 'old', kind: 'equation', omml: omml('z'), ...header });
+    await refresh;
+    assert.deepEqual(editor.getDraft(), before);
+    assert.ok(apply.disabled);
+    await apply.click();
+    assert.ok(webview.sent.every(message => message.action === 'selection' && message.version === 1));
+  }
 });
