@@ -7,6 +7,16 @@
     <DefineConstants Condition="'$(Configuration)' == 'Diagnostics'">TRACE_HOST</DefineConstants>
   </PropertyGroup>
   <Import Project="Windows.props" />
+  <PropertyGroup Condition="'$(Configuration)' == 'PaneProof'">
+    <AssemblyName>FormulaWeave.PaneProof</AssemblyName>
+    <DefineConstants>TRACE_HOST;PANE_PROOF</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'PaneProof'">
+    <Compile Include="pane\*.cs" />
+    <EmbeddedResource Include="pane\index.html;pane\probe.js">
+      <LogicalName>FormulaWeave.Pane.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="*.cs" />
     <Reference Include="System;System.Core;Microsoft.CSharp;System.Windows.Forms;System.Drawing;System.Web.Extensions;System.Xml;System.Xml.Linq;System.Runtime.Serialization" />

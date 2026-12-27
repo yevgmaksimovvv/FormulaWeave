@@ -1,0 +1,132 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
+using System.Collections.Generic;
+using FormulaWeave.Word;
+
+internal static class Models
+{
+    private static void Check(bool success, string message)
+    {
+        if (!success) throw new InvalidOperationException(message);
+        Console.WriteLine("OK " + message);
+    }
+
+    private sealed class Pane : IWindowPane
+    {
+        internal Pane(int hwnd, object doc) { Hwnd = hwnd; Document = doc; Window = new object(); Alive = true; }
+        public int Hwnd { get; private set; }
+        public object Document { get; private set; }
+        public object Window { get; private set; }
+        public bool Alive { get; set; }
+        public bool Eligible { get; set; }
+        public int Resets, Disposals;
+        public void InvalidateTarget() { Resets++; }
+        public void Dispose() { Disposals++; }
+    }
+
+    private static void Lifecycle()
+    {
+        var set = new PaneSet<Pane>();
+        var doc = new object();
+        var a = new Pane(10, doc) { Eligible = true };
+        var b = new Pane(20, doc);
+        set.Add(a);
+        set.Add(b);
+        set.Refresh();
+        Check(set.Count == 2 && set.Find(10, a.Window, doc) == a, "same document, independent windows");
+        a.Eligible = false;
+        b.Eligible = true;
+        set.Refresh();
+        Check(a.Resets == 1 && b.Resets == 0, "activation invalidates old token");
+        b.Eligible = false;
+        set.Refresh();
+        set.Refresh();
+        Check(b.Resets == 1, "minimize or hide invalidates once");
+        Check(set.Find(10, new object(), doc) == null && a.Disposals == 1, "HWND reuse");
+        b.Alive = false;
+        set.Refresh();
+        Check(set.Count == 0 && b.Disposals == 1, "close document");
+        var c = new Pane(10, doc);
+        set.Add(c);
+        set.Dispose();
+        set.Dispose();
+        Check(c.Disposals == 1 && set.Count == 0, "idempotent disconnect");
+        var late = new Pane(30, doc);
+        try { set.Add(late); }
+        catch (InvalidOperationException) { }
+        Check(late.Disposals == 1 && set.Count == 0, "late callback rejected");
+    }
+
+    private sealed class Session : IWordSession
+    {
+        internal int Writes;
+        internal int Value = 1;
+        public Target Capture()
+        {
+            return new Target(this, this, 0, 3, 0, 3, 4, "equation", FixtureSession.Formula(Value), "", "", true);
+        }
+        public Target Insert(Target target, string package) { Writes++; Value = 2; return Capture(); }
+    }
+
+    private static void Messages()
+    {
+        var json = new JavaScriptSerializer();
+        var a = new Session();
+        var b = new Session();
+        var first = new Bridge(new FixtureSession(a));
+        var second = new Bridge(new FixtureSession(b));
+        var read = json.Serialize(new { id = Bridge.IdPrefix + "1", version = 1, action = "selection", refresh = true });
+        var result = json.Deserialize<Dictionary<string, object>>(first.Dispatch(read));
+        second.Dispatch(read);
+        var write = json.Serialize(new {
+            id = Bridge.IdPrefix + "2", version = 1, action = "replace", token = result["token"],
+            documentId = result["documentId"], windowId = result["windowId"], omml = FixtureSession.Formula(2)
+        });
+        second.Dispatch(write);
+        first.Dispatch(write);
+        first.Dispatch(write);
+        Check(b.Writes == 0 && a.Writes == 1, "v1 target binding and replay");
+        first.Reset();
+        a.Value = 1;
+        var restarted = new Bridge(new FixtureSession(a));
+        var fresh = json.Deserialize<Dictionary<string, object>>(restarted.Dispatch(read));
+        Check((bool)fresh["ok"] && !Equals(result["windowId"], fresh["windowId"]) &&
+            !Equals(result["documentId"], fresh["documentId"]) && !Equals(result["token"], fresh["token"]),
+            "new WebView2 page starts at sequence 1 with fresh v1 address");
+        var stale = json.Deserialize<Dictionary<string, object>>(restarted.Dispatch(write));
+        Check(!(bool)stale["ok"] && a.Writes == 1, "old page cannot write after restart");
+        var restricted = new FixtureSession(b);
+        try { restricted.Insert(b.Capture(), EquationXml.Package(FixtureSession.Formula(3))); }
+        catch (UserError) { }
+        Check(b.Writes == 0, "reject arbitrary replacements");
+    }
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        try
+        {
+            var production = new Guid("055B0F36-1EF3-4158-810B-11EBECE63B25");
+            Check(typeof(PaneAddIn).GUID != production && typeof(PaneControl).GUID != production &&
+                  typeof(PaneControl).GUID != typeof(PaneAddIn).GUID &&
+                  !Attribute.IsDefined(typeof(AddIn), typeof(ProgIdAttribute)), "separate COM classes");
+            Lifecycle();
+            Messages();
+            if (args.Length == 1 && args[0] == "--live") Live.Run();
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("{0} 0x{1:X8} {2}", error.GetType().Name, error.HResult,
+                error is InvalidOperationException ? error.Message : error.TargetSite == null ? "" : error.TargetSite.Name);
+            foreach (var frame in new System.Diagnostics.StackTrace(error, false).GetFrames() ?? new System.Diagnostics.StackFrame[0])
+            {
+                var method = frame.GetMethod();
+                if (method.DeclaringType != null && method.DeclaringType.Assembly == typeof(Models).Assembly)
+                    Console.Error.WriteLine("{0}.{1}", method.DeclaringType.Name, method.Name);
+            }
+            return 1;
+        }
+    }
+}
