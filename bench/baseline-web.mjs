@@ -57,7 +57,8 @@ function peakRss(pid) {
   throw Error('Renderer peak RSS requires Windows or Linux');
 }
 
-export async function trial(sample, buffer) {
+export async function trial(sample, buffer, entry = new URL('../dist/index.html', import.meta.url)) {
+  assert.equal(entry.protocol, 'file:');
   const errors = [];
   const metrics = {};
   const result = { name:sample.name, errors, metrics };
@@ -77,7 +78,7 @@ export async function trial(sample, buffer) {
     page.on('console', m => { if (m.type() === 'error') errors.push('console-error'); });
     page.on('request', r => { if (/^(https?|wss?):/i.test(r.url())) errors.push('network'); });
     const ready = performance.now();
-    await page.goto(new URL('../dist/index.html', import.meta.url).href);
+    await page.goto(entry.href);
     await page.waitForFunction(() => document.activeElement?.tagName === 'MATH-FIELD' &&
       document.activeElement.shadowRoot?.activeElement?.matches('[part~="keyboard-sink"]'));
     await page.evaluate(() => document.fonts.ready);
@@ -89,6 +90,10 @@ export async function trial(sample, buffer) {
     metrics.inputMs = performance.now() - input;
     await page.locator('#navigation [aria-controls="docx"]').click();
     const dw = id => page.locator('#dw-' + id);
+    // Poll on frames for both versions. Locator retries can add hundreds of
+    // milliseconds precisely when the renderer is free to answer early.
+    const settled = () => page.waitForFunction(() =>
+      !document.querySelector('#dw-document').hidden && !document.querySelector('#docx[aria-busy=true]'));
     const field = name => page.locator('#dw-filters [name="' + name + '"]');
     step = 'renderer';
     const session = await browser.newBrowserCDPSession();
@@ -98,21 +103,24 @@ export async function trial(sample, buffer) {
     const start = performance.now();
     await dw('file').setInputFiles({ name:'sample.docx', buffer,
       mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
-    await dw('document').waitFor();
+    await settled();
     assert.equal(await dw('reason').textContent(), '');
     const opened = performance.now();
     metrics.openMs = opened - start;
     step = 'search';
     await field('role').selectOption('denominator');
+    await settled();
     await field('find').fill('T');
+    await settled();
     const total = sample.count + (sample.tables ? 2 : 0);
     assert.equal(await dw('count').innerText(), 'Найдено ' + sample.count + ' из ' + total + ' формул');
     const found = performance.now();
     metrics.searchMs = found - opened;
     step = 'preview';
     await field('replace').fill('τ');
+    await settled();
     await dw('all').check();
-    await page.locator('#dw-apply:enabled').waitFor();
+    await page.waitForFunction(() => document.querySelector('#dw-apply:enabled'));
     assert.equal(await dw('apply').innerText(), 'Применить ' + sample.count + ' замен');
     assert.equal(await dw('warning').textContent(), '');
     const preview = performance.now();
@@ -120,7 +128,7 @@ export async function trial(sample, buffer) {
     metrics.toPreviewMs = preview - start;
     step = 'apply';
     await dw('apply').click();
-    await page.locator('#dw-save:enabled').waitFor();
+    await page.waitForFunction(() => document.querySelector('#dw-save:enabled'));
     assert.equal(await dw('count').innerText(), 'Применено замен — ' + sample.count);
     const applied = performance.now();
     metrics.applyMs = applied - preview;
@@ -140,6 +148,8 @@ export async function trial(sample, buffer) {
     metrics.peakRendererBytes = peakRss(pid);
     assert.ok(Number.isSafeInteger(metrics.peakRendererBytes) && metrics.peakRendererBytes > 0);
     step = 'integrity';
+    result.mode = await page.locator('#docx').getAttribute('data-processor');
+    result.workers = page.workers().length;
     assert.equal(await dw('alert').textContent(), '');
     result.documentSha256 = verifyCopy(sample, Buffer.concat(bytes));
   } catch (error) {

@@ -53,6 +53,10 @@ export function createPanel(editor) {
         <button id="dw-save" class="primary">${glyph('download')}Скачать копию</button>
       </div>
     </div>
+    <div id="dw-progress" hidden>
+      <span role="status" id="dw-stage"></span>
+      <button id="dw-stop" hidden>Отменить открытие</button>
+    </div>
     <p id="dw-alert" class="dw-error" role="alert" hidden></p>
     <section id="dw-start" class="paper" aria-label="Выбор документа">
       <div class="dw-intro">

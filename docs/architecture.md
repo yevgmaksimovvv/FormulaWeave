@@ -78,7 +78,7 @@ flowchart LR
 | `docx` | Архив, XML, индекс и план исправления документа | contracts, core |
 | `files`, `library` | Форматы отдельных файлов формул и записей каталога соответственно | contracts, core, source |
 | `storage` | Транзакции и проверка версий в `storage/`, режимы библиотеки в `library/storage.js` | contracts, library |
-| `io` | Выбор файла и сохранение копии в `files/io.js` и `docx/save.js` | contracts, files, docx |
+| `io` | Выбор файла и сохранение копии в `files/io.js` и `docx/save.js`, запуск местного обработчика через `docx/processor.js` и `docx/worker-source.js` | contracts, files, docx |
 | `clipboard` | Подготовка обмена через буфер | contracts, core |
 | `hosts` | Команды документа, локальный режим и модель чтения Google Документов | contracts, core |
 | `word` | Клиент Word, включая `word-tools/index.js` и `word-tools/transport.js` | contracts, core, hosts |
@@ -164,7 +164,7 @@ flowchart LR
 2. **Модель.** После [#120](https://github.com/yevgmaksimovvv/FormulaWeave/issues/120) модель файлов проверяет исходник и обязательные аргументы без создания черновика редактора. [Проверка предпросмотра](../src/core/preview.js) сохраняет предупреждения о возможных потерях до открытия файла. Чтобы проверить формулу без предпросмотра, передайте непустой результат `readInput` в `reviewInput`. В [#121](https://github.com/yevgmaksimovvv/FormulaWeave/issues/121) появились [версии и диапазоны](source.md). При сомнительной привязке доступна полная строка.
 3. **Сеанс редактора.** После [#122](https://github.com/yevgmaksimovvv/FormulaWeave/issues/122) `ui/session.js` сохраняет прежний вход `createSession`. Операции с черновиком, оформлением и представлением находятся в `session/`. [Адаптер MathLive](../src/ui/mathlive-field.js) создаётся один раз при открытии редактора. [Сценарий проверки](editor.md#проверка-сеанса) охватывает два независимых окна.
 4. **Два исключения запуска.** В [#125](https://github.com/yevgmaksimovvv/FormulaWeave/issues/125) вызовы `installWord` и `installWordTools` подключает только `word/app.js`. Браузер и ZIP используют один комплект. Для обмена сохранён отдельный вход. Протокол [#134](https://github.com/yevgmaksimovvv/FormulaWeave/issues/134) подключён через совместимый клиент. Если цель не подтверждена, сохраняем исходник и отключаем запись.
-5. **Документы.** В [#129](https://github.com/yevgmaksimovvv/FormulaWeave/issues/129) оставляем прежние библиотеки за интерфейсами ZIP и XML. В [#130](https://github.com/yevgmaksimovvv/FormulaWeave/issues/130) панель использует [команды службы DOCX](docx.md#команды-панели-docx). Индекс и транзакции принадлежат службе, совместимый вход `openDocx` сохранён. Для фоновой обработки [#131](https://github.com/yevgmaksimovvv/FormulaWeave/issues/131) сохраняем локальный вызов через тот же вход DOCX. Перед переключением сверяем предупреждения и повторно открываем записанную копию.
+5. **Документы.** В [#129](https://github.com/yevgmaksimovvv/FormulaWeave/issues/129) оставляем прежние библиотеки за интерфейсами ZIP и XML. В [#130](https://github.com/yevgmaksimovvv/FormulaWeave/issues/130) панель использует [команды службы DOCX](docx.md#команды-панели-docx). Индекс и транзакции принадлежат службе, совместимый вход `openDocx` сохранён. В [#131](https://github.com/yevgmaksimovvv/FormulaWeave/issues/131) панель обращается к службе через [локальный обработчик](docx.md#фоновая-обработка). Если Worker недоступен при запуске, те же команды выполняются в основном потоке.
 
 ## Решения и условия пересмотра
 

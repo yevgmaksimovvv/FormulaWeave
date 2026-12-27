@@ -92,12 +92,16 @@
 .dw-intro-note .icon {color:var(--good);width:17px}
 .dw-intro p {margin:12px 0 24px;color:var(--muted)}
 .dw-intro button {margin:5px}
+#dw-progress {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;
+  color:var(--accent-strong);background:var(--tint);padding:10px var(--pad);border-radius:10px;margin-bottom:12px}
+#dw-stop {background:white}
 .dw-warning,.dw-error {padding:12px var(--pad);overflow-wrap:anywhere;font-size:14px}
 .dw-warning {color:#7b490d;background:#fff7e7}
 .dw-error {margin-bottom:12px;color:#922d21;background:#ffedeb;border-radius:10px}
 #docx #dw-fold {display:none}
 #docx.dw-dropping .paper {outline:3px dashed var(--accent);outline-offset:-7px}
-#dw-stats {flex-shrink:0}
+#dw-stats {flex-shrink:0;max-width:100%}
+.dw-processor {display:block;font-size:13px}
 .dw-filebar,.dw-title,.dw-buttons {flex-wrap:wrap}
 .dw-buttons {justify-content:flex-end;margin-left:auto}
 #dw-single,#dw-continue,.dw-fragment,#dw-page button {color:var(--accent-strong);background:var(--tint)}

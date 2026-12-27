@@ -89,9 +89,11 @@ async function documentCheck(page,row) {
   await page.locator('#navigation [aria-controls="docx"]').click();
   await find('demo').click();
   await find('document').waitFor();
+  await page.locator('#docx:not([aria-busy=true])').waitFor();
   assert.equal(await find('count').innerText(),'Найдено 4 из 6 формул');
   await find('all').focus();
   await page.keyboard.press('Space');
+  await page.locator('#dw-apply:enabled').waitFor();
   assert.equal(await find('apply').innerText(),'Применить 4 замены');
   for (const kind of ['added','removed']) assert.equal(await page.locator('.dw-row .dw-'+kind).count(),4);
   row.steps.push('preview');

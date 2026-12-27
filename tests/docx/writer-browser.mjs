@@ -340,6 +340,7 @@ async function untouchedDocument(start) {
   await dw('document').waitFor();
   await page.locator('.dw-edit').first().click();
   const source = page.locator('#source');
+  await source.waitFor();
   const before = await source.inputValue();
   const storage = () => page.evaluate(() => JSON.stringify(localStorage));
   const libraryBefore = await storage();

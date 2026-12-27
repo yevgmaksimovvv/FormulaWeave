@@ -18,7 +18,7 @@ export async function saveDocx(name, prepare, validate) {
     });
     const target = await handle.getFile();
     if (target.size || !/\.docx$/i.test(target.name)) throw Error('Выберите новое имя DOCX. Документы с содержимым не заменяются.');
-    const bytes = prepare();
+    const bytes = await prepare();
     if ((await handle.getFile()).size) throw Error('Выбранный файл изменился. Укажите новое имя.');
     validate?.();
     const stream = await handle.createWritable();
@@ -37,7 +37,9 @@ export async function saveDocx(name, prepare, validate) {
       throw Error('Не удалось подтвердить содержимое сохранённого файла.');
     return { verified: true, message: 'Копия сохранена.' };
   }
-  const file = new Blob([prepare()], { type: mime });
+  const bytes = await prepare();
+  validate?.();
+  const file = new Blob([bytes], { type: mime });
   const address = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = address;
