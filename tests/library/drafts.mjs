@@ -25,7 +25,10 @@ async function run(profile, test, deny = false) {
         e.stopImmediatePropagation();
       }, true);
       Object.defineProperty(navigator, 'clipboard', {value:undefined});
-      if (deny) Storage.prototype.setItem = () => {
+      if (deny === 'db') IDBFactory.prototype.open = () => {
+        throw new DOMException('Unavailable', 'SecurityError');
+      };
+      if (deny === true) Storage.prototype.setItem = () => {
         throw new DOMException('Full', 'QuotaExceededError');
       };
     }, deny);
@@ -151,7 +154,7 @@ await freshProfile(async profile => {
   });
 });
 
-await freshProfile(profile => run(profile, async open => {
+for (const deny of [true, 'db']) await freshProfile(profile => run(profile, async open => {
   const p = await open();
   await show(p);
   await p.locator(panel).filter({hasText:/недоступ|не удалось|невозмож|ошиб|не сохран/i}).waitFor();
@@ -161,14 +164,16 @@ await freshProfile(profile => run(profile, async open => {
   const copy = JSON.parse(await p.inputValue('textarea.fw-draft-json'));
   assert.equal(copy.source, inputs[1]);
   assert.deepEqual(await keys(p), []);
-}, true));
+}, deny));
 console.log('Черновики, перезапуск, удаление и отказ хранения OK');
 
 await freshProfile(async profile => {
   const options = {virtual:true, init:installHost};
   await runHost(profile, async ({page, find}) => {
+    await find(panel + '[data-ready=yes]').waitFor();
     await find('#format').selectOption('latex');
     await find('#source').fill('x');
+    await find(panel + ' summary').filter({hasText:'Сохранено локально'}).waitFor();
     await find('#word-insert').click();
     await page.waitForFunction(() => window.testEditor.getDraft().context?.startsWith('word.'));
     await find('#source').fill('y');
@@ -179,10 +184,18 @@ await freshProfile(async profile => {
       !document.querySelector('#word-selection').disabled);
     await show(page);
     const entry = find('.fw-draft-row').filter({hasText:'Word'});
-    await entry.locator('.fw-draft-open').click();
+    // Before and after the insertion belong to separate contexts.
+    // The first save was already committed before the second slot was created.
+    assert.equal(await entry.count(), 2);
+    await entry.first().locator('.fw-draft-open').click();
     await page.waitForFunction(() => document.querySelector('#source').value === 'y');
     assert.equal(await page.evaluate(() => window.testEditor.getDraft().context), null);
-    assert.ok(await find('#word-insert').isDisabled());
+    for (const selector of [null, '#undo', '#redo']) {
+      if (selector) await find(selector).click();
+      assert.ok(await find('#word-insert').isDisabled());
+      assert.ok(await find('#word-target').isHidden());
+    }
+    assert.equal(await find('#source').inputValue(), 'y');
     assert.deepEqual(await page.evaluate(() => window.chrome.webview.calls.map(c => c.action)), ['selection']);
   }, options);
 });
@@ -218,3 +231,27 @@ await freshProfile(async profile => {
   });
 });
 console.log('Stale deletion rejected and new edit isolated OK');
+
+await freshProfile(async profile => {
+  const options = {virtual:true, init:installHost};
+  await runHost(profile, async ({find, click}) => {
+    await find(panel + '[data-ready=yes]').waitFor();
+    await find('#format').selectOption('latex');
+    await find('#source').fill('  x  ');
+    await click('.fw-style-toggle');
+    await click('[data-variant=bold]');
+    await click('[data-color="#245BBC"]');
+    await find(panel + ' summary').filter({hasText:'Сохранено локально'}).waitFor();
+  }, options);
+  await runHost(profile, async ({page, find}) => {
+    await show(page);
+    await find('.fw-draft-open').click();
+    await page.waitForFunction(() => window.testEditor.getAppearance()?.variant === 'bold');
+    const style = await page.evaluate(() => window.testEditor.getAppearance());
+    assert.equal(style.color.toUpperCase(), '#245BBC');
+    assert.equal(style.base.source, '  x  ');
+    assert.equal(style.base.format, 'latex');
+    assert.equal(style.base.context, null);
+  }, options);
+});
+console.log('Draft formatting and original spelling restored OK');

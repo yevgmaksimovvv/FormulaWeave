@@ -174,6 +174,7 @@ export function installRecovery(editor, word) {
     const version = ++generation;
     probing = true;
     box.dataset.ready = 'pending';
+    say('Проверяем хранилище. Ввод пока не сохранён.');
     probe().then(() => {
       if (version !== generation || !toggle.checked) return;
       probing = false;
@@ -181,6 +182,8 @@ export function installRecovery(editor, word) {
       box.dataset.ready = 'yes';
       const last = queued;
       queued = null;
+      const count = records().length;
+      say(count ? 'Доступно ' + count : 'На этом устройстве');
       if (last && last.revision === editor.getDraft().revision) changed(last);
     }).catch(error => {
       if (version !== generation) return;
@@ -202,6 +205,12 @@ export function installRecovery(editor, word) {
     if (box.open) { try { refresh(); } catch (error) { fail(error); } }
     else { list.replaceChildren(); consent = null; manual.hidden = true; manual.value = ''; }
   };
+  window.addEventListener('beforeunload', event => {
+    if (probing && queued?.source) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
   window.addEventListener('storage', event => {
     if (!directoryEvent(event)) return;
     try {
@@ -223,9 +232,8 @@ export function installRecovery(editor, word) {
   editor.onChange(changed);
   try {
     toggle.checked = enabled();
-    const n = records().length;
-    say(n ? 'Доступно ' + n : toggle.checked ? 'На этом устройстве' : 'Выключено');
     if (toggle.checked) checkStorage();
+    else say('Выключено');
     resumeDeletes().catch(() => say('Очистка данных ещё не подтверждена.'));
   } catch (error) { block(error); }
 }
