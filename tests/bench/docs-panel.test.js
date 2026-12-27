@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, webcrypto } from 'node:crypto';
 import test from 'node:test';
 import { createContext, runInContext, runInNewContext } from 'node:vm';
 import { examples } from '../../bench/cases.mjs';
@@ -14,7 +14,7 @@ const wrap = text => '\\(' + text + '\\)';
 
 // Две независимые среды, без доступа к приложению, сети и буферу.
 // Модель документа умеет только читать выделение и индексы двух его предков.
-function open(source, overrides = {}) {
+function open(source, overrides = {}, globals = {}) {
   const state = { file: 'private-file', tab: 'private-tab', row: 1, column: 0,
     before: 'private-prefix ', after: ' private-suffix', source, type: 'TEXT', reads: 0, ...overrides };
   const body = { getType: () => 'BODY_SECTION', getChildIndex: () => state.row };
@@ -63,14 +63,16 @@ function open(source, overrides = {}) {
     readSelection(request) { calls.push(structuredClone(request)); },
   };
   const client = createContext({
-    setTimeout, clearTimeout, google: { script: { run } },
+    setTimeout, clearTimeout, TextEncoder, btoa, crypto: webcrypto, ...globals,
+    google: { script: { run } },
     document: { body: { dataset }, getElementById: id => controls[id] },
     window: { addEventListener: (name, handler) => { events[name] = handler; } },
   });
   runInContext(html.match(/<script>([\s\S]+?)<\/script>/)[1], client);
   function deliver(reply) {
     client.wire = JSON.stringify(reply);
-    run.success(runInContext('JSON.parse(wire)', client));
+    const data = runInContext('JSON.parse(wire)', client);
+    return { data, verification: run.success(data) };
   }
   return { state, html, controls, calls, events, run, deliver, server };
 }
@@ -95,6 +97,8 @@ test('В панель попадает только одна запись. По�
       assert.equal(calls.length, 1);
       const [request] = calls;
       assert.deepEqual(Object.keys(request).sort(), ['action', 'documentId', 'id', 'target', 'version', 'windowId']);
+      const expected = createHash('sha256').update(JSON.stringify([request.windowId, request.target, source])).digest('base64url');
+      assert.equal(html.match(/data-check="([^"]+)"/)?.[1], expected);
       const reply = server.readSelection(request);
       assert.deepEqual(structuredClone(reply.formula), { version: 1, source, format: 'latex', warnings: [] });
       assert.doesNotMatch(JSON.stringify([html, request, reply]), /private-/);
@@ -117,6 +121,66 @@ test('В панель попадает только одна запись. По�
       assert.deepEqual(reopened.tree, draft.tree);
       assert.equal(checkOffice(sample, previewExport(draft, 'omml').text), 'preserved');
     }
+  }
+});
+
+test('Подмена только текста первого ответа блокирует загрузку даже при верном токене', async () => {
+  for (const source of [wrap('y'), 'plain', wrap('x') + wrap('y'), wrap('x'.repeat(4093))]) {
+    const { controls, calls, deliver, server } = open(wrap('x'));
+    const pending = controls.read.onclick();
+    const reply = server.readSelection(calls[0]);
+    deliver({ ...reply, formula: { ...reply.formula, source } });
+    await pending;
+    assert.equal(controls.source.value, '');
+    assert.match(controls.status.textContent, /Проверьте доступ/);
+    deliver(reply);
+    assert.equal(controls.source.value, '');
+  }
+});
+
+test('Без Web Crypto запрос не уходит, ошибка SHA-256 не открывает текст', async () => {
+  for (const crypto of [undefined, { subtle: { digest: async () => { throw Error('private-error'); } } }]) {
+    const { controls, calls, deliver, server } = open(wrap('x'), {}, { crypto });
+    const pending = controls.read.onclick();
+    assert.equal(calls.length, crypto ? 1 : 0);
+    if (crypto) deliver(server.readSelection(calls[0]));
+    await pending;
+    assert.equal(controls.source.value, '');
+    assert.match(controls.status.textContent, /Проверьте доступ/);
+    assert.doesNotMatch(controls.status.textContent, /private-/);
+  }
+});
+
+test('Во время сверки отмена, тайм-аут и повторная доставка исключают поздний показ', async () => {
+  for (const event of ['stop', 'pagehide', 'timeout', 'duplicate', 'failure', 'mutate']) {
+    const gate = Promise.withResolvers();
+    let expire, checks = 0;
+    const crypto = { subtle: { async digest(...args) {
+      checks++;
+      await gate.promise;
+      return webcrypto.subtle.digest(...args);
+    } } };
+    const source = wrap('𝑥+α');
+    const { controls, events, run, calls, deliver, server } = open(source, {}, {
+      crypto, setTimeout(fn, ms) { assert.equal(ms, 15000); expire = fn; }, clearTimeout() {},
+    });
+    const pending = controls.read.onclick();
+    const reply = server.readSelection(calls[0]);
+    const { data, verification } = deliver(reply);
+    assert.equal(checks, 1);
+    assert.equal(controls.source.value, '');
+    if (event === 'stop') controls.stop.onclick();
+    if (event === 'pagehide') events.pagehide();
+    if (event === 'timeout') expire();
+    if (event === 'duplicate') deliver(reply);
+    if (event === 'failure') run.fail(Error());
+    if (event === 'mutate') data.formula.source = wrap('other');
+    gate.resolve();
+    await verification;
+    await pending;
+    assert.equal(checks, 1);
+    assert.equal(controls.source.value, event === 'mutate' ? source : '', event);
+    if (event === 'stop' || event === 'pagehide') assert.match(controls.status.textContent, /отключена/);
   }
 });
 

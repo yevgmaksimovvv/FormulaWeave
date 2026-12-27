@@ -49,6 +49,7 @@ function showProbe_() {
   page.windowId = windowId;
   page.documentId = binding.documentId;
   page.target = binding.target;
+  page.check = fingerprint_([windowId, binding.target, binding.source]);
   DocumentApp.getUi().showSidebar(page.evaluate().setTitle('FormulaWeave'));
 }
 
