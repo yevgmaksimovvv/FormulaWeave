@@ -365,6 +365,13 @@ function providerRecord(provider, tree, target) {
     checkString(text);
     if (!text.trim()) throw Error();
     const warnings = readWarnings(record.warnings,version).map(warning => warning.message);
+    if (version === 1) {
+      // Проверяем запись обработчика в заявленном формате, даже если
+      // исходный черновик готов и обработчик не сообщил о потерях.
+      const checked = makeDraft(text,format);
+      if (!checked.ready) throw Error();
+      warnings.push(...checked.warnings);
+    }
     return {text,format,target:destination,warnings,hint};
   } catch {
     throw Error('Проверьте результат подготовки формулы для копирования.');

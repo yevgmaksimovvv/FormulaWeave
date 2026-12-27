@@ -18,6 +18,16 @@ export interface FormulaMessage extends FormulaSource {
   warnings: readonly FormulaWarning[];
 }
 
+type CopyDestination =
+  | { target: 'word'; format: 'mathml' }
+  | { target: 'docs'; format: 'latex' }
+  | { [F in FormulaFormat]: { target: F; format: F } }[FormulaFormat];
+
+export type CopyMessage = CopyDestination & Pick<FormulaMessage, 'version' | 'warnings'> & {
+  text: string;
+  hint?: string;
+};
+
 // Старый обработчик вправе передать дерево с отдельной текстовой подписью.
 export interface LegacyFormula extends FormulaSource {
   tree?: FormulaNode;

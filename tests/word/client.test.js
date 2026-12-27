@@ -243,6 +243,35 @@ test('ошибка отображения при отправке не прив�
   client.dispose();
 });
 
+test('До отправки Word клиент отличает незаполненные аргументы от пустых ячеек', async t => {
+  const webview = new Channel(), client = createWordClient({ webview, timeoutMs: 200 });
+  t.after(() => client.dispose());
+  const pending = client.selection();
+  webview.select('caret');
+  const { revision } = await pending;
+  const fraction = omml('\\frac{x}{y}');
+  const den = /<m:den>.*?<\/m:den>/;
+  const bad = [
+    fraction.replace(den, ''), fraction.replace(den, '<m:den/>'),
+    fraction.replace(/<m:num>.*?<\/m:num>/, '<m:num/>'),
+    fraction.replace('</m:oMath>', '<m:future/></m:oMath>'),
+    fraction.replace(den, '<m:den><m:future><m:r><m:t>y</m:t></m:r></m:future></m:den>'),
+    omml('x^2').replace(/<m:sup>.*?<\/m:sup>/, '<m:sup/>'),
+    omml('\\sqrt{x}').replace(/<m:e>.*?<\/m:e>/, '<m:e/>'),
+    omml('\\begin{matrix}1&\\frac{x}{y}\\end{matrix}').replace(den, '<m:den/>'),
+    ...['', ' ', '\u00a0', '\u200B\u2060\uFEFF'].map(blank => fraction.replace('>y<', '>' + blank + '<')),
+  ];
+  for (const xml of bad) {
+    await assert.rejects(client.insert({ revision, omml: xml }), /структура/);
+    assert.deepEqual(webview.sent.map(item => item.action), ['selection']);
+  }
+  const matrix = omml('\\begin{matrix}1&\\\\&4\\end{matrix}');
+  const write = client.insert({ revision, omml: matrix });
+  assert.equal(webview.sent.at(-1).action, 'insert');
+  webview.select('equation', { omml: matrix });
+  assert.equal((await write).outcome.receiver.check, 'readback');
+});
+
 test('Версия ответа с текущим id проверяется и после отправки записи', async t => {
   const webview = new Channel(), client = createWordClient({ webview });
   t.after(() => client.dispose());

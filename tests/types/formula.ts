@@ -1,6 +1,6 @@
 import type { EmptyRow } from '../../src/contracts/tree.js';
 import type {
-  FormulaFormat, InputFormat, FormulaMessage, Outcome, Prepared, ResultKind, WordReadback,
+  CopyMessage, FormulaFormat, InputFormat, FormulaMessage, Outcome, Prepared, ResultKind, WordReadback,
 } from '../../src/contracts/formula.js';
 import { copyOutcome, fileOutcome, wordOutcome, wordReadback } from '../../src/core/result.js';
 import { readFormulaMessage } from '../../src/core/records.js';
@@ -12,6 +12,9 @@ const message: FormulaMessage = {
   warnings: [{ code: 'appearance', message: 'Сверьте начертание.' }],
 };
 const format: FormulaFormat = readFormulaMessage(message).format;
+const copy: CopyMessage = { version: 1, target: 'ascii', format: 'ascii', text: 'x/2', warnings: [] };
+// @ts-expect-error Обработчик не может выдать ASCII за OMML.
+const wrongFormat: CopyMessage = { ...copy, target: 'omml' };
 const outputs: Prepared[] = [copyOutcome('docs'), fileOutcome(format), wordOutcome];
 const result: Outcome = wordReadback('exact');
 const unchecked: null = result.receiver.edit;

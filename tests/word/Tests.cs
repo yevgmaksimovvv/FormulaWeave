@@ -199,6 +199,20 @@ namespace FormulaWeave.Tests
             Check(doc.Writes == 0 && word.UndoRecord.Starts == 0, "unknown version modified document");
             Request(editor, new { id = "x", action = "insert", token = token, omml = "<malformed" }, false);
             Check(doc.Writes == 0, "bad XML reached Word");
+            string denominator = "<m:den>" + Run("y−2") + "</m:den>";
+            foreach (string invalid in new[] {
+                Fraction("x").Replace(denominator, "<m:den/>"),
+                Fraction("x").Replace(denominator, "<m:den>" + Run(" ") + "</m:den>"),
+                Fraction("x").Replace(denominator, "<m:den>" + Run("\u200B\u2060\uFEFF") + "</m:den>"),
+                Fraction("x").Replace("</m:oMath>", "<m:future/></m:oMath>"),
+                Wrap("<m:f><m:num/><m:den>" + Run("y") + "</m:den></m:f>"),
+                Wrap("<m:sSup><m:e>" + Run("x") + "</m:e><m:sup/></m:sSup>"),
+                Wrap("<m:m><m:mr><m:e/><m:e><m:f><m:num>" + Run("x") + "</m:num><m:den/></m:f></m:e></m:mr></m:m>")
+            })
+            {
+                Request(editor, new { id = "invalid", action = "insert", token = token, omml = invalid }, false);
+                Check(doc.Writes == 0 && word.UndoRecord.Starts == 0, "invalid expression reached Word");
+            }
             var inserted = Insert(editor, token, true);
             Check((string)inserted["kind"] == "equation" && ((string)inserted["omml"]).Contains("x+1"), "equation feedback");
             Insert(editor, token, false);

@@ -1,4 +1,4 @@
-import { wordMatch } from './verify.js';
+import { checkWordInsert, wordMatch } from './verify.js';
 import { wordReadback } from '../core/result.js';
 import { parseFormula } from '../core/index.js';
 import { isRecord } from '../contracts/input.js';
@@ -209,7 +209,7 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
       throw new Error('Для вставки нужна непустая формула OMML длиной не более 262144 символов.');
     }
     if (state.kind === 'text' && replaceText !== true) throw new Error('Подтвердите замену выделенного текста.');
-    inspectEquation(omml);
+    checkWordInsert(omml);
     return request({ action: 'insert', token, omml, ...(state.kind === 'text' ? { replaceText: true } : {}) });
   }
 

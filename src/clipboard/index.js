@@ -203,9 +203,16 @@ export function copyFormula(event, prepared) {
   try {
     const data = event.clipboardData;
     const version = recordVersion(prepared);
-    if (!data || data.types.length || prepared.format !== copyOutcome(prepared.target).format) return false;
-    readWarnings(prepared.warnings, version);
-    data.setData('text/plain', checkedText(prepared.text));
+    const { format, target, warnings, text } = prepared;
+    if (!data || data.types.length || format !== copyOutcome(target).format) return false;
+    readWarnings(warnings, version);
+    checkedText(text);
+    if (version === 1) {
+      // У прямой записи события нет диалога подтверждения потерь.
+      const parsed = localCore.parseFormula(text, format);
+      if (parsed.warnings.length || parsed.tree.type === 'row' && !parsed.tree.children.length) return false;
+    }
+    data.setData('text/plain', text);
     event.preventDefault();
     return true;
   } catch {

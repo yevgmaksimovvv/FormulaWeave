@@ -99,6 +99,26 @@ namespace FormulaWeave.Word
             Require(index == children.Length);
         }
 
+        // Match the editor's blank runs, including invisible Unicode separators.
+        private static bool Visible(string value)
+        {
+            return value.Any(c => !Char.IsWhiteSpace(c) && c != '\uFEFF' &&
+                !(c >= '\u200B' && c <= '\u200F') && !(c >= '\u2060' && c <= '\u2064'));
+        }
+
+        // A matrix cell may be empty. Docs can place an operand next to its
+        // function or large operator rather than inside the corresponding e.
+        private static readonly HashSet<string> RequiredBodies = Words(
+            "rad sSub sSup sSubSup sPre limLow limUpp eqArr bar acc groupChr phant borderBox");
+
+        private static bool RequiredArgument(XElement element, string key)
+        {
+            if (key == "num" || key == "den" || key == "lim" || key == "fName") return true;
+            if (key == "sub" || key == "sup")
+                return element.Parent.Name != M + "sPre" && element.Parent.Name != M + "nary";
+            return key == "e" && RequiredBodies.Contains(element.Parent.Name.LocalName);
+        }
+
         private static void Validate(XElement element, int depth, ref int remaining)
         {
             Require(depth <= 80 && --remaining >= 0);
@@ -118,6 +138,8 @@ namespace FormulaWeave.Word
             else if (Arguments.Contains(key))
             {
                 Require(attrs.Length == 0 && children.All(Expressions.Contains));
+                if (RequiredArgument(element, key))
+                    Require(element.Elements().Any(child => child.Name != M + "r" || Visible(child.Value)));
             }
             else if (Shapes.ContainsKey(key) || key == "rPr")
             {
@@ -171,7 +193,7 @@ namespace FormulaWeave.Word
             int remaining = 8192;
             Validate(math, 1, ref remaining);
             // A matrix whose cells are still empty is a valid Word structure.
-            Require(math.Descendants(M + "t").Any(t => !String.IsNullOrWhiteSpace(t.Value)) ||
+            Require(math.Descendants(M + "t").Any(t => Visible(t.Value)) ||
                 math.Descendants(M + "m").Any());
             DeclareNamespaces(math);
             var document = new XElement(W + "document", new XAttribute(XNamespace.Xmlns + "w", W.NamespaceName),

@@ -1,6 +1,6 @@
 import { readOMML } from '../core/omml-input.js';
 import { checkString, checkTree } from '../core/tree.js';
-import { children, readXML, strictOffice, strictWord, word } from '../core/xml.js';
+import { children, office, readXML, strictOffice, strictWord, word } from '../core/xml.js';
 
 // Word добавляет описание столбцов при сохранении матрицы. Ядро читает
 // ячейки из строк. Для сверки пропускаем только наблюдавшуюся разметку.
@@ -33,13 +33,38 @@ function checkWarning(warning) {
   throw Error();
 }
 
-function checkedTree(xml) {
+// Пустые m:e матрицы и отдельные аргументы из Docs допустимы.
+// Для обязательной позиции проверяем сам аргумент, а не текст всей формулы.
+const visible = /[^\s\u0085\u200B-\u200F\u2060-\u2064\uFEFF]/u;
+const requiredBody = new Set([
+  'rad', 'sSub', 'sSup', 'sSubSup', 'sPre', 'limLow', 'limUpp',
+  'eqArr', 'bar', 'acc', 'groupChr', 'phant', 'borderBox',
+]);
+
+function requiredArgument(el) {
+  const parent = el.parentNode.localName;
+  switch (el.localName) {
+    case 'num': case 'den': case 'lim': case 'fName': return true;
+    case 'sub': case 'sup': return parent !== 'sPre' && parent !== 'nary';
+    case 'e': return requiredBody.has(parent);
+    default: return false;
+  }
+}
+
+function checkedTree(xml, writing = false) {
   checkString(xml);
   const root = readXML(xml), ns = root.namespaceURI;
+  if (writing && (ns !== office || root.localName !== 'oMath')) throw Error();
   const tree = readOMML(root, checkWarning);
   checkTree(tree, checkWarning);
   const w = ns === strictOffice ? strictWord : word;
+  let hasContent = false;
   for (const el of Array.from(root.getElementsByTagName('*'))) {
+    if (writing && el.namespaceURI === ns) {
+      if (el.localName === 'm' || el.localName === 't' && visible.test(el.textContent)) hasContent = true;
+      if (requiredArgument(el) && !children(el).some(item =>
+        item.localName !== 'r' || visible.test(item.textContent))) throw Error();
+    }
     if (el.namespaceURI !== ns && el.namespaceURI !== w) throw Error();
     if (el.namespaceURI === ns && el.localName === 'mrPr') throw Error();
     if (el.namespaceURI === ns && el.localName === 'mcs' && !validColumns(el, ns)) throw Error();
@@ -47,7 +72,15 @@ function checkedTree(xml) {
     if (el.namespaceURI === ns && el.localName === 'pos' &&
         !['top','bot'].includes(el.getAttributeNS(ns, 'val'))) throw Error();
   }
+  if (writing && !hasContent) throw Error();
   return tree;
+}
+
+export function checkWordInsert(xml) {
+  try { checkedTree(xml, true); }
+  catch {
+    throw Error('Повреждённая или неподдерживаемая структура формулы Office Math. Проверьте обязательные аргументы.');
+  }
 }
 
 // The returned Word markup can contain extra run properties or merge adjacent

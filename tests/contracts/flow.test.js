@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { copyFormula } from '../../src/clipboard/index.js';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
 import { readFormulaMessage } from '../../src/core/records.js';
 import { wordReadback } from '../../src/core/result.js';
@@ -24,6 +25,23 @@ for (const [format, broken] of [
   ['latex', '\\frac{x}'], ['ascii', 'x/'], ['unicodemath', '√('],
   ['omml', serializeFormula(fraction, 'omml').text.replace(/<m:den>.*<\/m:den>/, '')], ['mathml', '<math><mfrac><mi>x</mi></mfrac></math>'],
 ]) {
+  test('Обработчик v1 проверяет запись до копирования в ' + format, () => {
+    const draft = imported(source);
+    const good = serializeFormula(draft.tree, format).text;
+    const record = text => ({ version: 1, format, target: format, text, warnings: [] });
+    const copied = [];
+    const event = {
+      type: 'copy', cancelable: true, preventDefault() { this.defaultPrevented = true; },
+      clipboardData: { types: [], setData: (type, text) => copied.push([type, text]) },
+    };
+    assert.throws(() => prepareCopy(draft, format, () => record(broken)), /подготовки/);
+    assert.equal(copyFormula(event, record(broken)), false);
+    assert.deepEqual(copied, []);
+    assert.equal(prepareCopy(draft, format, () => record(good)).text, good);
+    assert.equal(copyFormula(event, record(good)), true);
+    assert.deepEqual(copied, [['text/plain', good]]);
+  });
+
   test('Сообщение, прежний обработчик и библиотека проверяют ' + format, async () => {
     const message = { ...source, format, source: serializeFormula(fraction, format).text };
     const draft = imported(message);
