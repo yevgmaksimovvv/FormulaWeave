@@ -183,6 +183,8 @@ async function batch() {
   const snapshotTree = await dw('rows').ariaSnapshot();
   assert.match(snapshotTree, /Формула \(1\).*Абзац 3/);
   await snapshot('four-of-six');
+  assert.equal(await page.getByRole('button', { name: 'Сохранить копию DOCX', exact: true })
+    .and(page.locator('#dw-save')).innerText(), 'Сохранить копию DOCX');
   const first = page.locator('.dw-check input').first();
   await first.uncheck();
   await idle(page);

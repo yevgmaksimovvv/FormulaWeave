@@ -16,6 +16,7 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
   const supported = capabilities[host];
   let revision = 0;
   let address = null;
+  let bindingNumber = 0;
   let token = null;
   let pending = null;
   let state = Object.freeze({ status: 'idle', kind: null, revision, message: '' });
@@ -59,10 +60,13 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
     }
     pending = null;
     clearTimeout(current.timer);
+    // Номер привязки в этой панели. Адрес и токен остаются внутри адаптера.
+    if (host === 'word' && (address?.windowId !== reply.address.windowId ||
+        address?.documentId !== reply.address.documentId)) bindingNumber++;
     address = reply.address;
     token = result.kind === 'unsupported' ? null : reply.body.token;
     revision = ++nextRevision;
-    current.resolve(Object.freeze({ ...result, revision }));
+    current.resolve(Object.freeze({ ...result, revision, ...(host === 'word' ? { bindingNumber } : {}) }));
     const status = token ? result.warnings?.length ? 'review' : 'ready' : 'unsupported';
     publish(status, result.kind, result.reason);
   }

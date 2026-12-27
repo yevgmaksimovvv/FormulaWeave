@@ -113,6 +113,7 @@ async function check(browser, width, height, fromCaret = false) {
       assert.equal(await source.inputValue(), 'w');
       assert.match(await notice.innerText(), /проверьте документ/);
       await refresh({ kind: 'caret' });
+    assert.match(await page.locator('#word-target').innerText(), /Вставить 1 формулу у курсора/);
       const operator = 'u\\ast z';
       await source.fill(operator);
       await apply.click();
@@ -121,7 +122,7 @@ async function check(browser, width, height, fromCaret = false) {
       assert.equal(star.omml, math);
       assert.match(await notice.innerText(), /∗ как \*/);
       assert.equal(await source.inputValue(), operator);
-      assert.equal(await apply.innerText(), 'Заменить формулу');
+      assert.equal(await apply.innerText(), 'Применить в Word');
 
       const stacked = String.raw`\sum_{\substack{t\\w}}^m a`;
       await source.fill(stacked);
@@ -155,6 +156,7 @@ async function check(browser, width, height, fromCaret = false) {
       assert.ok(await apply.isDisabled());
       assert.equal(await source.inputValue(), operator);
       await refresh({ kind: 'caret' });
+    assert.match(await page.locator('#word-target').innerText(), /Вставить 1 формулу у курсора/);
       assert.equal(await source.inputValue(), operator);
       assert.ok(await apply.isEnabled());
       assert.deepEqual(errors, []);
@@ -163,9 +165,11 @@ async function check(browser, width, height, fromCaret = false) {
     }
 
     const first = await reply('selection', { kind: 'equation', omml: omml(original) });
+    assert.equal(await page.getByRole('button', { name: 'Применить в Word', exact: true })
+      .and(page.locator('#word-insert')).innerText(), 'Применить в Word');
     assert.deepEqual(Object.keys(first).sort(), ['action', 'id', 'version']);
     assert.equal(await source.inputValue(), original);
-    assert.equal(await apply.innerText(), 'Заменить формулу');
+    assert.equal(await apply.innerText(), 'Применить в Word');
     assert.ok(await apply.isEnabled());
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const violations = await page.evaluate(async () => (await axe.run(document, { preload: false,
@@ -203,7 +207,8 @@ async function check(browser, width, height, fromCaret = false) {
     await apply.click();
     assert.equal(await apply.innerText(), 'Подтвердить замену');
     await source.fill('r');
-    assert.equal(await apply.innerText(), 'Заменить текст');
+    assert.match(await page.locator('#word-target').innerText(), /Заменить текст одной формулой/);
+    assert.equal(await apply.innerText(), 'Применить в Word');
     await apply.click();
     await apply.click();
     const text = await reply('replace', { ok: false, error: 'Документ или выделение изменилось.' });
@@ -214,12 +219,13 @@ async function check(browser, width, height, fromCaret = false) {
     assert.match(await notice.innerText(), /изменилось/);
 
     await refresh({ kind: 'caret' });
-    assert.equal(await apply.innerText(), 'Вставить в Word');
+    assert.match(await page.locator('#word-target').innerText(), /Вставить 1 формулу у курсора/);
+    assert.equal(await apply.innerText(), 'Применить в Word');
     await apply.click();
     const inserted = await reply('insert', { kind: 'equation', omml: omml('r') });
     assert.equal(inserted.omml, omml('r'));
     assert.equal(inserted.replaceText, undefined);
-    assert.equal(await apply.innerText(), 'Заменить формулу');
+    assert.equal(await apply.innerText(), 'Применить в Word');
 
     await read.click();
     await source.fill('s');

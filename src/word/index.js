@@ -3,10 +3,11 @@ import { createWordClient, inspectEquation, wordWebView } from './client.js';
 
 export { createWordClient, wordWebView } from './client.js';
 
+const command = 'Применить в Word';
 const labels = {
-  caret: 'Вставить в Word',
-  equation: 'Заменить формулу',
-  text: 'Заменить текст',
+  caret: 'Вставить 1 формулу у курсора',
+  equation: 'Заменить 1 формулу',
+  text: 'Заменить текст одной формулой',
 };
 
 // Mount after createEditor(). Nothing is added to a portable browser session.
@@ -33,8 +34,15 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     onClick: () => refresh(false),
   });
   const apply = editor.addAction({
-    id: 'word-insert', label: labels.caret, title: labels.caret, primary: true, onClick: insert,
+    id: 'word-insert', label: command, title: command, primary: true, onClick: insert,
   });
+
+  const destination = apply.ownerDocument?.createElement('small');
+  if (destination) {
+    destination.id = 'word-target';
+    apply.after(destination);
+    apply.setAttribute('aria-describedby', destination.id);
+  }
 
   function canWrite(draft) {
     return !busy && target && draft.ready && !draft.error && draft.revision !== target.needsEdit;
@@ -46,9 +54,14 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     read.disabled = busy;
     apply.disabled = !canWrite(draft);
     apply.textContent = approval ? (target.kind === 'caret' ? 'Подтвердить вставку' : 'Подтвердить замену') :
-      (labels[target?.kind] ?? labels.caret);
+      command;
+    const detail = target ? 'Документ Word №' + target.bindingNumber + ' · ' + labels[target.kind] : '';
+    if (destination) {
+      destination.hidden = !target;
+      destination.textContent = detail;
+    }
     apply.title = !target ? 'Сначала получите выделение из Word' :
-      draft.revision === target.needsEdit ? 'После ошибки чтения сначала измените формулу' : apply.textContent;
+      draft.revision === target.needsEdit ? 'После ошибки чтения сначала измените формулу' : detail;
   }
 
   const unsubscribe = editor.onChange(draft => {
@@ -103,7 +116,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       }
 
       const context = 'word.' + result.revision;
-      const link = { kind: result.kind, revision: result.revision, context, warnings: [] };
+      const link = { kind: result.kind, revision: result.revision, bindingNumber: result.bindingNumber, context, warnings: [] };
       if (result.kind === 'equation') {
         if (initial && (before.revision !== 0 || before.source || before.tree || before.context)) {
           editor.notify('Черновик сохранён. Чтобы открыть выбранное уравнение, нажмите «Получить из Word».');
@@ -207,7 +220,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
         editor.notify('Запись принята Word. Чтобы продолжить правку, получите уравнение из Word.', 'warning');
         return;
       }
-      target = { kind: result.kind, revision: result.revision, context, warnings: imported };
+      target = { kind: result.kind, revision: result.revision, bindingNumber: result.bindingNumber, context, warnings: imported };
       const message = current.kind === 'caret' ? 'Уравнение вставлено в Word.' : 'Замена в Word выполнена.';
       const notices = result.normalizedAsterisk ?
         ['Word сохранил математический знак ∗ как *. Исходник в редакторе сохранён.', ...imported] : imported;
@@ -229,6 +242,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     leave?.();
     client.dispose();
     read.remove();
+    destination?.remove();
     apply.remove();
   }
 

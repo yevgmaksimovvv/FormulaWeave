@@ -143,6 +143,9 @@ test('Запоздалый ответ и чужая ревизия не меня
   assert.equal(a.sent.at(-1).windowId, 'w2');
   a.select('equation', { omml: xml, documentId: 'd2', windowId: 'w2' });
   const confirmed = await update;
+  assert.equal(target.bindingNumber, 1);
+  assert.equal(fresh.bindingNumber, 2);
+  assert.equal(confirmed.bindingNumber, fresh.bindingNumber);
   a.reply({ ok: false, error: 'Двойной ответ' });
   assert.equal(client.state.revision, confirmed.revision);
   assert.equal(client.state.status, 'ready');
