@@ -1,0 +1,39 @@
+name: DOCX index comparison
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'experiments/index/**'
+      - '.github/workflows/index.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/index/**'
+      - '.github/workflows/index.yml'
+permissions:
+  contents: read
+jobs:
+  index-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/node
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix bench --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Install the Wasm target for the isolated experiment
+        run: rustup toolchain install 1.89.0 --profile minimal --target wasm32-unknown-unknown --no-self-update
+      - name: Build both versions and verify XML and DOCX parity
+        env:
+          RUSTUP_TOOLCHAIN: '1.89.0'
+        run: |
+          node experiments/index/build.mjs
+          node experiments/index/check.mjs
+      - uses: ./.github/actions/chromium
+      - name: Compare the two workers on synthetic documents
+        run: node experiments/index/compare.mjs
+      - name: Verify that the distribution is unchanged
+        run: npm run check:build
