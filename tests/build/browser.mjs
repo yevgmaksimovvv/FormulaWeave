@@ -58,6 +58,10 @@ async function run(folder, nested, formula) {
     assert.equal(result.value, formula);
     assert.equal(await page.locator('#word-selection, #word-insert, #word-tools').count(), 0);
     assert.ok(await page.locator('#copy').isEnabled());
+    // The presence of a WebView API alone does not identify a Word storage profile.
+    if (folder === site || folder === word) {
+      assert.equal(await page.locator('#library .fw-profile').textContent(), 'Профиль браузера');
+    }
     await page.evaluate(() => document.fonts.ready);
     assert.deepEqual(errors, []);
     return result;
