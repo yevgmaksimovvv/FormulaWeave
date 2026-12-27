@@ -1,0 +1,30 @@
+name: LaTeX reference
+on:
+  pull_request:
+    branches: [main]
+    paths: &paths
+      - '.github/workflows/tex-reference.yml'
+      - 'src/files/**'
+      - 'src/source/**'
+      - 'src/core/source.js'
+      - 'tests/files/**'
+  push:
+    branches: [main]
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/node
+      - name: Prepare pdfLaTeX on the disposable runner
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -q install -y --no-install-recommends texlive-latex-base
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node tests/files/reference.mjs

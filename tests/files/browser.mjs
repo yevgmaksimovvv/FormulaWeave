@@ -40,6 +40,69 @@ async function fit(ui) {
   await ui.page.setViewportSize({width:320,height:720});
 }
 
+const equation = '\uFEFF\\documentclass{article}\r\n\\begin{document}\r\n' +
+  '% Пояснение\r\n\\begin{equation}\r\n  x^2 + x^2  \\label{first} % x^2\r\n' +
+  '\\end{equation}\r\n\\ref{first}\r\n\\end{document}\r\n';
+const corrected = equation.replace('x^2 + x^2','x^2 + x^3');
+
+// A textarea normalizes line endings. Compare the downloaded bytes separately.
+async function checkText(ui, text) {
+  const box = ui.find(content);
+  assert.ok(await box.evaluate(el=>el.readOnly));
+  const visible = value => value.replace(/^\uFEFF/,'').replaceAll('\r\n','\n');
+  assert.equal(visible(await box.inputValue()),visible(text));
+}
+
+async function changeSecond(ui) {
+  const {find,click} = ui;
+  await checkText(ui,equation);
+  assert.equal(await find('.ff-target').inputValue(),'');
+  assert.equal(await find('.ff-target option').count(),3);
+  assert.ok(await find(submit).isDisabled());
+  await find('.ff-target').selectOption('1');
+  await find('.ff-digit').fill('3');
+  await click('.ff-change');
+  await checkText(ui,corrected);
+  assert.equal(await find(submit).innerText(),'Сохранить копию .tex');
+}
+
+async function equationCopy(ui) {
+  const {find,click,page} = ui;
+  await click(trigger);
+  await click(open);
+  await upload(ui,'пример.tex',equation);
+  await fit(ui);
+  await ui.audit('file-equation-320');
+  await changeSecond(ui);
+  await click('.ff-undo');
+  await checkText(ui,equation);
+  assert.ok(await find(submit).isDisabled());
+  await click('.ff-redo');
+  await checkText(ui,corrected);
+  const pending = page.waitForEvent('download');
+  await click(submit);
+  const file = await pending;
+  assert.equal(file.suggestedFilename(),'FormulaWeave-copy.tex');
+  const bytes = await readFile(await file.path());
+  assert.deepEqual(bytes,Buffer.from(corrected));
+  assert.equal(await ui.source(),formula);
+
+  await click(trigger);
+  await click(open);
+  await upload(ui,file.suggestedFilename(),bytes);
+  await checkText(ui,corrected);
+  assert.equal(await find('.ff-target option').count(),3);
+  assert.ok(await find(submit).isDisabled());
+  const blocked = equation.replace('\\ref','\\unknown{a}\\ref');
+  await upload(ui,'макрос.tex',blocked);
+  await checkText(ui,blocked);
+  assert.equal(await find('.ff-change:enabled').count(),0);
+  assert.ok(await find(submit).isDisabled());
+  await click(cancel);
+  assert.equal(await ui.source(),formula);
+  console.log('Reopened .tex copy with one changed byte and preserved reference OK');
+}
+
 async function browser(ui) {
   const {find,click,page,press} = ui;
   // Keep Playwright's interception enabled between requests. A keyboard
@@ -140,6 +203,7 @@ async function browser(ui) {
     assert.equal(await ui.source(),formula);
   }
 
+  await equationCopy(ui);
   await click(trigger);
   await click(open);
   await upload(ui,'одна.tex','a/b');
@@ -273,6 +337,28 @@ async function host(ui) {
     assert.deepEqual(state.options.types[0].accept,{'text/plain':[suffix]});
     assert.equal(await page.evaluate(()=>testEditor.getDraft().context),'test-document');
   }
+
+  await click(trigger);
+  await click(open);
+  await plan({text:equation,name:'пример.tex'});
+  await click(choose);
+  await settled();
+  await changeSecond(ui);
+  for (const options of [{cancel:'save'},{name:'пример.tex'},{occupied:'first'}]) {
+    const id = await plan(options);
+    await click(submit);
+    await settled();
+    const state = await result(id);
+    assert.equal(state.options.suggestedName,'FormulaWeave-copy.tex');
+    assert.equal(state.steps[0],'save');
+    assert.ok(!state.steps.includes('create'));
+    assert.equal(state.output,undefined);
+    await checkText(ui,corrected);
+    assert.equal(await ui.source(),formula);
+  }
+  await click(cancel);
+  await closed();
+  assert.equal(await page.evaluate(()=>testEditor.getDraft().context),'test-document');
 
   await click(trigger);
   await find(format).selectOption('latex');
