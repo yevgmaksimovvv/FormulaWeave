@@ -33,4 +33,4 @@ jobs:
       - run: npx --no-install playwright install chromium --only-shell
       - name: Check candidate bytes, test refusals and compare an offline rebuild
         shell: pwsh
-        run: ./tests/installer/TestFromSource.ps1 -Candidate -CheckPortable -ExpectedRevision $env:GITHUB_SHA
+        run: ./tests/installer/TestFromSource.ps1 -Candidate -CheckPortable -CheckCombined -ExpectedRevision $env:GITHUB_SHA

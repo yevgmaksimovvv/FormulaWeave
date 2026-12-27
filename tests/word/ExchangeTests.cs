@@ -142,7 +142,13 @@ namespace FormulaWeave.Tests
             addin.ToggleDocs(null, true);
             Check(!addin.DocsEnabled(null), "no Word attached");
             string type;
+#if RELEASE_CANDIDATE
+            using (var script = DocsWebView.Open("GET", DocsWebView.Script, out type))
+                Check(DocsWebView.Available && script != null && !script.CanWrite && script.Length > 0 &&
+                    type.StartsWith("text/javascript"), "release script unavailable");
+#else
             Check(!DocsWebView.Available && DocsWebView.Open("GET", DocsWebView.Script, out type) == null, "no module in native build");
+#endif
             using (var stream = DocsWebView.Open("GET", DocsWebView.Entry, out type))
                 Check(stream != null && !stream.CanWrite && type.StartsWith("text/html"), "built-in shell");
             Check(DocsWebView.Open("POST", DocsWebView.Entry, out type) == null &&

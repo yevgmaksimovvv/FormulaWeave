@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-f]{64}\z')] [string] $WordSha256,
     [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-f]{64}\z')] [string] $EditorSha256,
     [ValidatePattern('\A[0-9a-f]{64}\z')] [string] $ExchangeSha256,
-    [switch] $RequireNet48
+    [switch] $RequireNet48,
+    [switch] $ReturnPayload
 )
 
 # Independent reader. No loading of assemblies as code, file extraction,
@@ -153,3 +154,6 @@ foreach ($item in $manifest.portableFiles.GetEnumerator()) {
 Test-Archive ([IO.MemoryStream]::new($embedded['Payload.zip'], $false)) $manifest.files -Installer
 Test-Archive ([IO.File]::OpenRead((Join-Path $root $portable))) $manifest.portableFiles
 Write-Host "EXE $($manifest.files.psbase.Count)/$($manifest.files.psbase.Count), ZIP $webCount/$webCount, $Revision"
+if ($ReturnPayload) {
+    @{ 'FormulaWeave.files' = $embedded['FormulaWeave.files']; 'Payload.zip' = $embedded['Payload.zip'] }
+}
