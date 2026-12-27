@@ -1,0 +1,11 @@
+[
+  ["src/app.js", "src/word/index.js", ["installWord"], 125],
+  ["src/app.js", "src/word-tools/panel.js", ["installWordTools"], 125],
+  ["src/docx/math.js", "src/ui/model.js", ["inspectTree"], 120],
+  ["src/docx/matrix-export.js", "src/ui/model.js", ["inspectTree"], 120],
+  ["src/docx/sample.js", "src/ui/model.js", ["inspectTree"], 120],
+  ["src/files/model.js", "src/ui/model.js", ["makeDraft", "unique"], 120],
+  ["src/ui/model.js", "src/clipboard/arguments.js", ["argumentAdvice"], 120],
+  ["src/ui/session.js", "src/ui/appearance.js", ["appearanceSnapshot", "decorate", "fromField", "retainSingleStyle"], 122],
+  ["src/ui/session.js", "src/ui/model.js", ["emptyDraft", "failedDraft", "formats", "makeDraft", "project", "unique"], 122]
+]
