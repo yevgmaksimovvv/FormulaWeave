@@ -1,3 +1,4 @@
+import { installRecovery } from './ui/recovery.js';
 import { createEditor } from './ui/editor.js';
 import { installClipboard } from './clipboard/index.js';
 import { attachDocx } from './docx/panel.js';
@@ -13,5 +14,6 @@ export function startEditor({ installWord, installWordTools } = {}) {
   installLibrary(editor);
   if (word) installWordTools(editor, word);
   installFormulaFiles(editor);
+  installRecovery(editor, word);
   return editor;
 }

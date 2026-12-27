@@ -126,6 +126,16 @@ export function createSession() {
     });
     record({draft, view:state.view==='auto'?'latex':state.view, saved:state.saved ?? (state.draft.ready?state.draft:null)});
   }
+  // A local recovery is independent even if the source came from Word.
+  // An incomplete draft must remain editable without parsing a host address.
+  function recover({source,format,variant,color}) {
+    requireCommitted();
+    let base;
+    try { base = makeDraft(source,format,{context:null}); }
+    catch (error) { base = failedDraft(source,format,error,null); }
+    const draft = decorate(base,{variant,color});
+    load(draft,draft.appearance && draft.ready ? 'latex' : format);
+  }
   function selectFormat(format) {
     requireCommitted();
     if (format !== 'auto' && !Object.hasOwn(formats,format)) throw Error('Выберите формат ввода.');
@@ -194,7 +204,7 @@ export function createSession() {
     get canUndo() {return can('undo');},
     get canRedo() {return can('redo');},
     beginComposition, endComposition, checkpoint, can, run, select,
-    load, setDraft, setTree, setAppearance, selectFormat, edit, bindDraftContext,
+    load, setDraft, setTree, setAppearance, selectFormat, edit, bindDraftContext, recover,
     getAppearance:()=>appearanceSnapshot(state.draft),
     restore:()=>run('restore'),
     clear:()=>run('clear'),

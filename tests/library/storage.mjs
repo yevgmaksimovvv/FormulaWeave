@@ -37,7 +37,9 @@ const fixture = await build({
     };
   `},
 });
-const init = {content:fixture.outputFiles[0].text};
+// These migration and quota fixtures control the very first IDB write.
+// The autosave path has separate restart and storage denial coverage in drafts.mjs.
+const init = {content:"localStorage.setItem('fw.draft1.off','1');\n" + fixture.outputFiles[0].text};
 const original = {name:'Дробь', format:'latex', source:'  \\frac{x+1}{2}  ', color:'#245BBC', variant:'bold-italic', review:true};
 const backup = await encodeLibrary([original]);
 const second = {...original, name:'Выражение', source:'y+2', variant:'italic'};

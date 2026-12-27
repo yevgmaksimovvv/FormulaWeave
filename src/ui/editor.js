@@ -33,6 +33,7 @@ export function createEditor(mountField=mountMathField) {
   const source=$('source'), format=$('format');
   const canvas=document.querySelector('.canvas'), empty=canvas.querySelector('.empty');
   const listeners=new Set();
+  const bindings=new Set();
   const draftKeys=new WeakMap();
   let description='', hintState='';
   populateOptions(format,{auto:'Авто',...formats});
@@ -57,6 +58,7 @@ export function createEditor(mountField=mountMathField) {
     draftKeys.set(session.current.draft,key);
     // A previous document may still expose a return action for the old link.
     if(expected!==null) notifyListeners();
+    else for(const listener of bindings) listener(context);
     return true;
   }
   function getDraft() {
@@ -332,11 +334,18 @@ export function createEditor(mountField=mountMathField) {
   return Object.freeze({
     getDraft,getDraftKey,setDraft,setTree,setViewFormat,undo,redo,focus,
     bindDraftContext,checkpoint:binding.checkpoint,
+    recover(value) {
+      binding.flush();
+      session.recover(value);
+      update();
+      source.focus();
+    },
     getAppearance:session.getAppearance,
     // Extra warning lines must not scroll the next style button out of reach.
     setAppearance(options) {session.setAppearance(options);update(false);},
     exportFormula:format=>exportDraft(session.current.draft,format),
     onChange(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
+    onBind(fn) {bindings.add(fn);return ()=>bindings.delete(fn);},
     getTarget:transfer.getTarget,setTarget:transfer.setTarget,
     setPasteReader:transfer.setPasteReader,setCopyProvider:transfer.setCopyProvider,
     ...shell,
