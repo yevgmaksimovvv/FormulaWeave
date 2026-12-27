@@ -39,6 +39,9 @@ function arrowKey(event, index, length, columns) {
 export function setupPalette(add) {
   const tabs = [...document.querySelectorAll('.tabs [role=tab]')];
   const palette = document.getElementById('palette');
+  const more = document.getElementById('moreTemplates');
+  const quickCount = 4;
+  let expanded = false;
   const indices = { templates:0, symbols:0, functions:0 };
   let active = 'templates';
 
@@ -53,7 +56,11 @@ export function setupPalette(add) {
     group.setAttribute('role','toolbar');
     group.setAttribute('aria-label',tab.textContent);
     group.className = 'tools';
-    items[active].forEach(([name, glyph, latex], i) => {
+    more.hidden = active !== 'templates';
+    const compact = !more.hidden && !expanded;
+    palette.parentElement.classList.toggle('compact', compact);
+    const visible = compact ? templates.slice(0, quickCount) : items[active];
+    visible.forEach(([name, glyph, latex], i) => {
       const btn=document.createElement('button');
       btn.className='tile';
       btn.title=name;
@@ -103,7 +110,7 @@ export function setupPalette(add) {
       }
       return;
     }
-    const index=arrowKey(event,indices[active],items[active].length,1);
+    const index=arrowKey(event,indices[active],palette.querySelectorAll('button').length,1);
     if(index!=null) focusTile(index);
   });
   tabs.forEach((tab,i)=>{
@@ -120,7 +127,16 @@ export function setupPalette(add) {
       tabs[index].focus();
     });
   });
-  activate(tabs[0]);
+  function showTemplates(all) {
+    expanded = all;
+    if (!all && indices.templates >= quickCount) indices.templates = 0;
+    more.setAttribute('aria-expanded', String(all));
+    more.querySelector('span').textContent = all ? 'Свернуть шаблоны' : `Ещё ${templates.length - quickCount} шаблонов`;
+    activate(tabs[0]);
+    if (all) focusTile(quickCount);
+  }
+  more.addEventListener('click', () => showTemplates(!expanded));
+  showTemplates(false);
   return () => {
     const tab=tabs.find(b=>b.id===active);
     tab.classList.add('hotkey');
