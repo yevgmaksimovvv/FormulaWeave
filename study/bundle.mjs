@@ -22,9 +22,9 @@ export async function buildScripts(root, out, editor) {
 
   // Check every entry point before replacing even one file in a previous kit.
   for (const [name, input] of Object.entries(bundle.metafile.inputs)) {
-    // The tree visitor and input validators are standalone. Only esbuild's
-    // injected stub may appear in their imports, even before tree shaking.
-    if ((name === 'src/clipboard/arguments.js' || name === 'src/contracts/input.js')
+    // Only the standalone input validators may come from outside core and UI.
+    // Even before tree shaking, their only import can be esbuild's injected stub.
+    if (name === 'src/contracts/input.js'
         && input.imports.every(item => item.external && item.path === stub)) continue;
     if (name === 'src/ui/transfer.js' || /^src\/(?!core\/|ui\/)/.test(name)) {
       throw Error('Unexpected study dependency: ' + name);

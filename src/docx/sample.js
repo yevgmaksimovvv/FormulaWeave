@@ -1,5 +1,5 @@
 import { parseFormula, serializeFormula } from '../core/index.js';
-import { inspectTree } from '../ui/model.js';
+import { inspectTree } from '../core/inspection.js';
 import { check, packVerified } from './archive.js';
 import { inventory } from './inventory.js';
 import { CONTENT, MIME, OFFICE, REL, readPackage } from './package.js';

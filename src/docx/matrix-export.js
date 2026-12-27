@@ -1,7 +1,7 @@
 import { parseFormula } from '../core/index.js';
 import { docxOutcome, writerOutcome } from '../core/result.js';
 import { text } from '../core/tree.js';
-import { inspectTree } from '../ui/model.js';
+import { inspectTree } from '../core/inspection.js';
 import { check, sameBytes, unpack } from './archive.js';
 import { formulaDocx } from './sample.js';
 import { decodeXml, isMath, parseXml, serialize, walk } from './xml.js';

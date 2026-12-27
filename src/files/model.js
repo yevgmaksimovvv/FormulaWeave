@@ -1,4 +1,6 @@
-import {makeDraft, unique} from '../ui/model.js';
+import {readInput, reviewInput, unique} from '../core/model.js';
+import {inspectTree} from '../core/inspection.js';
+import {previewRecord} from '../core/preview.js';
 import {serializeFormula} from '../core/index.js';
 import {fileOutcome, mathOutcome} from '../core/result.js';
 import {checkString, limits} from '../core/tree.js';
@@ -132,13 +134,17 @@ export function previewFile({text,extension}, choice) {
     } else throw Error(formatError);
     checkLinear(text, format === 'latex');
   }
-  const draft = makeDraft(text, format);
+  const input = readInput(text, format);
+  if (!input) throw Error('Заполните все обязательные части формулы.');
+  const inspection = inspectTree(input.tree);
+  const draft = reviewInput(input, inspection);
   if (!draft.ready) throw Error(draft.error || 'Заполните все обязательные части формулы.');
   if (draft.warnings.some(w => w.startsWith('Неизвестная команда'))) throw Error(markupError);
   if (draft.warnings.some(w => /^Элемент (MathML|OMML) .*не поддерживается/.test(w))) {
     throw Error('В файле есть неподдерживаемая разметка формулы.');
   }
-  return {format, text, tree:draft.tree, warnings:unique(draft.warnings, draft.previewWarnings, draft.advisory)};
+  const preview = previewRecord(input.tree, inspection, input.slots);
+  return {format, text, tree:input.tree, warnings:unique(draft.warnings, preview.warnings, draft.advisory)};
 }
 
 export function previewExport(draft, format) {

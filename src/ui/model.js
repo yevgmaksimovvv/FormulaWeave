@@ -1,224 +1,21 @@
 import { isFormat, readWarnings, recordVersion } from '../contracts/input.js';
-import { importWarningText } from '../core/records.js';
-import { mathLiveDraftSource, parseFormula, serializeFormula } from '../core/index.js';
-import { inspectTree } from '../core/inspection.js';
-import { blank, checkString, checkTree } from '../core/tree.js';
+import { serializeFormula } from '../core/index.js';
+import { checkString } from '../core/tree.js';
+import { argumentAdvice } from '../core/arguments.js';
+import { readInput, reviewInput, unique } from '../core/model.js';
 import { copyOutcome } from '../core/result.js';
 import { copyHints, docsWarnings, wordWarnings } from '../core/result-messages.js';
-import { argumentAdvice } from '../clipboard/arguments.js';
 
-// Одна строка может занимать весь лимит ячеек визуального редактора.
-export const maxVisualMatrixCells = 256;
+// Совместимый вход для редактора и сеанса.
+export { inspectTree } from '../core/inspection.js';
+export { maxVisualMatrixCells } from '../core/preview.js';
+export { editableText, emptyDraft, failedDraft, makeDraft, matchesVisualMatrices, matrixCursorShift } from './field-preview.js';
+export { unique };
 
 export const formats = Object.freeze({
   latex:'LaTeX', unicodemath:'UnicodeMath', mathml:'MathML', omml:'OMML', ascii:'ASCII',
 });
 export const targets = Object.freeze({ word:'Word', docs:'Google Docs', ...formats });
-export const unique = (...groups) => [...new Set(groups.flat().filter(Boolean))];
-
-const dangerousTex = /\\(?:href|url|html\w*|css\w*|class|style|id|include\w*|input|openin|openout|read|write|special|require|usepackage|documentclass|(?:re)?new\w*|provide\w*|(?:e|g|x)?def|let|futurelet|csname|expandafter|catcode|directlua|loop|verb|unicode|tooltip|bbox|enclose)(?![a-zA-Z])/i;
-const unsafeMarkup = /<\s*\/?\s*(?:[\w.-]+:)?(?:script|img|mglyph|image|svg|html|iframe|object|embed|style|link|video|audio|canvas)\b/i;
-function checkInput(source) {
-  checkString(source);
-  if (unsafeMarkup.test(source) || dangerousTex.test(source)) {
-    throw new Error('Вставьте математическую запись без ссылок, изображений и исполняемых команд.');
-  }
-}
-
-export { inspectTree };
-
-export function emptyDraft(context = null) {
-  return {
-    source:'', format:'auto', tree:null, ready:false, kind:'empty', error:'', context,
-    slots:0, warnings:[], preview:'', previewWarnings:[], selection:null,
-  };
-}
-
-export function failedDraft(source, format, error, context) {
-  return { ...emptyDraft(context), source, format, kind:'invalid', error:error.message };
-}
-
-// Reconstruct editable holes after Undo via the model, never by replaying the
-// input string. Pick a marker absent from the model's own serialization.
-function restoreSlots(tree, tex) {
-  let index = 0xe000;
-  while (index <= 0xf8ff && tex.includes(String.fromCharCode(index))) index++;
-  if (index > 0xf8ff) return tex;
-  const marker = String.fromCharCode(index);
-  const decorated = JSON.parse(JSON.stringify(tree, (key, node) =>
-    node?.type === 'row' && !node.children.length ?
-      {type:'symbol', value:marker, kind:'identifier'} : node));
-  return serializeFormula(decorated, 'mathlive').text.replaceAll(marker, '\\placeholder{}');
-}
-
-const countSlots = text => (text.match(/\\placeholder(?:\[[^\]]*\])?\s*\{/g) || []).length;
-
-function matrixRestriction({cells,matrices},slots) {
-  if(cells>maxVisualMatrixCells) return `Для визуального ввода доступно до ${maxVisualMatrixCells} ячеек на формулу. Правьте запись в строке ввода.`;
-  for(const {rows} of matrices) {
-    if(rows.some(line=>line.length!==rows[0].length))
-      return 'Выровняйте строки в поле «Быстрый ввод», чтобы на холсте не появились лишние ячейки.';
-    if(!slots && rows[0].length===1 && blank(rows.at(-1)[0]))
-      return 'Визуальное поле может пропустить последнюю пустую строку матрицы. Правьте запись в строке ввода.';
-  }
-  return '';
-}
-
-function previewFor(tree, inspection, slots) {
-  const restriction=matrixRestriction(inspection,slots);
-  if (restriction) return {text:null,warnings:[restriction]};
-  if (inspection.count > 2400) return {
-    text:null, warnings:['Крупная формула доступна в строке ввода и в описании структуры.'],
-  };
-  try {
-    const view = serializeFormula(tree, 'mathlive');
-    if (view.text.length > 12000 || dangerousTex.test(view.text)) throw Error();
-    if (slots) view.text = restoreSlots(tree, view.text);
-    return view;
-  } catch {
-    return {text:null, warnings:['Для этой записи визуальный ввод недоступен. Используйте строку ввода.']};
-  }
-}
-
-// An invisible \mleft. ... \mright. pair keeps a template slot distinct
-// from its neighbours while typing. The core normalizes both \left and
-// \mleft to a fence. Keep a separate view for restoring the cursor on Undo.
-function templateGroups(parsed, slots) {
-  let promoted = false;
-  const display = structuredClone(parsed.tree);
-  // Only templates use the mleft spelling. Existing one-sided delimiters and
-  // deliberately invisible groups in the user's expression must survive.
-  const openings = parsed.source.match(/\\m?left\./g) ?? [];
-  const tokens = [];
-  let opening = 0;
-  function visit(value) {
-    if (!value || typeof value !== 'object') return value;
-    if (Array.isArray(value)) return value.map(visit);
-    const pos = tokens.length;
-    const open = value.type==='fence' && !value.left;
-    const close = value.type==='fence' && !value.right;
-    const template = open && openings[opening++]==='\\mleft.' && close;
-    if (open) tokens.push(template);
-    const result = {};
-    for (const [key,child] of Object.entries(value)) result[key]=visit(child);
-    if (close) tokens.push(template);
-    if (!template) return result;
-    const body = result.body;
-    const grouped = body.type==='row' && body.children.length>1 ||
-      ['script','nary','function'].includes(body.type) ||
-      body.type==='symbol' && (body.kind==='operator' || [...body.value].length>1);
-    if (!grouped) return body;
-    tokens.pop();
-    tokens.splice(pos,1);
-    value.left = result.left = '(';
-    value.right = result.right = ')';
-    promoted = true;
-    return result;
-  }
-  const tree = visit(display);
-  // Serialize only trusted model nodes, including when a group becomes visible.
-  const view = previewFor(display,inspectTree(display),slots);
-  let cursor=0;
-  const preview = view.text?.replace(/\\(left|right)\./g,(command,side)=>
-    tokens[cursor++]?'\\m'+side+'.':command) ?? null;
-  return {tree,preview,promoted};
-}
-
-export function makeDraft(source, format = 'auto', options = {}, visual = false) {
-  const version = recordVersion(options);
-  const { context = null, tree:provided } = options;
-  const warnings = readWarnings(options.warnings === undefined ? [] : options.warnings, version)
-    .map(warning => version === 1 ? importWarningText(warning) : warning.message);
-  if (version === 1 && (provided !== undefined || context !== null)) throw Error('Проверьте данные формулы.');
-  checkString(source);
-  if (format!=='auto' && format!=='mathlive' && !isFormat(format)) throw Error('Выберите формат ввода.');
-  if (context !== null && typeof context !== 'string') throw Error('Неверная привязка формулы.');
-  if (provided !== undefined && !provided) throw Error('Проверьте дерево формулы.');
-  if (!source.trim() && !provided) return {...emptyDraft(context),source,format};
-  if (!provided) checkInput(source);
-  const extra = [];
-  if (provided) checkTree(provided, w => extra.push(w));
-  const parsed = provided
-    ? { tree:structuredClone(provided), source, format, warnings:extra }
-    : parseFormula(source, format);
-  const slots = !provided && ['latex','mathlive'].includes(parsed.format) ? countSlots(source) : 0;
-  const group = visual && source.includes('\\mleft.') ? templateGroups(parsed,slots) : null;
-  const tree = group?.tree ?? parsed.tree;
-  const inspection = inspectTree(tree,!!provided);
-  if (!visual && inspection.emptyLastLine &&
-      (parsed.format==='mathlive' || provided && ['auto','latex'].includes(parsed.format))) {
-    source=mathLiveDraftSource(source,tree);
-  }
-  // Show ordinary LaTeX for one-sided matrices, omitted script braces,
-  // final empty rows and field-only signs such as \degree and \doubleprime.
-  const explicitCases = source.includes('\\left\\{') &&
-    inspection.matrices.some(({left,right})=>left==='{' && right==='');
-  if (visual && (group || inspection.emptyLastLine || explicitCases || !slots && (inspection.fieldSign || /[\^_]/.test(source)))) {
-    const canonical=serializeFormula(tree,'latex');
-    source=slots?restoreSlots(tree,canonical.text):canonical.text;
-    if (!slots) extra.push(...canonical.warnings);
-  }
-  const preview = visual && !matrixRestriction(inspection,slots)
-    ? {text:group?.preview,warnings:[]} : previewFor(tree,inspection,slots);
-  const detached = provided && argumentAdvice(tree, true)?.advisory;
-  const provenance = unique(warnings,parsed.warnings,extra,
-    inspection.separateBody && (detached || 'Аргумент записан отдельно от оператора. Проверьте границы выражения после переноса.'));
-  const notices = unique(provenance,
-    inspection.emptyCell && !slots && 'В матрице есть пустые ячейки.');
-  const incomplete = inspection.missing.length > slots;
-  const kind = incomplete ? 'incomplete' : slots ? 'slots' :
-    notices.length || preview.warnings.length ? 'notice' : 'ready';
-  return {
-    source, format:parsed.format==='mathlive'?'latex':parsed.format, tree, context,
-    ready:kind==='ready' || kind==='notice', kind,
-    error:incomplete ? unique(inspection.missing).join(' ') : slots?'Заполните пустые поля формулы.':'',
-    slots:Math.max(slots, inspection.missing.length), matrices:inspection.matrices,
-    // A typing hint is local to this tree. It is not a conversion loss.
-    advisory:unique(inspection.advisory, !inspection.separateBody && detached).join('\n'),
-    detachedAdvice:!!detached,
-    warnings:notices, provenance, preview:preview.text, previewWarnings:preview.warnings, kinds:inspection.kinds,
-    promoted:!!group?.promoted,
-  };
-}
-
-// MathLive может вернуть в value исходную запись, даже если на холсте
-// появились другие строки. Сверяем развёрнутую запись фактического поля.
-export function matchesVisualMatrices(draft, expanded) {
-  if (!draft.matrices?.length) return true;
-  function same(a,b) {
-    if(a===b || a==null && b==null) return true;
-    if(!a || !b || typeof a!=='object' || typeof b!=='object') return false;
-    if(Array.isArray(b)) return Array.isArray(a) && a.length===b.length && b.every((v,i)=>same(a[i],v));
-    return Object.keys(b).every(key=>same(a[key],b[key]));
-  }
-  try {
-    if(countSlots(expanded)!==countSlots(draft.source)) return false;
-    const actual=parseFormula(expanded,'mathlive').tree;
-    return same(draft.matrices, inspectTree(actual).matrices);
-  } catch {
-    return false;
-  }
-}
-
-// При добавлении третьего столбца внешний разделитель становится отдельной
-// парой границ MathLive. Позиции внутри неё смещаются на одну в обе стороны.
-export function matrixCursorShift(before, after) {
-  if (!before.matrices?.length || before.matrices.length !== after.matrices?.length) return 0;
-  for (const [i, old] of before.matrices.entries()) {
-    const next = after.matrices[i];
-    if (old.left !== '{' || old.right !== '' || old.left !== next.left || old.right !== next.right ||
-        old.rows.length !== next.rows.length) continue;
-    const start = old.rows[0].length, end = next.rows[0].length;
-    if (start === 2 && end === 3) return 1;
-    if (start === 3 && end === 2) return -1;
-  }
-  return 0;
-}
-
-export function editableText(draft) {
-  if (draft.preview!==undefined) return draft.preview;
-  return previewFor(draft.tree,inspectTree(draft.tree),draft.slots).text;
-}
 
 export function project(draft, viewFormat) {
   if (viewFormat === 'auto' || draft.format === viewFormat || !draft.tree) {
@@ -264,7 +61,9 @@ function providerRecord(provider, tree, target) {
     if (version === 1) {
       // Проверяем запись обработчика в заявленном формате, даже если
       // исходный черновик готов и обработчик не сообщил о потерях.
-      const checked = makeDraft(text,format);
+      const input = readInput(text, format);
+      if (!input) throw Error();
+      const checked = reviewInput(input);
       if (!checked.ready) throw Error();
       warnings.push(...checked.warnings);
     }
