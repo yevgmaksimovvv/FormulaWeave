@@ -116,6 +116,38 @@ test('неизвестные фрагменты, метки и неполные 
   }
 });
 
+test('определения, неизвестные аргументы и окружения не дают адресов для правки', () => {
+  for (const fragment of [
+    '\\newcommand{\\foo}[1]{x^2}',
+    '\\unknown{a}[x^2]{z^2}',
+    '\\unknown{a}% комментарий\r\n [b]{\\frac{x^2}{y^2}}',
+    '\\begin{verbatim}\r\nx^2\r\n\\end{verbatim}',
+    '\\begin{custom}x^2+\\begin{equation}z^2\\end{equation}\\end{custom}',
+  ]) {
+    const source = '\\label{first}𝑥^2+' + fragment;
+    const parsed = parseFormula(source, 'latex');
+    const snapshot = parseLatexSource(source);
+    assert.deepEqual(snapshot.tree, parsed.tree);
+    assert.deepEqual(snapshot.warnings, parsed.warnings);
+    const scripts = [];
+    function collect(node) {
+      if (!node || typeof node !== 'object') return;
+      if (node.type === 'script') scripts.push(node);
+      Object.values(node).forEach(collect);
+    }
+    collect(snapshot.tree);
+    const [valid, ...hidden] = scripts;
+    assert.ok(hidden.length > 0, fragment);
+    for (const unit of ['utf8', 'utf16']) {
+      for (const node of hidden) assert.equal(snapshot.rangeOf(node.sup, unit), null, fragment);
+      const target = snapshot.rangeOf(valid.sup, unit);
+      const edit = snapshot.replaceExponent(target, '2', '3');
+      assert.equal(edit.snapshot.source, '\\label{first}𝑥^3+' + fragment);
+      assert.equal(edit.undo(edit.snapshot).snapshot.source, source);
+    }
+  }
+});
+
 test('после превышения предела исходная запись остаётся доступна для правки', () => {
   const source = '\\begin{equation}x^2\\label{first}\\end{equation}'.padEnd(limits.source);
   const current = parseLatexSource(source);

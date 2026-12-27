@@ -117,23 +117,21 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
   const shift = trace ? cleaned.length - cleaned.trimStart().length : 0;
   const original = p => offsets ? offsets[shift + p] : shift + p;
   let opaqueEnd = 0;
-  // Не связываем узлы из аргументов неизвестной команды. Если явных
-  // групп нет, граница аргументов неизвестна до конца записи.
-  function skipOpaque() {
+  // После первой группы могут идти необязательные аргументы и тело
+  // определения. Без сигнатуры команды границу угадывать нельзя.
+  function skipOpaque(name) {
     if (!trace || token(-1).start < opaqueEnd) return;
     let j = i;
-    if (input[tokens[j]?.start] !== '{') {
+    if (name !== 'label' || input[tokens[j]?.start] !== '{') {
       opaqueEnd = input.length;
       return;
     }
-    while (input[tokens[j]?.start] === '{') {
-      let level = 0;
-      do {
-        const c = input[tokens[j++].start];
-        if (c === '{') level++;
-        if (c === '}') level--;
-      } while (level && j < tokens.length);
-    }
+    let level = 0;
+    do {
+      const c = input[tokens[j++].start];
+      if (c === '{') level++;
+      if (c === '}') level--;
+    } while (level && j < tokens.length);
     opaqueEnd = tokens[j - 1].end;
   }
   const starts = trace && new WeakMap();
@@ -243,7 +241,10 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
     return left || right ? fence(left, body, right) : body;
   }
   function environment() {
-    const name = rawGroup().trim();
+    const raw = rawGroup();
+    const name = raw.trim();
+    // Разбор как таблицы не подтверждает, что содержимое математическое.
+    if (trace && !environments.has(raw) && raw !== 'equation') opaqueEnd = input.length;
     if (!environments.has(name)) warn(`Окружение «${name.slice(0, 40)}» прочитано как таблица. Проверьте разметку.`);
     if (name === 'array') {
       rawGroup();
@@ -451,7 +452,7 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
         error('Неожиданный конец группы.');
         break;
       default:
-        skipOpaque();
+        skipOpaque(name);
         warn(`Неизвестная команда «\\${name.slice(0, 40)}» сохранена как текст.`);
         return text('\\' + name);
     }
