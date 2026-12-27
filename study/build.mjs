@@ -45,7 +45,10 @@ const [bundle] = await Promise.all([
 ]);
 
 // Fail the isolated build if a future app entry point pulls in additional panels.
-for (const name of Object.keys(bundle.metafile.inputs)) {
+for (const [name, input] of Object.entries(bundle.metafile.inputs)) {
+  // The editor model uses this standalone tree visitor for warning text.
+  // No clipboard adapter or imports from the visitor are allowed.
+  if (name === 'src/clipboard/arguments.js' && input.imports.length === 0) continue;
   if (name === 'src/ui/transfer.js' || /^src\/(?!core\/|ui\/)/.test(name)) {
     throw Error('Unexpected study dependency: ' + name);
   }
