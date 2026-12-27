@@ -24,4 +24,10 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
       - uses: ./.github/actions/chromium
-      - run: node tests/docs/example.mjs --emit-example
+      - run: node tests/docs/example.mjs
+      - run: node tests/docs/readme.mjs
+      - name: Check anonymous GitHub rendering without credentials
+        if: github.repository == 'yevgmaksimovvv/FormulaWeave' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          README_REVISION: ${{ github.event.pull_request.head.sha || 'main' }}
+        run: node tests/docs/readme.mjs --public

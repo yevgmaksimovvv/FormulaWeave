@@ -27,8 +27,4 @@ await freshProfile(profile => run(profile, async ui => {
   await mkdir('test-results',{recursive:true});
   await writeFile('test-results/editor.png',png);
   console.log('README example OK, PNG bytes',png.length);
-  if (process.argv.includes('--emit-example')) {
-    const data = png.toString('base64');
-    for (let at=0; at<data.length; at+=2048) console.log('FWEXAMPLE',at,data.slice(at,at+2048));
-  }
 }));
