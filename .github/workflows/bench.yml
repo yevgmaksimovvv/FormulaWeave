@@ -26,3 +26,5 @@ jobs:
       - run: npx --no-install playwright install --with-deps chromium --only-shell
       - name: Check all input and copy paths without timing thresholds
         run: node bench/web.mjs --runs 1 --out bench/.local/web.json
+      - name: Check baseline integrity and measurement protocol
+        run: node bench/baseline.mjs --runs 1 --out bench/.local/baseline.json
