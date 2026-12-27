@@ -1,6 +1,7 @@
 import { mathLiveDraftSource, parseFormula, serializeFormula } from '../core/index.js';
 import { checkString, checkTree } from '../core/tree.js';
 import { copyOutcome } from '../core/result.js';
+import { copyHints, docsWarnings, wordWarnings } from '../core/result-messages.js';
 import { argumentAdvice } from '../clipboard/arguments.js';
 
 // Одна строка может занимать весь лимит ячеек визуального редактора.
@@ -341,21 +342,47 @@ function copyText(text,target) {
   return text;
 }
 
+// Один путь для любого обработчика. В диалог попадают только известные
+// предупреждения маршрута и те, которые воспроизводит местный сериализатор.
+const routeMessages = {
+  docs:new Set(Object.values(docsWarnings)), word:new Set(Object.values(wordWarnings)),
+};
+const reviewCopy = 'Обработчик копирования сообщил о возможных потерях. Сверьте запись с исходником.';
+
+function providerRecord(provider, tree, target) {
+  try {
+    const record = provider(structuredClone(tree),target);
+    if (record==null) return null;
+    const {text, format, warnings, hint, target:destination} = record;
+    if (!Array.isArray(warnings)) throw Error();
+    return {text,format,target:destination,warnings:[...warnings],hint};
+  } catch {
+    throw Error('Проверьте результат подготовки формулы для копирования.');
+  }
+}
+
 export function prepareCopy(draft, target, provider) {
   if (!draft.ready) throw Error(draft.error || 'Сначала введите формулу.');
   if (typeof target!=='string' || !Object.hasOwn(targets,target)) throw Error('Выберите цель копирования.');
   const outcome = copyOutcome(target);
   const {format} = outcome;
-  const supplied = provider?.(structuredClone(draft.tree),target);
+  const supplied = provider && providerRecord(provider,draft.tree,target);
   if (supplied != null) {
     if (typeof supplied.text !== 'string' || !supplied.text || supplied.target !== target ||
         (supplied.format!==undefined && supplied.format!==format) ||
         !Array.isArray(supplied.warnings) || supplied.warnings.some(w=>typeof w!=='string')) {
       throw Error('Проверьте результат подготовки формулы для копирования.');
     }
-    // Провайдер готовит запись. Он не подтверждает вставку в документ.
-    return {target,format,outcome,text:copyText(supplied.text,target),warnings:unique(draft.warnings,supplied.warnings),
-      ...(supplied.hint ? {hint:supplied.hint} : {}), ...(supplied.advisory ? {advisory:supplied.advisory} : {})};
+    let local;
+    const checked = supplied.warnings.map(message=>{
+      if (routeMessages[target]?.has(message) || draft.warnings.includes(message)) return message;
+      local ??= serializeFormula(draft.tree,format).warnings;
+      return local.includes(message) ? message : reviewCopy;
+    });
+    const advice = target==='docs' && argumentAdvice(draft.tree);
+    const hint = supplied.hint===copyHints[target] ? copyHints[target] : 'Проверьте вставку.';
+    return {target,format,outcome,text:copyText(supplied.text,target),warnings:unique(draft.warnings,checked),
+      ...(advice || (supplied.hint ? {hint} : null))};
   }
   const {text,warnings} = serializeFormula(draft.tree,format);
   const {kinds} = draft;

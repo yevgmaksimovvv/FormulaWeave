@@ -12,33 +12,11 @@ const storedTarget = () => {
   return 'word';
 };
 
-// Произвольный текст расширения не должен попасть в сообщение об успехе,
-// диалог подтверждения или сообщение об ошибке. Сохраняем требование проверки.
-function externalCopy(fn) {
-  return (tree,target)=>{
-    try {
-      const result=fn(tree,target);
-      if(result==null) return null;
-      const {text,format,warnings,hint}=result;
-      if(!Array.isArray(warnings) || warnings.some(w=>typeof w!=='string')) throw Error();
-      return {text,format,target:result.target,
-        warnings:warnings.length?['Обработчик копирования сообщил о возможных потерях. Сверьте запись с исходником.']:[],
-        ...(hint ? {hint:'Проверьте вставку.'} : {})};
-    } catch {
-      throw Error('Обработчик не смог подготовить формулу для копирования.');
-    }
-  };
-}
-
-export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual,readSelection,onPanelChange,installClipboard}) {
+export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual,readSelection,onPanelChange}) {
   const selector=document.getElementById('target');
   const copyButton=document.getElementById('copy');
   const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
   let provider=null, reader=null, operation=0;
-  installClipboard?.({
-    setCopyProvider(fn) {provider=fn;},
-    setPasteReader(fn) {reader=fn;},
-  });
   let destination=storedTarget();
   selector.value=destination;
   onPanelChange?.(()=>{operation++;});
@@ -180,6 +158,6 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     copy, forCopy,
     getTarget:()=>selector.value, setTarget,
     setPasteReader(fn) {reader=fn;},
-    setCopyProvider(fn) {provider=fn==null?null:externalCopy(fn); refresh();},
+    setCopyProvider(fn) {provider=fn; refresh();},
   };
 }

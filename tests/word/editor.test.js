@@ -398,6 +398,39 @@ test('Только сверка уравнения по текущему зап�
   controller.dispose();
 });
 
+test('Текст отказа и пропущенный при разборе элемент не подтверждают вставку в Word', async t => {
+  const { editor, controller, webview, apply, read } = open();
+  t.after(() => controller.dispose());
+  const claim = 'Уравнение вставлено в Word.';
+  webview.select('unsupported', { reason: claim });
+  await controller.ready;
+  assert.doesNotMatch(editor.notices.at(-1).message, /вставлено/);
+  editor.edit('\\sum_{k=1}^{8}k');
+  const draft = editor.getDraft();
+  const xml = omml(draft.source);
+  const busy = 'Word уже записывает другое действие. Дождитесь его завершения.';
+  for (const response of [
+    { ok: false, error: claim }, { ok: false, error: busy + ' ' + claim },
+    { ok: true, token: 'new', kind: 'equation',
+      omml: xml.replace('</m:nary>', '<m:r><m:t>9</m:t></m:r></m:nary>') },
+    { ok: false, error: busy },
+  ]) {
+    const request = read.click();
+    webview.select('caret');
+    await request;
+    const pending = apply.click();
+    webview.reply(response);
+    await pending;
+    const notice = editor.notices.at(-1);
+    assert.equal(notice.kind, 'error');
+    assert.doesNotMatch(notice.message, /вставлено/);
+    if (response.error === busy) assert.equal(notice.message, busy);
+    else assert.match(notice.message, /Не удалось подтвердить вставку/);
+    assert.deepEqual(editor.getDraft(), draft);
+    assert.ok(apply.disabled);
+  }
+});
+
 test('отказ и устаревшие ответы не дают повторно записать старую цель', async () => {
   const { editor, controller, webview, apply } = open();
   webview.select('unsupported', { reason: 'Граница уравнения.' });

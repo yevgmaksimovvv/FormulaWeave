@@ -24,7 +24,7 @@ const placeholders = {
   mathml:'<math><mi>x</mi></math>', omml:'Вставьте XML уравнения Office Math',
 };
 
-export function createEditor({installClipboard} = {}) {
+export function createEditor() {
   for (const element of document.querySelectorAll('[data-icon]')) {
     element.outerHTML=element.dataset.icon==='mark'?mark:icon(element.dataset.icon);
   }
@@ -379,7 +379,7 @@ export function createEditor({installClipboard} = {}) {
   const undo=()=>travel(session.undo), redo=()=>travel(session.redo);
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description);
   const transfer=attachTransfer({
-    field,session,dialogs,installClipboard,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,syncVisual,
+    field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,syncVisual,
     readSelection:()=>readFieldText(field,fieldText,field.selection),
     load:item=>{session.load(item);update();focus();},
   });
