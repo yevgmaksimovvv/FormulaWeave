@@ -118,6 +118,19 @@ namespace FormulaWeave.Word
             var restored = send(refresh());
             Assert((bool)send(write(restored))["ok"] &&
                 probe.Writes == 1, "Явное выделение после активации.");
+            changed.ActiveDocument.Name = "Case.docx";
+            originalDoc.Name = "Case.docx";
+            var fromA = send(refresh());
+            var captionA = session.Caption;
+            first.ActiveDocument = originalDoc;
+            first.ActiveWindow = home;
+            Assert(!(bool)send(write(fromA))["ok"] && probe.Writes == 1, "Не писать при смене одноимённого окна.");
+            var rebound = send(refresh());
+            Assert((bool)rebound["ok"] && session.Caption != captionA &&
+                session.Caption.EndsWith(" · Case.docx"), "Идентификация нового окна с тем же именем.");
+            Assert(!(bool)send(write(fromA))["ok"] && probe.Writes == 1, "Повторная привязка не оживляет старую цель.");
+            var fromB = send(refresh());
+            Assert((bool)send(write(fromB))["ok"] && probe.Writes == 2, "Одна запись по новой цели.");
             session.Dispose();
         }
 
