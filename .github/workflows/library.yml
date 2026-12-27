@@ -13,9 +13,11 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
       - run: npm run test:library
       - run: npx --no-install playwright install --with-deps chromium --only-shell
+      - run: npm run test:storage
       - run: npm run test:library:ui

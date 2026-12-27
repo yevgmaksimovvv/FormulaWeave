@@ -1,55 +1,25 @@
 import {decodeLibrary, encodeLibrary} from './catalog.js';
+import {Conflict, InvalidRecord} from '../storage/database.js';
+import {templateStorage} from '../storage/templates.js';
+export {Conflict} from '../storage/database.js';
 
-const key = 'catalog';
-const conflict = 'В другом окне библиотека изменилась. Обновите список и повторите действие.';
-const temporary = 'Хранилище недоступно. Изменения останутся только в этом окне до закрытия. Сохраните копию JSON.';
+const temporary = 'Изменения останутся только в этом окне до закрытия. Сохраните копию JSON.';
+const damaged = 'Не удалось прочитать библиотеку из профиля. Она осталась без изменений. ' + temporary;
 
-export class Conflict extends Error {
-  constructor() { super(conflict); }
+function unavailable(error) {
+  if (error instanceof InvalidRecord) return damaged;
+  if (error?.name === 'VersionError') return 'Эта версия хранилища профиля не поддерживается. ' + temporary;
+  if (error?.name === 'QuotaExceededError') return 'В профиле недостаточно места. ' + temporary;
+  return 'Хранилище недоступно. ' + temporary;
 }
 
-function openProfile() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('formulaweave.library', 1);
-    let expired = false;
-    request.onupgradeneeded = () => request.result.createObjectStore('library');
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => {
-      expired = true;
-      reject(new Error('Закройте другие окна редактора и повторите действие.'));
-    };
-    request.onsuccess = () => {
-      if (expired) request.result.close();
-      else resolve(request.result);
-    };
-  });
-}
-
-// Compare and put are executed under the same IndexedDB write transaction.
-// Success of an individual request is not enough: committing may still fail.
-async function transact(expected, next) {
-  const db = await openProfile();
-  try {
-    return await new Promise((resolve, reject) => {
-      const writing = next !== undefined;
-      const tx = db.transaction('library', writing ? 'readwrite' : 'readonly');
-      const table = tx.objectStore('library');
-      const read = table.get(key);
-      let stale = false;
-      read.onsuccess = () => {
-        if (!writing) return;
-        if (read.result !== expected) {
-          stale = true;
-          tx.abort();
-        } else table.put(next, key);
-      };
-      tx.oncomplete = () => resolve(read.result);
-      tx.onabort = () => reject(stale ? new Conflict() : tx.error);
-    });
-  } finally { db.close(); }
-}
-
-export function createStore(readFormula, transaction = transact) {
+// Preserve the transaction callback used by existing adapters.
+export function createStore(readFormula, transaction) {
+  const storage = transaction ? {
+    read:() => transaction(),
+    async confirm(raw) { if (await transaction() !== raw) throw new Conflict(); },
+    write:transaction,
+  } : templateStorage();
   let contents;
   let state = Object.freeze({mode:'loading', items:Object.freeze([]), message:'Открываем библиотеку…'});
   let busy = false;
@@ -64,21 +34,20 @@ export function createStore(readFormula, transaction = transact) {
     busy = true;
     try {
       let raw;
-      try { raw = await transaction(); }
-      catch { return set('memory', state.items, temporary); }
+      try { raw = await storage.read(); }
+      catch (error) { return set('memory', state.items, unavailable(error)); }
       let items;
       try {
         items = raw === undefined ? Object.freeze([]) : await decodeLibrary(raw, readFormula);
       } catch {
-        return set('memory', state.items, 'Не удалось прочитать библиотеку из профиля. Она осталась без изменений. ' +
-          'Новые записи доступны до закрытия окна. Сохраните их в JSON.');
+        return set('memory', state.items, damaged);
       }
       // Another window may commit while a large snapshot is being checked.
       // Keep the previous state until the user can load the newer snapshot.
-      if (raw !== undefined) {
-        try {
-          if (await transaction() !== raw) return set('stale', state.items, conflict);
-        } catch { return set('memory', state.items, temporary); }
+      try { await storage.confirm(raw); }
+      catch (error) {
+        if (error instanceof Conflict) return set('stale', state.items, error.message);
+        return set('memory', items, unavailable(error));
       }
       contents = raw;
       return set('local', items, 'Хранится в этом профиле.');
@@ -92,14 +61,14 @@ export function createStore(readFormula, transaction = transact) {
       const text = await encodeLibrary(next);
       if (state.mode === 'local') {
         try {
-          await transaction(contents, text);
+          await storage.write(contents, text);
           contents = text;
         } catch (error) {
           if (error instanceof Conflict) {
-            set('stale', state.items, conflict);
+            set('stale', state.items, error.message);
             throw error;
           }
-          return set('memory', next, temporary);
+          return set('memory', next, unavailable(error));
         }
       }
       return set(state.mode, next, state.message);
