@@ -172,7 +172,7 @@ async function run(id,route,width) {
       await page.locator('.fw-item h2').waitFor();
       assert.deepEqual(await page.locator('.fw-item h2').allTextContents(),[name]);
       row.steps.push('saved');
-      const backup = await download(page,page.getByRole('button',{name:'Экспорт JSON',exact:true}));
+      const backup = await download(page,page.getByRole('button',{name:'Создать резервную копию',exact:true}));
       const {items,checksum,...header} = JSON.parse(strFromU8(backup));
       assert.deepEqual(header,{application:'FormulaWeave',version:1});
       assert.equal(items.length,1);

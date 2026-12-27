@@ -5,19 +5,23 @@ import {createFormatting} from './format.js';
 import {installToolbar} from './toolbar.js';
 import {button, element, glyph, labelButton, preview} from './components.js';
 import {createDialog, details, nameField, savedFormula} from './dialog.js';
-import {chooseBackup, exportBackup} from './backup.js';
+import {chooseBackup, exportBackup, inHost} from './backup.js';
 
 const pageSize = 12;
 const note = text => element('p', 'fw-muted', text);
 const caution = text => element('p', 'fw-caution', text);
 
-function layout(panel) {
+function layout(panel, profile) {
   const title = element('div', 'titlebar');
   const transfer = element('div', 'fw-transfer');
-  const upload = button('Импорт JSON', '', 'upload');
-  const download = button('Экспорт JSON', '', 'download');
+  const upload = button('Перенести библиотеку', '', 'upload');
+  const download = button('Создать резервную копию', '', 'download');
+  upload.title = 'Выбрать резервную копию для объединения с этой библиотекой';
+  upload.setAttribute('aria-haspopup', 'dialog');
   transfer.append(upload, download);
-  title.append(element('h1', '', 'Библиотека'), transfer);
+  const heading = element('div');
+  heading.append(element('h1', '', 'Библиотека'), element('p', 'fw-profile', profile));
+  title.append(heading, transfer);
 
   const paper = element('section', 'paper fw-paper');
   paper.setAttribute('aria-label', 'Мои формулы');
@@ -68,7 +72,8 @@ function assertDraft(editor, expected) {
 
 export function installLibrary(editor) {
   const panel = editor.addPanel({id:'library', label:'Библиотека'});
-  const ui = layout(panel);
+  const profile = inHost() ? 'Профиль надстройки Word' : 'Профиль браузера';
+  const ui = layout(panel, profile);
   const format = createFormatting(editor, makeDraft);
   // Only immutable records from the fully accepted snapshot can hit this
   // preview cache. Never retain all 200 parsed drafts or their source data.
@@ -200,7 +205,7 @@ export function installLibrary(editor) {
       const snapshot = editor.getDraft();
       const data = format.capture(snapshot);
       const name = nameField();
-      const content = [preview(snapshot.tree), name.label, details(data)];
+      const content = [note(profile), preview(snapshot.tree), name.label, details(data)];
       if (snapshot.context != null || ['omml','mathml'].includes(data.format)) {
         content.push(note('В библиотеке останется исходная запись этой формулы. Связь с документом не сохраняется.'));
       }
@@ -344,7 +349,12 @@ export function installLibrary(editor) {
         throw new Error('Откройте библиотеку и выберите файл ещё раз.');
       }
       const {next, additions, skipped} = planMerge(before.items, incoming);
-      if (!additions.length) return editor.notify(incoming.length ? 'Все формулы уже есть в библиотеке.' : 'Файл не содержит формул.');
+      const conflicts = additions.filter(change => change.renamedFrom).length;
+      const counts = 'В файле — ' + incoming.length + '. Добавится — ' + additions.length +
+        '. Совпадений — ' + skipped + '. Конфликтов имён — ' + conflicts + '.';
+      if (!additions.length) {
+        return editor.notify((incoming.length ? 'Все формулы уже есть в библиотеке. ' : 'Файл не содержит формул. ') + counts);
+      }
       const list = element('ul', 'fw-import');
       for (const {item, renamedFrom} of additions) {
         const row = element('li');
@@ -353,11 +363,12 @@ export function installLibrary(editor) {
         row.append(details(item));
         list.append(row);
       }
-      const content = [note('Новых записей — ' + additions.length + '. Совпадений пропущено — ' + skipped +
-        '. Существующие формулы останутся без изменений.'), list];
+      const content = [note(profile), element('p', 'fw-merge-counts', counts),
+        note('Текущие записи сохранятся. Совпадения пропустим.' +
+          (conflicts ? ' При конфликте оставим обе версии.' : '')), list];
       if (before.mode === 'memory') content.push(caution(before.message));
       dialog.show({
-        label:'Добавить формулы из JSON?', content, action:'Добавить в библиотеку',
+        label:'Перенести библиотеку?', content, action:'Объединить',
         submit:() => commit(before, next, 'Формулы добавлены в библиотеку.'),
         after:() => ui.query.focus(),
       });
