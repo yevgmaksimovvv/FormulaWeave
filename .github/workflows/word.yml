@@ -25,6 +25,7 @@ jobs:
         shell: pwsh
         run: |
           $package = .\word\Build.ps1 -WebRoot .\dist -Name browser-check
+          .\tests\word\CompareBuilds.ps1 -Package $package
           .\tests\word\Run.ps1 -Offline -ReleasePackage $package
       - name: Check numbering, references, grouped edits and isolated editor messages
         shell: pwsh
