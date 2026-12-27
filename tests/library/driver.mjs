@@ -5,7 +5,6 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
 import {build} from 'esbuild';
 
-const dist = resolve('dist');
 const host = 'https://formulaweave.invalid';
 const evidence = process.env.FORMULAWEAVE_EVIDENCE;
 const artifacts = resolve(evidence || 'test-results');
@@ -37,10 +36,11 @@ export async function freshProfile(test) {
 }
 
 export async function run(profile, test, {virtual = false, init} = {}) {
+  const dist = resolve(virtual ? 'word/.cache/build/web' : 'dist');
   // A test-only binding is injected into the in-memory host fixture. File
   // mode below always runs the unmodified dist output, without any binding.
   const fixture = virtual && (await build({
-    stdin:{contents:"import {editor} from './src/app.js'; window.testEditor = editor;", resolveDir:process.cwd()},
+    stdin:{contents:"import {editor} from './src/word/app.js'; window.testEditor = editor;", resolveDir:process.cwd()},
     bundle:true, write:false, format:'iife', target:'es2022',
   })).outputFiles[0].text;
   const ctx = await chromium.launchPersistentContext(profile, {

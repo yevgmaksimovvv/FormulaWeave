@@ -1,6 +1,4 @@
 [
-  ["src/app.js", "src/word/index.js", ["installWord"], 125],
-  ["src/app.js", "src/word-tools/panel.js", ["installWordTools"], 125],
   ["src/docx/math.js", "src/ui/model.js", ["inspectTree"], 120],
   ["src/docx/matrix-export.js", "src/ui/model.js", ["inspectTree"], 120],
   ["src/docx/sample.js", "src/ui/model.js", ["inspectTree"], 120],

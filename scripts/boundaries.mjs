@@ -18,6 +18,7 @@ const allowed = {
   ui: ['contracts', 'core', 'session', 'files', 'io', 'docx', 'library', 'storage'],
   wordPanel: ['contracts', 'ui', 'word', 'docx'],
   app: ['ui', 'clipboard'],
+  wordApp: ['app', 'word', 'wordPanel'],
 };
 
 const packages = new Map([
@@ -33,7 +34,8 @@ const stem = file => file.replace(extension, '');
 // Several 0.1.0 directories contain both rendering and data processing.
 function layer(file) {
   const name = stem(file);
-  if (name === 'src/app') return 'app';
+  if (name === 'src/app' || name === 'src/start') return 'app';
+  if (name === 'src/word/app') return 'wordApp';
   if (name === 'src/ui/session') return 'session';
   if (name === 'src/library/storage') return 'storage';
   if (/^src\/(files\/io|docx\/save)$/.test(name)) return 'io';
@@ -44,7 +46,7 @@ function layer(file) {
       /^src\/library\/(backup|components|dialog|format|index|toolbar)$/.test(name) ||
       name === 'src/files/index') return 'ui';
   const directory = /^src\/([^/]+)\//.exec(name)?.[1];
-  if (!Object.hasOwn(allowed, directory) || ['app', 'wordPanel', 'exchange'].includes(directory)) {
+  if (!Object.hasOwn(allowed, directory) || ['app', 'wordPanel', 'exchange', 'wordApp'].includes(directory)) {
     throw Error(file + ' — модуль без правила. Укажите его слой в scripts/boundaries.mjs.');
   }
   return directory;

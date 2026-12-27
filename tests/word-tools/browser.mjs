@@ -9,7 +9,7 @@ import { fixture, simulateWord } from './fixture.js';
 import { checkPanels } from './panels.mjs';
 import { checkKeyboard } from './keyboard.mjs';
 
-const root = resolve(process.argv[2] ?? 'dist');
+const root = resolve(process.argv[2] ?? 'word/.cache/build/web');
 const output = process.env.FORMULAWEAVE_EVIDENCE;
 if (output) await mkdir(output, { recursive: true });
 const origin = 'https://formulaweave.invalid/';

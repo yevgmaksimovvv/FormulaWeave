@@ -22,8 +22,6 @@ src/core/fixture.js:1:1 — запрещён импорт core → ui (src/ui/ed
 flowchart LR
   app --> clipboard
   app --> ui
-  app -. #125 .-> word
-  app -. #125 .-> wordPanel
   clipboard --> contracts
   clipboard --> core
   core --> contracts
@@ -53,6 +51,9 @@ flowchart LR
   ui -. #120 .-> clipboard
   word --> contracts
   word --> core
+  wordApp --> app
+  wordApp --> word
+  wordApp --> wordPanel
   wordPanel --> docx
   wordPanel --> ui
   wordPanel --> word
@@ -78,7 +79,8 @@ flowchart LR
 | `exchange` | Отдельный вход обмена Word через `word/exchange-entry.js` и `word/exchange.js` | contracts, core, clipboard |
 | `ui` | Поле, команды, диалоги и панели редактора, в том числе представления из `docx/`, `files/` и `library/` | contracts, core, session, files, io, docx, library, storage |
 | `wordPanel` | Панель и представления Word в `word-tools/` | contracts, ui, word, docx |
-| `app` | Запуск редактора в `app.js` | ui, clipboard |
+| `app` | Запуск в `app.js` и общий порядок подключения панелей в `start.js` | ui, clipboard |
+| `wordApp` | Запуск редактора для надстройки в `word/app.js` | app, word, wordPanel |
 
 `source/` и отдельный каталог `session/` зарезервированы под перенос. Сейчас исходную строку и дерево возвращает `parseFormula`, черновик собирает `ui/model.js`. Сеанс может хранить временную привязку к цели. Проверка актуальности окна и права на запись остаётся у платформенного адаптера. Восстановление черновика или шаблона такого права не даёт.
 
@@ -92,7 +94,7 @@ flowchart LR
 
 Для следующего JS-модуля добавьте его путь в `include` в [tsconfig.typecheck.json](../tsconfig.typecheck.json). Компилятор также проверит его импорты. Начните с модулей без зависимостей или с уже проверенными зависимостями. Описывайте типы через JSDoc, как в `tree.js`. В нём `@import` ссылается на [типы узлов](../src/contracts/tree.ts) без загрузки TypeScript при исполнении. Для входных сообщений действуют [отдельные проверки при чтении](#как-проверить-сообщения).
 
-Проверка типов не записывает файлы. Отдельная команда `npm run build` собирает редактор и модуль обмена Word через esbuild. Имя `tsconfig.typecheck.json` выбрано, чтобы esbuild автоматически не применял настройки проверки к готовым скриптам. Для запуска откройте `dist/index.html` в браузере. Node.js и TypeScript для этого не нужны.
+Проверка типов не записывает файлы. Команда `npm run build` собирает [четыре автономных скрипта](build.md) через esbuild. Имя `tsconfig.typecheck.json` выбрано, чтобы esbuild автоматически не применял настройки проверки к готовым скриптам. Для запуска откройте `dist/index.html` в браузере. Node.js и TypeScript для этого не нужны.
 
 ## Как проверить сообщения
 
@@ -123,7 +125,7 @@ flowchart LR
 1. **Типы и данные.** В [#118](https://github.com/yevgmaksimovvv/FormulaWeave/issues/118) подключаем строгую проверку новых модулей рядом с JS. В [#119](https://github.com/yevgmaksimovvv/FormulaWeave/issues/119) читаем прежние данные через адаптер и проверяем версию на входе. При неизвестной версии блокируем запись.
 2. **Пять исключений модели.** В [#120](https://github.com/yevgmaksimovvv/FormulaWeave/issues/120) переносим общую проверку дерева и подсказку `argumentAdvice` в ядро. Сохраняем прежние экспорты для экрана. Переключаем три потребителя `inspectTree` из DOCX и `files/model.js`, которому нужны `makeDraft` и `unique`. Отделяем проверку исходника от подготовки поля. В [#121](https://github.com/yevgmaksimovvv/FormulaWeave/issues/121) добавляем диапазоны к исходной записи. Пока точность привязки не подтверждена, доступна работа с полной строкой.
 3. **Два исключения сеанса.** В [#122](https://github.com/yevgmaksimovvv/FormulaWeave/issues/122) переносим состояние из `ui/session.js`, отделяем операции с черновиком от `ui/model.js` и оформление от `ui/appearance.js`. Сохраняем `createSession` и текущий адаптер MathLive для проверки фокуса, истории и независимости двух окон.
-4. **Два исключения запуска.** В [#125](https://github.com/yevgmaksimovvv/FormulaWeave/issues/125) выделяем вход Word, куда переезжают `installWord` и `installWordTools`. До проверки автономной страницы, ZIP и WebView2 сохраняем общий комплект. Для обмена уже существует отдельный вход. Протокол [#134](https://github.com/yevgmaksimovvv/FormulaWeave/issues/134) вводим через совместимый клиент. Если цель не подтверждена, сохраняем исходник и отключаем запись.
+4. **Два исключения запуска.** В [#125](https://github.com/yevgmaksimovvv/FormulaWeave/issues/125) вызовы `installWord` и `installWordTools` подключает только `word/app.js`. Браузер и ZIP используют один комплект. Для обмена сохранён отдельный вход. Протокол [#134](https://github.com/yevgmaksimovvv/FormulaWeave/issues/134) вводим через совместимый клиент. Если цель не подтверждена, сохраняем исходник и отключаем запись.
 5. **Документы.** В [#129](https://github.com/yevgmaksimovvv/FormulaWeave/issues/129) оставляем прежние библиотеки за интерфейсами ZIP и XML. Для фоновой обработки [#131](https://github.com/yevgmaksimovvv/FormulaWeave/issues/131) сохраняем локальный вызов через тот же вход DOCX. Перед переключением сверяем предупреждения и повторно открываем записанную копию.
 
 ## Решения и условия пересмотра

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { convertFormula } from '../../src/core/index.js';
 
-const web = resolve(process.argv[2] ?? 'dist');
+const web = resolve(process.argv[2] ?? 'word/.cache/build/web');
 const origin = 'https://formulaweave.invalid/';
 const resources = new Map((await readdir(web, { recursive: true }))
   .filter(name => /^(?:index\.html|.*\.(?:css|js|woff2|svg|ico|png))$/u.test(name))

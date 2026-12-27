@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string] $WebRoot = (Join-Path $PSScriptRoot '..\dist'),
+    [string] $WebRoot = (Join-Path $PSScriptRoot '.cache\build\web'),
     [string] $CacheDir = (Join-Path $PSScriptRoot '.cache'),
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$')]
     [string] $Name = (Get-Date -Format 'yyyyMMdd-HHmmssfff'),
@@ -17,48 +17,19 @@ $WebRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPa
 $CacheDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDir)
 $ExchangeScript = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ExchangeScript)
 . (Join-Path $PSScriptRoot 'BuildTools.ps1')
-function Assert-WebBuild {
-    $hint = 'Выполните npm run build из корня проекта и повторите сборку Word.'
-    $folder = Split-Path -Parent $ExchangeScript
-    $stamp = Join-Path $folder 'word-exchange.build.json'
-    $app = Join-Path $WebRoot 'app.js'
-    foreach ($path in @($ExchangeScript, $stamp, $app, (Join-Path $WebRoot 'index.html'))) {
-        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Неполная сборка редактора и модуля обмена. $hint" }
-        $file = Get-Item -LiteralPath $path
-        if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -le 0 -or $file.Length -gt 4MB) {
-            throw "Проверьте размер и расположение файлов редактора. $hint"
-        }
+if (!$NativeOnly) {
+    # Old command lines passed the project dist folder. That folder now serves
+    # browsers only. Resolve the matching Word bundle from this same build.
+    $project = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
+    if ($WebRoot.TrimEnd('\') -eq (Join-Path $project 'dist')) {
+        $WebRoot = Join-Path $PSScriptRoot '.cache\build\web'
     }
-    foreach ($path in @($folder, $WebRoot)) {
-        if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw 'Веб-сборка не должна находиться в каталоге-ссылке.'
-        }
-    }
-    try {
-        $stampData = Get-Content -LiteralPath $stamp -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($stampData.version -ne 1 -or $stampData.exchange -isnot [string] -or $stampData.app -isnot [string] -or
-            $stampData.exchange -ne (Get-FileHash -LiteralPath $ExchangeScript -Algorithm SHA256).Hash -or
-            $stampData.app -ne (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash) {
-            throw 'Сборка не завершена или файлы не совпадают.'
-        }
-        # Имена берём из текущего проекта, не читаем пути из файла кэша.
-        $root = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName
-        $names = @('package.json', 'package-lock.json', 'tsconfig.typecheck.json', 'scripts/build.mjs', 'scripts/font-credits.mjs')
-        $names += @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -File -Recurse -Force |
-            Where-Object { $_.Extension -cmatch '^\.(?:[cm]?[jt]s|[jt]sx|json|html|css)$' } |
-            ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') })
-        if (@($stampData.sources.PSObject.Properties).Count -ne $names.Count) { throw 'Изменился состав исходников.' }
-        foreach ($name in $names) {
-            $field = $stampData.sources.PSObject.Properties[$name]
-            if (!$field -or $field.Name -cne $name -or $field.Value -isnot [string] -or
-                $field.Value -ne (Get-FileHash -LiteralPath (Join-Path $root $name) -Algorithm SHA256).Hash) {
-                throw 'Сборка устарела.'
-            }
-        }
-        return $stampData
-    } catch { throw "Соберите редактор и модуль обмена из тех же исходников. $hint" }
+    Assert-WordPath $WebRoot
+    Assert-WordPath $ExchangeScript
+    $json = & node (Join-Path $project 'scripts\check-build.mjs') $WebRoot $ExchangeScript 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Неполная или устаревшая веб-сборка. Выполните npm run build. $json" }
+    $webBuild = $json | ConvertFrom-Json
 }
-if (!$NativeOnly) { $webBuild = Assert-WebBuild }
 Assert-WordPath $CacheDir
 [void][IO.Directory]::CreateDirectory($CacheDir)
 $root = Join-Path $PSScriptRoot 'dist'
@@ -111,7 +82,18 @@ if (!$NativeOnly) {
         throw 'Каталог редактора не должен содержать выходную папку сборки.'
     }
     Copy-EditorFolder $sourceDirectory (Join-Path $output 'web') 0
-    # Проверяем фактические байты после компиляции и копирования.
+    # Сверяем все скопированные файлы с описью, полученной перед компиляцией.
+    $destination = Join-Path $output 'web'
+    $copied = @(Get-ChildItem -LiteralPath $destination -File -Force -Recurse)
+    $expected = $webBuild.files.word.PSObject.Properties
+    if ($copied.Count -ne @($expected).Count) { throw 'Изменился состав редактора. Выполните npm run build.' }
+    foreach ($item in $copied) {
+        $relativeName = $item.FullName.Substring($destination.Length + 1).Replace('\', '/')
+        $pin = $expected[$relativeName]
+        if (!$pin -or $pin.Name -cne $relativeName -or $pin.Value -ne (Get-FileHash -LiteralPath $item.FullName).Hash) {
+            throw "Изменился файл $relativeName. Выполните npm run build."
+        }
+    }
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $output 'FormulaWeave.Word.dll')))
     foreach ($component in 'EditorBridge','WordTools','EquationStructure','WordRecord') {
         if (!$assembly.GetType("FormulaWeave.Word.$component", $false)) {
@@ -121,8 +103,7 @@ if (!$NativeOnly) {
     $resource = $assembly.GetManifestResourceStream('FormulaWeave.Word.Exchange.js')
     if (!$resource) { throw 'Модуль обмена не попал в сборку Word.' }
     try {
-        if ((Get-FileHash -InputStream $resource -Algorithm SHA256).Hash -ne $webBuild.exchange -or
-            (Get-FileHash -LiteralPath (Join-Path $output 'web\app.js') -Algorithm SHA256).Hash -ne $webBuild.app) {
+        if ((Get-FileHash -InputStream $resource -Algorithm SHA256).Hash -ne $webBuild.exchange) {
             throw 'Сборка изменилась во время копирования. Выполните npm run build и повторите сборку Word.'
         }
     } finally { $resource.Dispose() }
