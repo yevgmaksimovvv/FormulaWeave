@@ -291,9 +291,11 @@ namespace FormulaWeave.Setup
                 list.CopyTo(bytes);
                 var catalog = new Catalog(bytes.ToArray());
                 var identity = assembly.GetCustomAttributes(typeof(AssemblyMetadataAttribute), false).Cast<AssemblyMetadataAttribute>();
+                var fileVersion = assembly.GetCustomAttribute<AssemblyFileVersionAttribute>();
                 var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
-                if (assembly.GetName().Version.ToString() != catalog.Version + ".0" || version == null ||
-                    version.InformationalVersion != catalog.Version + "+" + catalog.Revision)
+                string expected = catalog.Version + ".0";
+                if (assembly.GetName().Version.ToString() != expected || fileVersion == null || fileVersion.Version != expected ||
+                    version == null || version.InformationalVersion != catalog.Version + "+" + catalog.Revision)
                     throw new Refusal("Версия или ревизия установщика не совпадает с описью.");
                 if (catalog.Digest != identity.Single(x => x.Key == "Catalog").Value)
                     throw new Refusal("Опись пакета повреждена. Сверьте SHA-256 установщика.");

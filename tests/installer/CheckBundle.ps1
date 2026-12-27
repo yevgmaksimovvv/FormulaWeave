@@ -52,10 +52,14 @@ function Read-SetupResources([IO.Stream] $Stream, [string] $FileName) {
             if ($ctor.Parent.Kind -ne 'TypeReference') { continue }
             $type = $metadata.GetTypeReference([Reflection.Metadata.TypeReferenceHandle] $ctor.Parent)
             $key = $metadata.GetString($type.Namespace) + '.' + $metadata.GetString($type.Name)
-            if ($key -cnotin 'System.Reflection.AssemblyFileVersionAttribute',
+            if ($key -cnotin 'System.Reflection.AssemblyFileVersionAttribute', 'System.Reflection.AssemblyMetadataAttribute',
                 'System.Reflection.AssemblyInformationalVersionAttribute', 'System.Runtime.Versioning.TargetFrameworkAttribute') { continue }
             $blob = $metadata.GetBlobReader($attribute.Value)
             if ($blob.ReadUInt16() -ne 1) { throw "Повреждены атрибуты $FileName." }
+            if ($key -ceq 'System.Reflection.AssemblyMetadataAttribute') {
+                if ($blob.ReadSerializedString() -cne 'Catalog') { continue }
+                $key = 'Catalog'
+            }
             $attributes.Add($key, $blob.ReadSerializedString())
         }
         if ($attributes['System.Reflection.AssemblyFileVersionAttribute'] -cne $version -or
@@ -79,6 +83,12 @@ function Read-SetupResources([IO.Stream] $Stream, [string] $FileName) {
             $embedded.Add($name, $entry.ReadBytes($length))
         }
         if ($embedded.Count -ne $expected.Count) { throw "Неполный набор ресурсов $FileName." }
+        if ($FileName -ceq $exe) {
+            $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($embedded['FormulaWeave.files']))
+            if ($hash -cne $manifest.catalogSHA256 -or $hash -cne $attributes['Catalog']) {
+                throw 'Контрольная сумма встроенной описи не совпала.'
+            }
+        }
         $embedded
     }
     finally { $reader.Dispose() }
@@ -86,9 +96,6 @@ function Read-SetupResources([IO.Stream] $Stream, [string] $FileName) {
 
 $embedded = Read-SetupResources ([IO.File]::OpenRead((Join-Path $root $exe))) $exe
 $receipt = $embedded['FormulaWeave.files']
-if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($receipt)) -cne $manifest.catalogSHA256) {
-    throw 'Контрольная сумма встроенной описи не совпала.'
-}
 $lines = [Text.Encoding]::UTF8.GetString($receipt).Split([char] 10)
 if ($lines.Length -ne $manifest.files.Count + 3 -or $lines[0] -cne 'FormulaWeave/1' -or
     $lines[1] -cne $manifest.version -or $lines[2] -cne $manifest.revision) { throw 'Неверная опись.' }

@@ -27,6 +27,44 @@ function Test-ProcessExit([string] $Executable, [string] $Argument, [int] $Code)
     if ($process.ExitCode -ne $Code) { throw "Received code $($process.ExitCode) for $Argument, expected $Code." }
 }
 
+function Test-MetadataRefusals([hashtable] $Options) {
+    $folder = $Options.Folder
+    $bundle = Get-Content -LiteralPath (Join-Path $folder 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+    $name = 'FormulaWeave-0.1.0-Setup-x64.exe'
+    $zip = 'FormulaWeave-Portable-0.1.0.zip'
+    $markers = @{
+        FileVersion = '0.1.0.0'
+        InformationalVersion = "0.1.0+$($Options.Revision)"
+        Catalog = $bundle.catalogSHA256
+    }
+    foreach ($key in $markers.Keys) {
+        $image = [IO.File]::ReadAllBytes((Join-Path $folder $name))
+        $text = [Text.Encoding]::ASCII.GetString($image)
+        $offset = $text.IndexOf($markers[$key], [StringComparison]::Ordinal)
+        if ($offset -lt 0 -or $offset -ne $text.LastIndexOf($markers[$key], [StringComparison]::Ordinal)) {
+            throw "Expected a unique $key in the synthetic installer."
+        }
+        $image[$offset] = if ($image[$offset] -eq [byte][char]'0') { [byte][char]'1' } else { [byte][char]'0' }
+
+        # Refresh outer checksums so both readers must detect the metadata mismatch.
+        $probe = $Options.Clone()
+        $probe.Folder = "$folder-$key"
+        [void] (New-Item -ItemType Directory -Path $probe.Folder)
+        $exe = Join-Path $probe.Folder $name
+        [IO.File]::WriteAllBytes($exe, $image)
+        Copy-Item -LiteralPath (Join-Path $folder $zip) -Destination $probe.Folder
+        $bundle.artifacts[$name] = Get-BytesHash $image
+        $bundle | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $probe.Folder 'manifest.json')
+        $sums = foreach ($file in $name, $zip, 'manifest.json') {
+            "$((Get-FileHash -LiteralPath (Join-Path $probe.Folder $file)).Hash)  $file"
+        }
+        $sums | Set-Content -LiteralPath (Join-Path $probe.Folder 'SHA256SUMS.txt')
+        Test-ProcessExit $exe '--verify' 3
+        $reason = if ($key -eq 'Catalog') { 'Контрольная сумма встроенной описи' } else { 'Неверная версия, ревизия' }
+        Assert-Rejection { & $verifier @probe } $reason
+    }
+}
+
 $work = Join-Path $PSScriptRoot ('.local\' + [Guid]::NewGuid().ToString('N').Substring(0, 12))
 Assert-PlainPath $work
 $source = Join-Path $work 'Сборка 1'
@@ -157,6 +195,7 @@ $check = @{
 }
 $verifier = Join-Path $PSScriptRoot 'CheckBundle.ps1'
 & $verifier @check
+Test-MetadataRefusals $check
 $check.Revision = 'a' * 40
 Assert-Rejection { & $verifier @check } 'Ревизия'
 
@@ -170,6 +209,7 @@ $check.Revision = $revision
 Assert-Rejection { & $verifier @check } 'целевая платформа'
 $check.RequireNet48 = $false
 & $verifier @check
+Test-MetadataRefusals $check
 $zip = 'FormulaWeave-Portable-0.1.0.zip'
 if ((Get-FileHash -LiteralPath (Join-Path $legacy $zip)).Hash -cne $manifest.artifacts[$zip]) {
     throw 'Changing the installer compiler changed the portable ZIP.'
@@ -180,13 +220,6 @@ $setup = Join-Path $destination 'FormulaWeave-0.1.0-Setup-x64.exe'
 Test-ProcessExit $setup '--verify' 0
 Test-ProcessExit $setup '--invalid' 64
 $image = [IO.File]::ReadAllBytes($setup)
-$offset = [Text.Encoding]::ASCII.GetString($image).IndexOf("0.1.0+$revision", [StringComparison]::Ordinal)
-if ($offset -lt 0) { throw 'No embedded version in setup.' }
-$image[$offset + 2] = [byte][char]'2'
-$wrong = Join-Path $work 'wrong-version.exe'
-[IO.File]::WriteAllBytes($wrong, $image)
-Test-ProcessExit $wrong '--verify' 3
-$image[$offset + 2] = [byte][char]'1'
 $marker = [Text.Encoding]::ASCII.GetString($image).IndexOf('FormulaWeave/1' + [char] 10, [StringComparison]::Ordinal)
 if ($marker -lt 0) { throw 'No catalog in package.' }
 $image[$marker] = 90
