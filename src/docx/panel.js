@@ -197,7 +197,17 @@ export function attachDocx(editor) {
       info.append('Исходный файл останется без изменений');
       foot.append(info);
     }
-    requestAnimationFrame(updateScroll);
+    scheduleScroll();
+  }
+  // Появление подсказки меняет высоту самого наблюдаемого диалога.
+  // Выполняем изменения после доставки уведомлений, один раз за кадр.
+  let scrollFrame = null;
+  function scheduleScroll() {
+    if (scrollFrame !== null) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = null;
+      updateScroll();
+    });
   }
   function updateScroll() {
     if (panel.hidden) return;
@@ -213,7 +223,7 @@ export function attachDocx(editor) {
       }
     }
   }
-  const overflow = new ResizeObserver(updateScroll);
+  const overflow = new ResizeObserver(scheduleScroll);
   overflow.observe(panel);
   overflow.observe($('dialog'));
 
