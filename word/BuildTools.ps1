@@ -119,9 +119,10 @@ function Invoke-WordProject {
         Expand-BuildTools $work
         New-WordOutput
         if (!$NativeOnly) { [IO.File]::Copy($ExchangeScript, (Join-Path $work 'exchange.js')) }
-        $configuration = if ($Diagnostics) { 'Diagnostics' } else { 'Release' }
+        $configuration = if ($PaneProof) { 'PaneProof' } elseif ($Diagnostics) { 'Diagnostics' } else { 'Release' }
         $project = Join-Path $PSScriptRoot 'FormulaWeave.Word.csproj'
         Invoke-WindowsProject $msbuild $project $work @("/p:PackageName=$Name", "/p:Configuration=$configuration", "/p:NativeOnly=$NativeOnly")
-        [IO.File]::Copy((Join-Path $work 'bin\FormulaWeave.Word.dll'), (Join-Path $output 'FormulaWeave.Word.dll'))
+        $dll = if ($PaneProof) { 'FormulaWeave.PaneProof.dll' } else { 'FormulaWeave.Word.dll' }
+        [IO.File]::Copy((Join-Path $work "bin\$dll"), (Join-Path $output $dll))
     } finally { Remove-WindowsBuildDirectory $root $work }
 }
