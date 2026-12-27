@@ -14,11 +14,15 @@ namespace FormulaWeave.Word
         {
             private readonly Labels owner;
             internal string Mark, CodeText, Value;
+            // Some Word REF fields have an additional native position that
+            // contributes no text to Field.Code. Keep the two views distinct.
+            internal string NativeCode;
+            internal string CodePositions { get { return NativeCode ?? CodeText; } }
             internal int At, Updates;
-            internal int End { get { return At + CodeText.Length + Value.Length + 3; } }
+            internal int End { get { return At + CodePositions.Length + Value.Length + 3; } }
             public bool Locked { get; set; }
             public int Type { get; private set; }
-            public WriteSpan Code { get { return owner.Range(At + 1, At + 1 + CodeText.Length); } }
+            public WriteSpan Code { get { return owner.Range(At + 1, At + 1 + CodePositions.Length); } }
             public WriteSpan Result { get { return owner.Range(End - Value.Length - 1, End - 1); } }
             internal PageField(Labels page, int type, string code, string value)
             {
@@ -125,7 +129,7 @@ namespace FormulaWeave.Word
                 {
                     Order.Add(field);
                     field.At = story.Length;
-                    story.Append('\u0013').Append(field.CodeText).Append('\u0014').Append(field.Value).Append('\u0015');
+                    story.Append('\u0013').Append(field.CodePositions).Append('\u0014').Append(field.Value).Append('\u0015');
                     if (field.Mark != null) body.Append("<w:bookmarkStart w:id=\"" + Order.Count +
                         "\" w:name=\"" + field.Mark + "\"/>");
                     body.Append("<w:fldSimple w:instr=\"" + field.CodeText + "\">" + Text(field.Value) + "</w:fldSimple>");
@@ -161,7 +165,12 @@ namespace FormulaWeave.Word
             }
             internal override string Read(WriteSpan span)
             {
-                return Regex.Replace(base.Read(span), "\u0013[^\u0014]*\u0014|\u0015", "");
+                foreach (var field in Order)
+                    if (field.NativeCode != null && span.Start == field.At + 1 &&
+                        span.End == span.Start + field.NativeCode.Length) return field.CodeText;
+                string value = base.Read(span);
+                if (value == "\uFFFC") return null;
+                return Regex.Replace(value, "\u0013[^\u0014]*\u0014|\u0015", "");
             }
             internal override One Inside(WriteSpan span)
             {
@@ -203,6 +212,34 @@ namespace FormulaWeave.Word
 
         private static void TestNumberWrites()
         {
+            foreach (string operation in new[] { "reference", "forward" })
+            foreach (string digits in new[] { "1", "123" })
+            {
+                var page = new Labels(operation, digits) { Automatic = true };
+                page.Interrupt = step => {
+                    if (step == "add") page.Created.NativeCode = page.Created.CodeText + "\uFFFC";
+                };
+                RunLabels(page, operation, true);
+                Assert(page.MarksAdded == 1 && page.Link.Value == "1" && page.Sequence.Value == "1" &&
+                    page.Link.Updates == (digits == "1" ? 1 : 2), "REF с дополнительной позицией кода.");
+                var rescan = new Client(page).Scan();
+                Assert((int)Dict(rescan["numbering"])["references"] == 1, "Повторное чтение ссылки.");
+            }
+            foreach (string mode in new[] { "sequence", "two", "text", "changed", "control" })
+            {
+                string operation = mode == "sequence" ? "number" : "reference";
+                var page = new Labels(operation) { Automatic = true };
+                page.Interrupt = step => {
+                    if (step != "add") return;
+                    string code = page.Created.CodeText;
+                    page.Created.NativeCode = (mode == "changed" ? code.Replace("REF", "SEQ") : code) +
+                        (mode == "two" ? "\uFFFC\uFFFC" : mode == "text" ? "x" : "\uFFFC");
+                    if (mode == "control") page.ControlAt = page.Created.At + 1 + code.Length;
+                };
+                RunLabels(page, operation, false);
+                Assert(page.Created.Updates == 0 && page.MarksAdded == 0, "Неожиданный диапазон кода " + mode);
+            }
+
             foreach (string old in new[] { "9", "83", "000004" })
             foreach (string change in new[] { "", "move", "remove", "rename", "lock", "control", "formula", "noBar" })
             {

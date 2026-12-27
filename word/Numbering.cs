@@ -118,6 +118,22 @@ namespace FormulaWeave.Word
                 (int)span.InlineShapes.Count == 0 && (int)span.OMaths.Count == 0;
         }
 
+        private static bool ValidCodeSpan(object document, int start, int end, string instruction, string target)
+        {
+            int afterText = start + instruction.Length;
+            if (end == afterText) return true;
+            // Word 16 can count one extra position before the REF \h separator.
+            // It has no text. Do not tolerate a gap elsewhere, or in a SEQ.
+            if (target == null || end != afterText + 1) return false;
+            dynamic doc = document;
+            dynamic prefix = doc.Range(start, afterText);
+            dynamic marker = doc.Range(afterText, end);
+            return (int)prefix.Start == start && (int)prefix.End == afterText &&
+                (string)prefix.Text == instruction && (int)marker.Start == afterText && (int)marker.End == end &&
+                Accessible((object)marker) && (int)marker.Fields.Count == 0 &&
+                (int)marker.Characters.Count == 1 && (int)marker.Font.Hidden == 0 && (string)marker.Text == null;
+        }
+
         private static NumberMark ReadField(object document, string name, object value, out object fieldObject)
         {
             dynamic doc = document, scope = value;
@@ -132,7 +148,8 @@ namespace FormulaWeave.Word
             BatchRules.Require(!(bool)field.Locked && (int)scope.Start == start && (int)scope.End == end &&
                 Accessible((object)code) && Accessible((object)result) &&
                 (int)code.Fields.Count == 0 && (int)result.Fields.Count == 0 &&
-                (int)code.End == start + 1 + instruction.Length && (int)result.Start == (int)code.End + 1 &&
+                ValidCodeSpan(document, start + 1, (int)code.End, instruction, target) &&
+                (int)result.Start == (int)code.End + 1 &&
                 (int)result.Start + digits.Length == end - 1 && Regex.IsMatch(digits, @"\A[0-9]{0,6}\z") &&
                 (int)result.Font.Hidden == 0 && start >= 2 && end < (int)doc.Content.End &&
                 (string)doc.Range(end, end + 1).Text == ")", Invalid);

@@ -17,7 +17,7 @@ namespace FormulaWeave.Word
             dynamic app = Activator.CreateInstance(Type.GetTypeFromProgID("Word.Application", true));
             try
             {
-                Assert((int)app.Documents.Count == 0, "В Word обнаружены другие документы.");
+                Assert(!(bool)app.Visible && (int)app.Documents.Count == 0, "Нужен отдельный скрытый Word без документов.");
                 Console.WriteLine("Word " + app.Version + " " + app.Build);
                 int failures = 0;
                 foreach (var run in new Action<object>[] { LiveFractions, LiveBatch, LiveNumbers, LiveNested, LiveProtection })
@@ -33,15 +33,16 @@ namespace FormulaWeave.Word
             }
             finally
             {
-                if ((int)app.Documents.Count == 0) app.Quit(0);
-                Marshal.FinalReleaseComObject(app);
+                if (!(bool)app.Visible && (int)app.Documents.Count == 0) app.Quit(0);
+                // Avoid dynamic COM binding after the Word server has exited.
+                Marshal.FinalReleaseComObject((object)app);
             }
         }
 
         private static void OpenExample(object application, string path, Action<object, Client> run)
         {
             dynamic app = application;
-            Assert((int)app.Documents.Count == 0, "В Word открыт другой документ.");
+            Assert(!(bool)app.Visible && (int)app.Documents.Count == 0, "Нужен отдельный скрытый Word без документов.");
             dynamic doc = app.Documents.Open(FileName: path, ReadOnly: false, AddToRecentFiles: false);
             try
             {
