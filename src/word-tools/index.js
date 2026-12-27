@@ -8,6 +8,25 @@ const unconfirmed = 'Не удалось подтвердить результа
 const unsupported = 'В Word можно заменить одиночную букву или цифру в аргументе дроби, корня, индекса или предела. Для другой правки откройте копию DOCX.';
 const filterKeys = ['kind', 'story', 'place', 'sectionId', 'number', 'paragraph', 'ordinal', 'table', 'row', 'column', 'objectId'];
 
+// Текущий мост передаёт записи без версии и признака варианта. Проверяем
+// вложенные записи до того, как локальная модель добавит kind: 'formula'.
+const knownRecord = value => isRecord(value) && !('version' in value) && !('kind' in value) && !('action' in value);
+function listOf(items, limit, valid = knownRecord) {
+  if (!Array.isArray(items) || items.length > limit) return false;
+  for (const item of items) if (!valid(item)) return false;
+  return true;
+}
+
+export function knownToolsReply(action, data) {
+  if (!knownRecord(data)) return false;
+  if (data.ok !== true) return true;
+  if (action === 'tools.scan') {
+    return listOf(data.items, 512, item => knownRecord(item) && listOf(item.slots, 128)) &&
+      knownRecord(data.numbering) && listOf(data.numbering.targets, data.items.length);
+  }
+  return action !== 'tools.prepare' || listOf(data.changes, 128);
+}
+
 function requireValue(value, reason = stale) {
   if (!value) throw new Error(reason);
 }
@@ -90,7 +109,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
     let answered = false;
     try {
       const result = await request('tools.' + action, payload);
-      requireValue(isRecord(result) && !('version' in result) && !('kind' in result) && !('action' in result), failure);
+      requireValue(knownToolsReply('tools.' + action, result), failure);
       answered = true;
       requireValue(generation === before, failure);
       requireValue(result?.ok === true, result?.error || failure);

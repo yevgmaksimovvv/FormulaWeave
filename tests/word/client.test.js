@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWordClient, wordWebView } from '../../src/word/client.js';
 import { Channel, omml } from './channel.js';
-import { sameWordEquation, wordMatch } from '../../src/word/verify.js';
+import { checkWordInsert, sameWordEquation, wordMatch } from '../../src/word/verify.js';
 
 test('Word может записать математический ∗ как * только в наблюдавшемся направлении', async () => {
   const expected = omml('\\frac{u\\ast v}{5}');
@@ -288,4 +288,53 @@ test('Версия ответа с текущим id проверяется и �
   assert.equal(client.state.status, 'error');
   await assert.rejects(client.insert({ revision: client.state.revision, omml: xml }), /Заново/);
   assert.equal(webview.sent.length, 2);
+});
+
+test('У левого индекса заполнена хотя бы одна позиция, у суммы с пределами есть операнд', () => {
+  const x = '<m:r><m:t>x</m:t></m:r>';
+  const pre = omml('x').replace(x, '<m:sPre><m:sub/><m:sup/><m:e>' + x + '</m:e></m:sPre>');
+  assert.throws(() => checkWordInsert(pre), /структура/);
+  for (const tag of ['sub', 'sup']) {
+    const single = pre.replace('<m:' + tag + '/>', '<m:' + tag + '>' + x + '</m:' + tag + '>');
+    checkWordInsert(single);
+    assert.throws(() => checkWordInsert(single.replace('>x<', '>\u200B<')), /структура/);
+  }
+  for (const expression of ['\\sum_{1}^{n}x', '\\sum_{1}x']) {
+    const sum = omml(expression).replace('<m:e>' + x + '</m:e>', '<m:e/>');
+    assert.throws(() => checkWordInsert(sum), /структура/);
+    const detached = sum.replace('</m:oMath>', x + '</m:oMath>');
+    checkWordInsert(detached);
+    assert.throws(() => checkWordInsert(detached.replace('>x<', '>\u2060<')), /структура/);
+  }
+});
+
+test('Неизвестное содержимое выделения снимает привязку. Потеря argPr требует подтверждения', async t => {
+  const webview = new Channel(), client = createWordClient({ webview, timeoutMs: 200 });
+  t.after(() => client.dispose());
+  const xml = omml('x');
+  const previous = client.selection();
+  webview.select('caret');
+  const { revision } = await previous;
+  for (const fragment of ['<m:future/>', '<m:argPr><m:future/></m:argPr>']) {
+    const read = client.selection();
+    webview.select('equation', { omml: xml.replace('</m:oMath>', fragment + '</m:oMath>') });
+    await assert.rejects(read, /некорректное/);
+    assert.equal(client.state.status, 'error');
+    await assert.rejects(client.insert({ revision, omml: xml, confirmWarnings: true }), /Заново/);
+  }
+  const read = client.selection();
+  const annotated = xml.replace('<m:r>', '<m:argPr/><m:r>');
+  webview.select('equation', { omml: annotated });
+  const result = await read;
+  assert.equal(client.state.status, 'review');
+  assert.match(result.warnings.join(' '), /argPr/);
+  for (const confirmWarnings of [undefined, 'true', false]) {
+    await assert.rejects(client.insert({ revision: result.revision, omml: xml, confirmWarnings }), /подтвердите/);
+  }
+  assert.ok(webview.sent.every(item => item.action === 'selection'));
+  const write = client.insert({ revision: result.revision, omml: xml, confirmWarnings: true });
+  assert.equal(webview.sent.at(-1).action, 'insert');
+  assert.equal('confirmWarnings' in webview.sent.at(-1), false);
+  webview.select('equation', { omml: annotated });
+  await assert.rejects(write, /Не удалось подтвердить вставку/);
 });

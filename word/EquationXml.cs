@@ -106,6 +106,12 @@ namespace FormulaWeave.Word
                 !(c >= '\u200B' && c <= '\u200F') && !(c >= '\u2060' && c <= '\u2064'));
         }
 
+        private static bool VisiblePart(XElement part)
+        {
+            if (part.Name.Namespace != M || !Expressions.Contains(part.Name.LocalName)) return false;
+            return part.Name != M + "r" || part.Elements(M + "t").Any(t => Visible(t.Value));
+        }
+
         // A matrix cell may be empty. Docs can place an operand next to its
         // function or large operator rather than inside the corresponding e.
         private static readonly HashSet<string> RequiredBodies = Words(
@@ -139,13 +145,21 @@ namespace FormulaWeave.Word
             {
                 Require(attrs.Length == 0 && children.All(Expressions.Contains));
                 if (RequiredArgument(element, key))
-                    Require(element.Elements().Any(child => child.Name != M + "r" || Visible(child.Value)));
+                    Require(element.Elements().Any(VisiblePart));
             }
             else if (Shapes.ContainsKey(key) || key == "rPr")
             {
                 Require(attrs.Length == 0);
                 CheckOrder(children, key == "rPr" ? (children.Contains("nor") ? "nor" : "scr? sty") : Shapes[key]);
                 if (key == "d") Require(children.Length - 1 <= 64);
+                if (key == "sPre" || key == "nary")
+                {
+                    bool indexed = element.Elements(M + "sub").Concat(element.Elements(M + "sup"))
+                        .Elements().Any(VisiblePart);
+                    if (key == "sPre") Require(indexed);
+                    else if (indexed) Require(element.Element(M + "e").Elements().Any(VisiblePart) ||
+                        element.ElementsAfterSelf().Any(VisiblePart));
+                }
                 if (key == "rad" && !children.Contains("deg"))
                     Require(children.Contains("radPr") && IsOn((string)element.Element(M + "radPr")
                         .Elements(M + "degHide").Select(d => d.Attribute(M + "val")).FirstOrDefault()));

@@ -1,4 +1,5 @@
 import { readOMML } from '../core/omml-input.js';
+import { inspectTree } from '../core/inspection.js';
 import { checkString, checkTree } from '../core/tree.js';
 import { children, office, readXML, strictOffice, strictWord, word } from '../core/xml.js';
 
@@ -51,29 +52,47 @@ function requiredArgument(el) {
   }
 }
 
-function checkedTree(xml, writing = false) {
+function checkedTree(xml, forEdit = false, warn = checkWarning) {
   checkString(xml);
   const root = readXML(xml), ns = root.namespaceURI;
-  if (writing && (ns !== office || root.localName !== 'oMath')) throw Error();
-  const tree = readOMML(root, checkWarning);
-  checkTree(tree, checkWarning);
+  if (forEdit && (ns !== office || root.localName !== 'oMath')) throw Error();
+  const tree = readOMML(root, warn);
+  checkTree(tree, warn);
+  // У Docs выражение после суммы может быть соседним узлом той же строки.
+  if (forEdit && inspectTree(tree, true).missing.length) throw Error();
   const w = ns === strictOffice ? strictWord : word;
   let hasContent = false;
   for (const el of Array.from(root.getElementsByTagName('*'))) {
-    if (writing && el.namespaceURI === ns) {
+    if (forEdit && el.namespaceURI === ns) {
       if (el.localName === 'm' || el.localName === 't' && visible.test(el.textContent)) hasContent = true;
       if (requiredArgument(el) && !children(el).some(item =>
         item.localName !== 'r' || visible.test(item.textContent))) throw Error();
     }
     if (el.namespaceURI !== ns && el.namespaceURI !== w) throw Error();
+    if (el.namespaceURI === ns && el.localName === 'argPr') {
+      const parts = children(el);
+      if (parts.length > 1 || parts.some(child => child.namespaceURI !== ns ||
+          child.localName !== 'argSz' || children(child).length)) throw Error();
+    }
     if (el.namespaceURI === ns && el.localName === 'mrPr') throw Error();
     if (el.namespaceURI === ns && el.localName === 'mcs' && !validColumns(el, ns)) throw Error();
     if (el.namespaceURI === w && el.localName !== 'rPr' && children(el).length) throw Error();
     if (el.namespaceURI === ns && el.localName === 'pos' &&
         !['top','bot'].includes(el.getAttributeNS(ns, 'val'))) throw Error();
   }
-  if (writing && !hasContent) throw Error();
+  if (forEdit && !hasContent) throw Error();
   return tree;
+}
+
+// При чтении выделения можно предупредить о потере размера аргумента.
+// Это не меняет правил сверки ответа после записи.
+export function inspectWordSelection(xml) {
+  const warnings = new Set();
+  checkedTree(xml, true, warning => {
+    if (warning !== 'Свойство OMML «m:argPr» опущено. Сверьте результат с оригиналом.') checkWarning(warning);
+    warnings.add(warning);
+  });
+  return Object.freeze([...warnings]);
 }
 
 export function checkWordInsert(xml) {

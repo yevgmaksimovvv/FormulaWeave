@@ -54,8 +54,20 @@ namespace FormulaWeave.Tests
             Check(EquationXml.Package(source.Replace("<m:deg/>", "")).Contains("degHide"), "Docs hidden degree");
             Check(EquationXml.Package(Wrap("<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:b/><w:i/><w:color w:val=\"12AA34\"/>" +
                 "</w:rPr><m:t xml:space=\"preserve\"> 𝑥 </m:t></m:r>")).Contains("12AA34"), "color, bold, spaces");
-            Check(EquationXml.Package(Wrap("<m:sPre><m:sub/><m:sup/><m:e>" + Run("z") + "</m:e></m:sPre>"))
-                .Contains("sPre"), "prescript");
+            string pre = Wrap("<m:sPre><m:sub/><m:sup/><m:e>" + Run("z") + "</m:e></m:sPre>");
+            Reject(() => EquationXml.Package(pre), "both prescripts blank");
+            foreach (string index in new[] { "sub", "sup" })
+            {
+                string one = pre.Replace("<m:" + index + "/>", "<m:" + index + ">" + Run("1") + "</m:" + index + ">");
+                Check(EquationXml.Package(one).Contains("sPre"), "prescript " + index);
+                Reject(() => EquationXml.Package(one.Replace(Run("1"), Run("\u200B"))), "invisible prescript");
+            }
+            foreach (string sum in new[] { Operator("∑", Run("1"), Run("n"), ""), Operator("∑", Run("1"), "", "") })
+            {
+                Reject(() => EquationXml.Package(Wrap(Run("x") + sum)), "missing operand");
+                Reject(() => EquationXml.Package(Wrap(sum + Run("\u2060"))), "invisible operand");
+                Check(EquationXml.Package(Wrap(sum + Run(" ") + Run("x"))).Contains("nary"), "adjacent Docs operand");
+            }
             Check(EquationXml.Package(Wrap("<m:m><m:mr><m:e>" + Run("a") + "</m:e><m:e/></m:mr></m:m>"))
                 .Contains("m:mr"), "matrix");
             const string dPr = "<m:dPr><m:begChr m:val=\"{\"/><m:endChr m:val=\"}\"/></m:dPr>";
@@ -206,6 +218,8 @@ namespace FormulaWeave.Tests
                 Fraction("x").Replace(denominator, "<m:den>" + Run("\u200B\u2060\uFEFF") + "</m:den>"),
                 Fraction("x").Replace("</m:oMath>", "<m:future/></m:oMath>"),
                 Wrap("<m:f><m:num/><m:den>" + Run("y") + "</m:den></m:f>"),
+                Wrap("<m:sPre><m:sub/><m:sup/><m:e>" + Run("z") + "</m:e></m:sPre>"),
+                Wrap(Operator("∑", Run("1"), Run("n"), "")),
                 Wrap("<m:sSup><m:e>" + Run("x") + "</m:e><m:sup/></m:sSup>"),
                 Wrap("<m:m><m:mr><m:e/><m:e><m:f><m:num>" + Run("x") + "</m:num><m:den/></m:f></m:e></m:mr></m:m>")
             })

@@ -1,4 +1,4 @@
-import { checkWordInsert, wordMatch } from './verify.js';
+import { checkWordInsert, inspectWordSelection, wordMatch } from './verify.js';
 import { wordReadback } from '../core/result.js';
 import { parseFormula } from '../core/index.js';
 import { isRecord } from '../contracts/input.js';
@@ -85,7 +85,7 @@ function decode(message, writing) {
     case 'equation':
       if (typeof omml !== 'string' || !omml.trim() || omml.length > 262144) invalid();
       if (!writing) {
-        try { inspectEquation(omml); } catch { invalid(); }
+        try { return { kind, omml, warnings: inspectWordSelection(omml) }; } catch { invalid(); }
       }
       return { kind, omml };
     case 'text':
@@ -161,7 +161,8 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
     token = result.kind === 'unsupported' ? null : data.token;
     revision++;
     current.resolve(Object.freeze({ ...result, revision }));
-    publish(token ? 'ready' : 'unsupported', result.kind, result.reason);
+    const status = token ? result.warnings?.length ? 'review' : 'ready' : 'unsupported';
+    publish(status, result.kind, result.reason);
   }
 
   function checkIdle() {
@@ -200,11 +201,14 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
 
   async function insert(options = {}) {
     checkIdle();
-    if (!isRecord(options) || Object.keys(options).some(key => !['revision', 'omml', 'replaceText'].includes(key))) {
+    if (!isRecord(options) || Object.keys(options).some(key => !['revision', 'omml', 'replaceText', 'confirmWarnings'].includes(key))) {
       throw Error(refresh);
     }
     const { revision: target, omml, replaceText = false } = options;
-    if (!token || state.status !== 'ready' || target !== revision) throw new Error(refresh);
+    if (!token || target !== revision || !['ready', 'review'].includes(state.status)) throw new Error(refresh);
+    if (state.status === 'review' && options.confirmWarnings !== true) {
+      throw new Error('Проверьте предупреждения и подтвердите замену формулы.');
+    }
     if (typeof omml !== 'string' || !omml.trim() || omml.length > 262144) {
       throw new Error('Для вставки нужна непустая формула OMML длиной не более 262144 символов.');
     }

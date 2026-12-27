@@ -1,6 +1,7 @@
 // A separate channel for the visible Word panel. No clipboard payloads,
 // document packages, coordinates or arbitrary XML are sent to the host.
 import { isRecord } from '../contracts/input.js';
+import { knownToolsReply } from './index.js';
 import { wordWebView } from '../word/client.js';
 
 const failure = 'Не удалось сверить ответ Word. Обновите список формул.';
@@ -32,16 +33,16 @@ function validRequest(action, data) {
 }
 
 function validInventory(data) {
-  if (!key(data.token) || !Array.isArray(data.items) || data.items.length > 512 ||
+  if (!key(data.token) ||
     ![data.fields, data.pictures, data.embedded].every(count)) return false;
   let volume = 0;
   const ids = new Set();
   for (const [i, row] of data.items.entries()) {
-    if (!row || row.id !== 'm' + (i + 1) || row.ordinal !== i + 1 ||
+    if (row.id !== 'm' + (i + 1) || row.ordinal !== i + 1 ||
       ![row.paragraph, row.table, row.row, row.column].every(count) ||
       !['main', 'table'].includes(row.place) || !label(row.section, 160) || !/^s[1-9]\d{0,5}$/.test(row.sectionId) ||
       !label(row.readOnly, 1024) || (row.number != null && !/^\d{1,9}([.-]\d{1,9}){0,4}$/.test(row.number)) ||
-      typeof row.display !== 'boolean' || !Array.isArray(row.slots) || row.slots.length > 128) return false;
+      typeof row.display !== 'boolean') return false;
     ids.add(row.id);
     if (row.omml === null) {
       if (row.slots.length || !row.readOnly) return false;
@@ -49,14 +50,14 @@ function validInventory(data) {
     }
     if (typeof row.omml !== 'string' || row.omml.length > 131072 || (volume += row.omml.length) > 1048576) return false;
     for (const slot of row.slots) {
-      if (!slot || !count(slot.offset) || slot.key !== row.id + '.' + slot.offset ||
+      if (!count(slot.offset) || slot.key !== row.id + '.' + slot.offset ||
         !key(slot.role) || slot.symbol !== row.omml[slot.offset] || !label(slot.symbol, 1)) return false;
     }
   }
   const n = data.numbering;
-  return n && [n.addError, n.linkError, n.updateError].every(value => label(value, 1024)) &&
+  return [n.addError, n.linkError, n.updateError].every(value => label(value, 1024)) &&
     count(n.stale) && count(n.references) && [null, 'below', 'inline'].includes(n.placement) &&
-    (n.selected == null || ids.has(n.selected)) && Array.isArray(n.targets) && n.targets.length <= ids.size &&
+    (n.selected == null || ids.has(n.selected)) &&
     new Set(n.targets.map(t => t.target)).size === n.targets.length &&
     n.targets.every(t => ids.has(t.target) && [t.number, t.expected].every(v => /^\d{1,6}$/.test(v)));
 }
@@ -84,14 +85,13 @@ export function createToolsTransport({ webview, active, onInvalidate, timeout = 
     if (!pending || data.id !== pending.id) return;
     const cmd = clear();
     try {
-      if (!active() || !isRecord(data) || 'version' in data || 'action' in data || 'kind' in data) throw Error();
+      if (!active() || !knownToolsReply(cmd.action, data)) throw Error();
       if (data.ok === false && label(data.error, 1024) && data.error) {
         cmd.resolve({ ok: false, error: data.error });
         return;
       }
       if (data.ok !== true || (cmd.action === 'tools.scan' && !validInventory(data))) throw Error();
-      if (cmd.action === 'tools.prepare' && (!key(data.plan) || !Array.isArray(data.changes) ||
-          data.changes.length < 1 || data.changes.length > 128)) throw Error();
+      if (cmd.action === 'tools.prepare' && (!key(data.plan) || !data.changes.length)) throw Error();
       cmd.resolve(data);
     } catch { cmd.reject(new Error(failure)); }
   }

@@ -134,3 +134,30 @@ test('От исходника через библиотеку к модели Wo
   assert.deepEqual(actual.warnings, initial.warnings);
   assert.deepEqual(result.outcome.receiver, { kind: 'native-equation', check: 'readback', edit: null });
 });
+
+test('Прямая запись v1 отклоняет незаполненные позиции и неподтверждённые предупреждения', () => {
+  const draft = imported(source);
+  const writes = [];
+  const event = {
+    type: 'copy', cancelable: true, preventDefault() { this.defaultPrevented = true; },
+    clipboardData: { types: [], setData: (_, text) => writes.push(text) },
+  };
+  const power = serializeFormula(parseFormula('x^2', 'latex').tree, 'omml').text;
+  for (const [format, text] of [
+    ['latex', 'x^{}'], ['latex', '\\frac{1}{x_{}}'],
+    ['omml', power.replace(/<m:sup>.*?<\/m:sup>/, '<m:sup/>')],
+  ]) {
+    const record = { version: 1, format, target: format, text, warnings: [] };
+    assert.equal(copyFormula(event, record), false);
+    assert.throws(() => prepareCopy(draft, format, () => record), /подготовки/);
+  }
+  const record = { version: 1, format: 'ascii', target: 'ascii', text: 'x',
+    warnings: [{ code: 'appearance', message: 'Сверьте начертание.' }] };
+  assert.equal(copyFormula(event, record), false);
+  assert.ok(prepareCopy(draft, 'ascii', () => record).warnings.length);
+  assert.equal(event.defaultPrevented, undefined);
+  assert.deepEqual(writes, []);
+  const matrix = '\\begin{matrix}1&\\\\&4\\end{matrix}';
+  assert.equal(copyFormula(event, { version: 1, target: 'latex', format: 'latex', text: matrix, warnings: [] }), true);
+  assert.deepEqual(writes, [matrix]);
+});

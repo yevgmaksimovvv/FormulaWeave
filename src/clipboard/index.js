@@ -2,6 +2,7 @@ import { readWarnings, recordVersion } from '../contracts/input.js';
 import { ClipboardError, DOCS_MIME, plainDocsText, readDocsTree } from './docs.js';
 import { docsLatex } from './vocabulary.js';
 import { argumentAdvice } from './arguments.js';
+import { inspectTree } from '../core/inspection.js';
 import { copyOutcome } from '../core/result.js';
 import { copyHints, docsWarnings as docs, wordWarnings as word } from '../core/result-messages.js';
 import * as localCore from '../core/index.js';
@@ -205,12 +206,13 @@ export function copyFormula(event, prepared) {
     const version = recordVersion(prepared);
     const { format, target, warnings, text } = prepared;
     if (!data || data.types.length || format !== copyOutcome(target).format) return false;
-    readWarnings(warnings, version);
+    const notices = readWarnings(warnings, version);
     checkedText(text);
     if (version === 1) {
       // У прямой записи события нет диалога подтверждения потерь.
+      if (notices.length) return false;
       const parsed = localCore.parseFormula(text, format);
-      if (parsed.warnings.length || parsed.tree.type === 'row' && !parsed.tree.children.length) return false;
+      if (parsed.warnings.length || inspectTree(parsed.tree).missing.length) return false;
     }
     data.setData('text/plain', text);
     event.preventDefault();
