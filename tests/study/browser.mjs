@@ -89,7 +89,7 @@ try {
   await field.waitFor();
   assert.equal(await source.inputValue(), '');
   assert.equal(await source.getAttribute('placeholder'), null);
-  assert.equal(await surface.locator('#guide:visible,#examples:visible,#copy:visible,#hint:visible').count(), 0);
+  assert.equal(await surface.locator('#word-guide:visible,#guide:visible,#examples:visible,#copy:visible,#hint:visible').count(), 0);
   await inspect('first-task', true);
   await surface.getByRole('button', { name: 'Дробь', exact: true }).click();
   await surface.getByRole('button', { name: 'Корень', exact: true }).click();

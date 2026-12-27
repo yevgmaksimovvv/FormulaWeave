@@ -72,6 +72,15 @@ button:disabled {color:#9ba3b6}
 .meta {color:var(--muted);gap:6px}
 .meta .divider {margin:0 6px 0 15px}
 .meta button .icon {width:20px;height:20px}
+#word-guide {color:var(--accent-strong)}
+@media (min-width:951px) and (max-width:1080px) {
+  .meta:has(#word-guide:not([hidden])) :is(.local,.divider) {display:none}
+}
+@media (max-width:355px) {
+  #word-guide span {display:none}
+  #word-guide::before {content:"W";font-weight:700;font-size:17px}
+}
+#dialogTitle {overflow-wrap:anywhere}
 .local {font-size:13px;font-weight:480;gap:7px}
 .local .icon {color:var(--good);width:18px;height:18px}
 main.wrap {padding:clamp(28px,5vh,58px) 0}

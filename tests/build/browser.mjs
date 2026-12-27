@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {firstRun} from '../build/first-run.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,7 +13,7 @@ const engine = await chromium.launch({ headless: true, args: [
   '--disable-background-networking', '--disable-sync', '--disable-component-update', '--host-resolver-rules=MAP * ~NOTFOUND',
 ] });
 
-async function run(folder, nested, formula) {
+async function run(folder, nested, formula, first) {
   const base = nested ? 'https://example.invalid/tools/math/v1/' : pathToFileURL(folder + sep).href;
   const paths = new Map((await readdir(folder, { recursive: true }))
     .map(name => [base + name.split(sep).join('/'), join(folder, name)]));
@@ -63,6 +64,7 @@ async function run(folder, nested, formula) {
       assert.equal(await page.locator('#library .fw-profile').textContent(), 'Профиль браузера');
     }
     await page.evaluate(() => document.fonts.ready);
+    if (first) await firstRun(page,first);
     assert.deepEqual(errors, []);
     return result;
   } finally { await context.close(); }
@@ -78,7 +80,7 @@ try {
       const order = Object.entries(versions);
       if (i % 4 >= 2) order.reverse();
       for (const [version, path] of order) {
-        results.push({ mode, version, ...await run(path, nested, inputs[i % 2]) });
+        results.push({ mode, version, ...await run(path, nested, inputs[i % 2], !before && i === 0 && mode) });
       }
     }
     for (const [version, path] of Object.entries(versions)) {

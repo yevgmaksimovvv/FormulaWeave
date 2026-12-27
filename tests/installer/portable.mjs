@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {firstRun} from '../build/first-run.mjs';
 import { isAbsolute, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { strFromU8, strToU8, unzipSync } from 'fflate';
@@ -84,6 +85,7 @@ try {
   }
 
   await page.goto(base + 'index.html');
+  await firstRun(page, 'extracted ZIP');
   await page.locator('#navigation [aria-controls="docx"]').click();
   assert.equal(workers.length, 0);
   await click('demo');

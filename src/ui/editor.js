@@ -35,6 +35,7 @@ export function createEditor(mountField=mountMathField) {
   const listeners=new Set();
   const bindings=new Set();
   const draftKeys=new WeakMap();
+  const emptyPrompt=empty.cloneNode(true);
   let description='', hintState='';
   populateOptions(format,{auto:'Авто',...formats});
   populateOptions($('target'),targets);
@@ -150,7 +151,7 @@ export function createEditor(mountField=mountMathField) {
     if(showEmpty) {
       if(field.disabled) text(empty,'Используйте быстрый ввод');
       else if(kind==='invalid') text(empty,'Исправьте запись внизу');
-      else if(!empty.childElementCount) empty.innerHTML='Введите формулу<span> или выберите шаблон</span>';
+      else if(!empty.childElementCount) empty.replaceChildren(...emptyPrompt.cloneNode(true).childNodes);
     }
     text(format.options[0],tree && formats[draft.format]?'Авто · '+formats[draft.format]:'Авто');
     toggle(format,'value',view);

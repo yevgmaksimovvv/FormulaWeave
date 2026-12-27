@@ -43,7 +43,7 @@
 
 ## Как повторить проверку
 
-Из корня проекта после установки зависимостей [по инструкции](../README.md#собрать-только-редактор-для-браузера) выполните команду для Node.js 22 или новее.
+Из корня проекта после установки зависимостей [по инструкции](build.md) выполните команду для Node.js 22 или новее.
 
 ```sh
 node --test tests/core/result.test.js tests/clipboard/outcomes.test.js tests/clipboard/editor.test.js tests/word/client.test.js tests/word/editor.test.js

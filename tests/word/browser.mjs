@@ -57,6 +57,7 @@ async function check(browser, width, height, fromCaret = false) {
     });
     await page.goto(origin + 'index.html');
     await page.evaluate(() => document.fonts.ready);
+    assert.ok(await page.locator('#word-guide').isHidden());
     const read = page.locator('#word-selection');
     const apply = page.locator('#word-insert');
     const source = page.locator('#source');
