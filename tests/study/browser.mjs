@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { organizer } from './organizer.mjs';
 import { keyboard } from './keyboard.mjs';
+import { clipboard, installClipboardSpy } from './clipboard.mjs';
 
 const dist = new URL('../../study/dist/', import.meta.url);
 const screenshots = new URL(`../../study/.local/screenshots/${Date.now()}/`, import.meta.url);
@@ -23,15 +24,7 @@ try {
     return route.abort();
   });
   await context.addInitScript({ path: fileURLToPath(import.meta.resolve('axe-core/axe.min.js')) });
-  await context.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', { value: undefined });
-    for (const name of ['copy', 'cut', 'paste']) window.addEventListener(name, event => {
-      if (event.isTrusted) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-    }, true);
-  });
+  await context.addInitScript(installClipboardSpy);
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   page.on('pageerror', error => errors.push(error.message));
@@ -39,7 +32,7 @@ try {
     if (['error', 'warning'].includes(message.type())) errors.push(message.text());
   });
   page.on('download', item => downloads.push(item));
-  page.on('requestfailed', item => errors.push(item.failure().errorText));
+  page.on('requestfailed', item => errors.push([item.failure().errorText, item.url().split('/').pop()]));
   const click = id => page.locator('#' + id).click();
   const select = (id, value) => page.selectOption('#' + id, value);
   const surface = page.frameLocator('#surface');
@@ -216,6 +209,7 @@ try {
   assert.deepEqual([partial.tasks[0].completed, partial.tasks[0].firstMs, partial.tasks[0].stopReason], [false, null, 'technical']);
   await click('discard');
   await keyboard(page);
+  await clipboard(page, start);
   assert.equal(downloads.length, 1);
   assert.deepEqual(errors, []);
   await context.close();

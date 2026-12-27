@@ -10,8 +10,23 @@ for (const type of ['copy', 'cut', 'paste', 'dragover', 'drop']) {
   window.addEventListener(type, block, true);
 }
 window.addEventListener('keydown', event => {
-  if ((event.ctrlKey || event.metaKey) && ['KeyC', 'KeyX', 'KeyV'].includes(event.code)) block(event);
+  const { code, key, ctrlKey, metaKey, shiftKey } = event;
+  const dedicated = ['Paste', 'Copy', 'Cut'];
+  if (dedicated.includes(code) || dedicated.includes(key)
+      || ((ctrlKey || metaKey) && (['KeyC', 'KeyX', 'KeyV', 'Insert'].includes(code) || /^[cxv]$/i.test(key)))
+      || (shiftKey && ['Insert', 'Delete'].includes(code))) block(event);
 }, true);
+
+function restrictCommands(target) {
+  const execute = target.executeCommand.bind(target);
+  target.executeCommand = (...args) => {
+    // MathLive accepts selectors, command tuples and performWithFeedback wrappers.
+    const command = args.length === 1 ? args[0] : args;
+    if (/^(?:performwithfeedback[(,]\s*['"]?)*(?:pastefrom|copyto|cutto)clipboard\b/i
+      .test(String(command).trim().replaceAll('-', ''))) return false;
+    return execute(...args);
+  };
+}
 
 // In a file: iframe MathLive 0.111.4 would call postMessage with origin "null".
 // Mount its own keyboard here and avoid the cross-frame keyboard proxy.
@@ -64,3 +79,7 @@ function formulaWeave() {
 }
 
 window.studyEditor = document.body.dataset.method === 'mathlive' ? comparison() : formulaWeave();
+const activeField = document.getElementById('editor');
+restrictCommands(activeField);
+window.mathVirtualKeyboard.editToolbar = 'none';
+restrictCommands(window.mathVirtualKeyboard);
