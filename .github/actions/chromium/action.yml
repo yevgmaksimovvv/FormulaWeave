@@ -1,0 +1,11 @@
+name: Chromium for Playwright
+description: Check the hosted Linux image before installing OS packages
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        npx --no-install playwright install chromium --only-shell
+        if ! node --input-type=module -e "import { chromium } from 'playwright'; const browser = await chromium.launch(); await browser.close()"; then
+          npx --no-install playwright install --with-deps chromium --only-shell
+        fi

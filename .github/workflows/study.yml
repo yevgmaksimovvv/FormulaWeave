@@ -14,9 +14,9 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - run: node --version
+      - uses: ./.github/actions/node
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node study/build.mjs
       - run: node --test "tests/study/*.test.js"
-      - run: npx --no-install playwright install --with-deps chromium --only-shell
+      - uses: ./.github/actions/chromium
       - run: node tests/study/browser.mjs
