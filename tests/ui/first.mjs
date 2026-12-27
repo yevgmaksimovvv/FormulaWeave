@@ -7,7 +7,7 @@ export async function firstFraction(browser, browserPage, audit) {
   ]) {
     const {page,id,click,button,press,source,value,focused,shot,finish} =
       await browserPage(browser,width,height,scale,false,null,keyboard?'first-keys':'first-buttons');
-    const measure = () => page.evaluate(() => {
+    const measure = (target=page) => target.evaluate(() => {
       const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
       const box = document.getElementById('editor').getBoundingClientRect();
       return {
@@ -19,6 +19,18 @@ export async function firstFraction(browser, browserPage, audit) {
       };
     });
     const first = await measure();
+    if (process.env.FORMULAWEAVE_BEFORE) {
+      const prior = await browserPage(browser,width,height,scale,false,null,
+        keyboard?'previous-keys':'previous-buttons',process.env.FORMULAWEAVE_BEFORE);
+      const old = await measure(prior.page);
+      assert.equal(await prior.focused(),'editor');
+      if (keyboard) await prior.press('Alt+3','Tab','Enter');
+      else await prior.button('Дробь');
+      await prior.press('x','Tab','2');
+      assert.equal(await prior.value(),'\\frac{x}{2}');
+      console.log('Previous first fraction',width,height,scale,keyboard?'keyboard':'buttons',JSON.stringify(old));
+      await prior.finish();
+    }
     assert.equal(first.templates,4);
     assert.ok(first.inside, JSON.stringify(first));
     assert.equal(first.overflow,0);
@@ -38,7 +50,14 @@ export async function firstFraction(browser, browserPage, audit) {
     assert.ok(!await id('dialog').isVisible());
     await click('clear');
     assert.equal(await source(),'');
-    assert.equal((await measure()).templates,4);
+    const cleared = await measure();
+    assert.equal(cleared.templates,4);
+    assert.ok(cleared.inside);
+    if (keyboard) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:2});
+      await page.waitForFunction(()=>window.visualViewport.scale >= 1.99);
+    }
     await press('Alt+3','Tab','Tab');
     assert.equal(await focused(),'moreTemplates');
     await press('Enter');
@@ -54,6 +73,7 @@ export async function firstFraction(browser, browserPage, audit) {
     await press('Tab','Enter');
     assert.equal(await id('moreTemplates').getAttribute('aria-expanded'),'false');
     assert.equal((await measure()).templates,4);
+    if (keyboard) assert.ok(await page.evaluate(()=>window.visualViewport.scale >= 1.99));
     await press('Alt+2');
     assert.equal(await focused(),'source');
     console.log('First fraction',width,height,scale,keyboard?'keyboard':'buttons',JSON.stringify({first,expanded}));
