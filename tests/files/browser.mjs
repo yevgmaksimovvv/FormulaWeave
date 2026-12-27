@@ -96,6 +96,24 @@ async function equationCopy(ui) {
   await checkText(ui,corrected);
   assert.equal(await find('.ff-target option').count(),3);
   assert.ok(await find(submit).isDisabled());
+  const partial = '\uFEFF% 𝑥\r\n\\begin{align}f(x)&=1\\label{a}\\\\\r\ng(x)&=\\eqref{a}\\notag';
+  const complete = partial+'\\end{align}';
+  await upload(ui,'неполный.tex',partial);
+  await checkText(ui,partial);
+  assert.ok(await find(submit).isDisabled());
+  await find('.ff-repair').fill('\\end{align}');
+  await click('.ff-change');
+  await checkText(ui,complete);
+  assert.ok(await find(submit).isEnabled());
+  await click('.ff-undo');
+  await checkText(ui,partial);
+  await click('.ff-redo');
+  await checkText(ui,complete);
+  await upload(ui,'строки.tex',complete);
+  await find('.ff-target').selectOption('1');
+  await find('.ff-digit').fill('z');
+  await click('.ff-change');
+  await checkText(ui,complete.replace('g(x)','g(z)'));
   const blocked = equation.replace('\\ref','\\unknown{a}\\ref');
   await upload(ui,'макрос.tex',blocked);
   await checkText(ui,blocked);
@@ -103,6 +121,20 @@ async function equationCopy(ui) {
   assert.ok(await find(submit).isDisabled());
   await click(cancel);
   assert.equal(await ui.source(),formula);
+  const branches = '\\begin{cases}1&x>0\\\\0&x<0\\end{cases}';
+  for (const cases of [branches, '\\[' + branches + '\\]', branches.replace('1&','\\mathbf{x}&'),
+      branches.replace('1&','f(x)&')]) {
+    await click(trigger);
+    await click(open);
+    await upload(ui,'ветви.tex',cases);
+    if (cases.includes('f(x)')) await click('.ff-as-formula');
+    assert.equal(await find(submit).innerText(),'Открыть в редакторе');
+    if (await find(agree).count()) await find(agree).check();
+    await click(submit);
+    assert.equal(await ui.source(),cases);
+    await ui.press('Control+z');
+    assert.equal(await ui.source(),formula);
+  }
   console.log('Reopened .tex copy with one changed byte and preserved reference OK');
 }
 

@@ -25,6 +25,7 @@ jobs:
       - name: Prepare pdfLaTeX on the disposable runner
         run: |
           sudo apt-get -q update
-          sudo apt-get -q install -y --no-install-recommends texlive-latex-base
+          sudo apt-get -q install -y --no-install-recommends texlive-latex-base texlive-latex-recommended qpdf poppler-utils
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node tests/files/reference.mjs
+      - run: node tests/files/links.mjs
