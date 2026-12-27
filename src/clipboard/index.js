@@ -1,3 +1,4 @@
+import { readWarnings, recordVersion } from '../contracts/input.js';
 import { ClipboardError, DOCS_MIME, plainDocsText, readDocsTree } from './docs.js';
 import { docsLatex } from './vocabulary.js';
 import { argumentAdvice } from './arguments.js';
@@ -201,7 +202,9 @@ export function copyFormula(event, prepared) {
   if (event?.type !== 'copy' || event.defaultPrevented || !event.cancelable) return false;
   try {
     const data = event.clipboardData;
+    const version = recordVersion(prepared);
     if (!data || data.types.length || prepared.format !== copyOutcome(prepared.target).format) return false;
+    readWarnings(prepared.warnings, version);
     data.setData('text/plain', checkedText(prepared.text));
     event.preventDefault();
     return true;

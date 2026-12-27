@@ -1,3 +1,5 @@
+import { isFormat, readWarnings, recordVersion } from '../contracts/input.js';
+import { importWarningText } from '../core/records.js';
 import { mathLiveDraftSource, parseFormula, serializeFormula } from '../core/index.js';
 import { checkString, checkTree } from '../core/tree.js';
 import { copyOutcome } from '../core/result.js';
@@ -227,11 +229,15 @@ function templateGroups(parsed, slots) {
 }
 
 export function makeDraft(source, format = 'auto', options = {}, visual = false) {
-  const { context = null, warnings = [], tree:provided } = options;
+  const version = recordVersion(options);
+  const { context = null, tree:provided } = options;
+  const warnings = readWarnings(options.warnings === undefined ? [] : options.warnings, version)
+    .map(warning => version === 1 ? importWarningText(warning) : warning.message);
+  if (version === 1 && (provided !== undefined || context !== null)) throw Error('Проверьте данные формулы.');
   checkString(source);
-  if (!provided && format!=='auto' && format!=='mathlive' && !Object.hasOwn(formats,format)) throw Error('Выберите формат ввода.');
+  if (format!=='auto' && format!=='mathlive' && !isFormat(format)) throw Error('Выберите формат ввода.');
   if (context !== null && typeof context !== 'string') throw Error('Неверная привязка формулы.');
-  if (!Array.isArray(warnings) || warnings.some(w => typeof w !== 'string')) throw Error('Проверьте предупреждения при импорте.');
+  if (provided !== undefined && !provided) throw Error('Проверьте дерево формулы.');
   if (!source.trim() && !provided) return {...emptyDraft(context),source,format};
   if (!provided) checkInput(source);
   const extra = [];
@@ -353,9 +359,13 @@ function providerRecord(provider, tree, target) {
   try {
     const record = provider(structuredClone(tree),target);
     if (record==null) return null;
-    const {text, format, warnings, hint, target:destination} = record;
-    if (!Array.isArray(warnings)) throw Error();
-    return {text,format,target:destination,warnings:[...warnings],hint};
+    const version = recordVersion(record);
+    const {text, format, hint, target:destination} = record;
+    if (version === 1 && !isFormat(format)) throw Error();
+    checkString(text);
+    if (!text.trim()) throw Error();
+    const warnings = readWarnings(record.warnings,version).map(warning => warning.message);
+    return {text,format,target:destination,warnings,hint};
   } catch {
     throw Error('Проверьте результат подготовки формулы для копирования.');
   }

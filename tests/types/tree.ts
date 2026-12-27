@@ -1,5 +1,5 @@
 import type { FormulaNode } from '../../src/contracts/tree.js';
-import { checkTree, diagnostics, fraction, matrix, root, row, symbol } from '../../src/core/tree.js';
+import { checkTree, diagnostics, fraction, matrix, root, row, script, symbol } from '../../src/core/tree.js';
 
 const { warn } = diagnostics();
 const x = symbol('x');
@@ -16,3 +16,5 @@ fraction(x);
 checkTree({ type: 'fraction', numerator: x, bar: 'bar' }, warn);
 // @ts-expect-error Для пустой ячейки нужен row([]).
 matrix([[null]], warn);
+// @ts-expect-error Узел индекса требует нижнюю или верхнюю позицию.
+script(x, null, null);

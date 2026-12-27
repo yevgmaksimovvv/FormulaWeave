@@ -1,3 +1,4 @@
+import { importWarnings } from '../core/result-messages.js';
 import { docsFences, docsFunctions, docsMarks, docsOperators, docsSigns } from './vocabulary.js';
 
 // Этот формат доступен только на чтение. Никакие строки из него не
@@ -124,10 +125,10 @@ function operation(command, [a, b, c], warn) {
   switch (command) {
     case '\\frac': return { type: 'fraction', numerator: a, denominator: b, bar: 'bar' };
     case '\\binomab':
-      warn?.('По команде Google Документов восстановлен биномиальный коэффициент. Проверьте скобки и отсутствие дробной черты.');
+      warn?.(importWarnings.binomial);
       return fence('()', { type: 'fraction', numerator: a, denominator: b, bar: 'noBar' });
     case '\\boldsymbol':
-      warn?.('Восстановлено жирное начертание из Google Документов. Сверьте его с оригиналом.');
+      warn?.(importWarnings.bold);
       return { type: 'style', body: a, variant: 'bold-italic', color: null };
     case '\\limab': {
       const sub = { type: 'row', children: [...parts(a), symbol('→', 'operator'), ...parts(b)] };

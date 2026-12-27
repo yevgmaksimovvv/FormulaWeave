@@ -20,6 +20,7 @@
     "test:library:ui": "node tests/library/browser.mjs",
     "measure:library": "node tests/library/measure.mjs",
     "test:word-tools-ui": "node tests/word-tools/browser.mjs",
+    "test:contracts": "node --test \"tests/contracts/*.test.js\"",
     "test:core": "node --test \"tests/core/*.test.js\"",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "test:boundaries": "node --test tests/architecture/imports.test.js"

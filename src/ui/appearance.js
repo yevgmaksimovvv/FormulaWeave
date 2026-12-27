@@ -1,8 +1,7 @@
 import {style} from '../core/tree.js';
 import {serializeFormula} from '../core/index.js';
 import {makeDraft, unique} from './model.js';
-
-const faces = ['normal', 'bold', 'italic', 'bold-italic'];
+import {faces} from '../contracts/input.js';
 
 // Translate only commands in the trusted renderer dialect. In MathLive 0.111
 // \bm is upright bold, \mathbfit is bold italic and \mathnormal is italic.

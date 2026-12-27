@@ -177,7 +177,8 @@ test('замена текста требует логического true, от
 test('неизвестное состояние, посторонняя структура или повреждённый ответ блокируют запись', async () => {
   const webview = new Channel(), client = createWordClient({ webview });
   for (const invalid of [
-    { kind: 'field' }, { kind: 'text', text: 'a\rb' }, { kind: 'text', text: 'q'.repeat(8193) },
+    { version: 2 }, { version: null }, { version: '1' }, { action: 'future' },
+    { kind: 'equation', omml: '<bad' }, { kind: 'field' }, { kind: 'text', text: 'a\rb' }, { kind: 'text', text: 'q'.repeat(8193) },
     { kind: 'equation' }, { kind: 'equation', omml: 'z'.repeat(262145) },
     { token: null }, { ok: 'true' }, { ok: false, error: { code: 'error' } },
   ]) {
@@ -240,4 +241,22 @@ test('ошибка отображения при отправке не прив�
   assert.equal(webview.sent.length, 1);
   assert.equal(client.state.status, 'error');
   client.dispose();
+});
+
+test('Версия ответа с текущим id проверяется и после отправки записи', async t => {
+  const webview = new Channel(), client = createWordClient({ webview });
+  t.after(() => client.dispose());
+  const pending = client.selection();
+  webview.select('caret');
+  const { revision } = await pending;
+  const xml = omml('x');
+  await assert.rejects(client.insert({ revision, omml: xml, version: 2 }));
+  await assert.rejects(client.insert({ revision, omml: '<broken' }));
+  assert.equal(webview.sent.length, 1);
+  const write = client.insert({ revision, omml: xml });
+  webview.select('equation', { omml: xml, version: 2 });
+  await assert.rejects(write, /Не удалось подтвердить вставку/);
+  assert.equal(client.state.status, 'error');
+  await assert.rejects(client.insert({ revision: client.state.revision, omml: xml }), /Заново/);
+  assert.equal(webview.sent.length, 2);
 });

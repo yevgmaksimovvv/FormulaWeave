@@ -1,3 +1,5 @@
+import { isRecord } from '../contracts/input.js';
+
 // The main-story XML and COM objects stay in Word. The editor sees isolated
 // OMML, position labels and opaque selection / confirmation tickets.
 const stale = 'Документ или выбор изменился. Обновите список формул Word.';
@@ -88,6 +90,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
     let answered = false;
     try {
       const result = await request('tools.' + action, payload);
+      requireValue(isRecord(result) && !('version' in result) && !('kind' in result) && !('action' in result), failure);
       answered = true;
       requireValue(generation === before, failure);
       requireValue(result?.ok === true, result?.error || failure);

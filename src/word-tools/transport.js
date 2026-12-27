@@ -1,5 +1,6 @@
 // A separate channel for the visible Word panel. No clipboard payloads,
 // document packages, coordinates or arbitrary XML are sent to the host.
+import { isRecord } from '../contracts/input.js';
 import { wordWebView } from '../word/client.js';
 
 const failure = 'Не удалось сверить ответ Word. Обновите список формул.';
@@ -16,7 +17,7 @@ const label = (value, limit) => typeof value === 'string' && value.length <= lim
 
 function validRequest(action, data) {
   const keys = actions.get(action);
-  if (!keys || !data || typeof data !== 'object') return false;
+  if (!keys || !isRecord(data)) return false;
   const names = Object.keys(data);
   if (action === 'tools.scan' && names.length === 1) return names[0] === 'refresh' && data.refresh === true;
   if (keys.length !== names.length || keys.some(k => !Object.hasOwn(data, k))) return false;
@@ -83,7 +84,7 @@ export function createToolsTransport({ webview, active, onInvalidate, timeout = 
     if (!pending || data.id !== pending.id) return;
     const cmd = clear();
     try {
-      if (!active()) throw Error();
+      if (!active() || !isRecord(data) || 'version' in data || 'action' in data || 'kind' in data) throw Error();
       if (data.ok === false && label(data.error, 1024) && data.error) {
         cmd.resolve({ ok: false, error: data.error });
         return;

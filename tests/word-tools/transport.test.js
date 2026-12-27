@@ -51,7 +51,7 @@ test('Служебное окно, фрейм, чужой экземпляр, п
 
 test('Отказ при потере активности и подмене ответа, сброс и таймаут без повтора записи', async () => {
   const { host, link, status } = setup(15);
-  for (const bad of [{ items: [{}] }, { token: null }, { items: Array(513).fill({}) }, { numbering: null }]) {
+  for (const bad of [{ version: 2 }, { kind: 'new' }, { items: [{}] }, { token: null }, { items: Array(513).fill({}) }, { numbering: null }]) {
     const result = link.request('tools.scan', {});
     host.reply({ ...fixture(), ...bad });
     await assert.rejects(result);

@@ -1,5 +1,7 @@
 import { wordMatch } from './verify.js';
-import { resultKinds, wordOutcome } from '../core/result.js';
+import { wordReadback } from '../core/result.js';
+import { parseFormula } from '../core/index.js';
+import { isRecord } from '../contracts/input.js';
 
 const entry = 'https://formulaweave.invalid/index.html';
 const unavailable = 'Связь с Word доступна только в установленной надстройке.';
@@ -57,14 +59,34 @@ function safeString(value, limit) {
   return typeof value === 'string' && value.length > 0 && value.length <= limit && !controlCodes.test(value);
 }
 
+export function inspectEquation(omml) {
+  const { tree, warnings } = parseFormula(omml, 'omml');
+  if (tree.type === 'row' && !tree.children.length) {
+    throw new Error('В уравнении нет распознанных элементов.');
+  }
+  return warnings;
+}
+
+// Действующая надстройка не передаёт версию. Версия 1 сообщения
+// с исходником не устанавливает совместимость с командами Word.
 function decode(message, writing) {
   const { kind, token, omml, text, reason, error } = message;
-  if (message.ok === false && errors.has(error)) throw new Error(error);
   const invalid = () => { throw new Error(writing ? unknown : 'Word вернул некорректное выделение. ' + refresh); };
+  if (!isRecord(message) || 'version' in message) invalid();
+  if (message.ok === false && errors.has(error)) throw new Error(error);
+  const fields = ['id', 'ok', 'token', 'kind'];
+  if (kind === 'equation') fields.push('omml');
+  if (kind === 'text') fields.push('text');
+  if (kind === 'unsupported') fields.push('reason');
+  if (writing) fields.push('outcome'); // Игнорируем. Подтверждение строим только после сверки.
+  if (Object.keys(message).some(key => !fields.includes(key))) invalid();
   if (message.ok !== true || !safeString(token, 128) || (writing && kind !== 'equation')) invalid();
   switch (kind) {
     case 'equation':
       if (typeof omml !== 'string' || !omml.trim() || omml.length > 262144) invalid();
+      if (!writing) {
+        try { inspectEquation(omml); } catch { invalid(); }
+      }
       return { kind, omml };
     case 'text':
       if (!safeString(text, 8192)) invalid();
@@ -126,9 +148,7 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
         if (!match) throw new Error(unknown);
         // Только ответ на текущую запись после сверки OMML. Повторную
         // правку после сохранения и открытия этот запрос не проверяет.
-        result.outcome = Object.freeze({ ...wordOutcome, receiver: Object.freeze({
-          kind: resultKinds.equation.kind, check: 'readback', edit: null,
-        }) });
+        result.outcome = wordReadback(match);
         if (match === 'asterisk') result.normalizedAsterisk = true;
       }
     } catch (error) {
@@ -171,18 +191,25 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
     });
   }
 
-  async function selection({ explicit = false } = {}) {
+  async function selection(options = {}) {
     checkIdle();
+    if (!isRecord(options) || Object.keys(options).some(key => key !== 'explicit')) throw Error(refresh);
+    const { explicit = false } = options;
     return request({ action: 'selection', ...(explicit === true ? { refresh: true } : {}) });
   }
 
-  async function insert({ revision: target, omml, replaceText = false } = {}) {
+  async function insert(options = {}) {
     checkIdle();
+    if (!isRecord(options) || Object.keys(options).some(key => !['revision', 'omml', 'replaceText'].includes(key))) {
+      throw Error(refresh);
+    }
+    const { revision: target, omml, replaceText = false } = options;
     if (!token || state.status !== 'ready' || target !== revision) throw new Error(refresh);
     if (typeof omml !== 'string' || !omml.trim() || omml.length > 262144) {
       throw new Error('Для вставки нужна непустая формула OMML длиной не более 262144 символов.');
     }
     if (state.kind === 'text' && replaceText !== true) throw new Error('Подтвердите замену выделенного текста.');
+    inspectEquation(omml);
     return request({ action: 'insert', token, omml, ...(state.kind === 'text' ? { replaceText: true } : {}) });
   }
 

@@ -1,16 +1,7 @@
-import { parseFormula } from '../core/index.js';
 import { wordOutcome } from '../core/result.js';
-import { createWordClient, wordWebView } from './client.js';
+import { createWordClient, inspectEquation, wordWebView } from './client.js';
 
 export { createWordClient, wordWebView } from './client.js';
-
-function inspectEquation(omml) {
-  const { tree, warnings } = parseFormula(omml, 'omml');
-  if (tree.type === 'row' && !tree.children.length) {
-    throw new Error('В уравнении нет распознанных элементов.');
-  }
-  return warnings;
-}
 
 const labels = {
   caret: 'Вставить в Word',

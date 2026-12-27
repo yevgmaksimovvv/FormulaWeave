@@ -193,6 +193,10 @@ namespace FormulaWeave.Tests
             object earlier = Selection(editor, "caret")["token"];
             object token = Selection(editor, "caret")["token"];
             Insert(editor, earlier, false);
+            Request(editor, new { id = "v2", version = 2, action = "insert", token = token, omml = Fraction("x") }, false);
+            var future = new Target(null, null, 0, 0, 0, 0, 0, "future", null, null, null, false);
+            Check(!future.Writable && !future.Matches(future), "unknown selection kind");
+            Check(doc.Writes == 0 && word.UndoRecord.Starts == 0, "unknown version modified document");
             Request(editor, new { id = "x", action = "insert", token = token, omml = "<malformed" }, false);
             Check(doc.Writes == 0, "bad XML reached Word");
             var inserted = Insert(editor, token, true);
