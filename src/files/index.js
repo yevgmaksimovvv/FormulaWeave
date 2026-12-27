@@ -1,6 +1,7 @@
 import {button, element, labelButton, preview} from '../library/components.js';
 import {formats} from '../ui/model.js';
 import {types, readLocalFile, previewFile, previewExport} from './model.js';
+import {editProject, previewProject} from './macros.js';
 import {openEquation} from './equation.js';
 import {FileProblem, chooseFormula, saveFormula} from './io.js';
 
@@ -33,7 +34,8 @@ function controls() {
   modes.setAttribute('aria-label','Действие с файлом');
   const open = button('Открыть', '', 'upload');
   const save = button('В файл', '', 'download');
-  modes.append(open, save);
+  const macros = button('Макросы','ff-macros');
+  modes.append(open, macros, save);
 
   const input = element('div', 'ff-input');
   const choose = button('Выбрать файл', 'primary');
@@ -54,7 +56,7 @@ function controls() {
   const submit = button('', 'primary');
   footer.append(cancel, submit);
   dialog.append(header, modes, input, picker, output, feedback, footer);
-  return {dialog, close, open, save, input, choose, supported, picker, select, output, feedback, cancel, submit};
+  return {dialog, close, open, macros, save, input, choose, supported, picker, select, output, feedback, cancel, submit};
 }
 
 export function installFormulaFiles(editor, opened) {
@@ -139,13 +141,13 @@ export function installFormulaFiles(editor, opened) {
     }
     function updateButtons() {
       const busy = !!pending;
-      ui.open.disabled = ui.choose.disabled = ui.select.disabled = busy;
+      ui.macros.disabled = ui.open.disabled = ui.choose.disabled = ui.select.disabled = busy;
       ui.save.disabled = busy || !snapshot.ready;
       ui.close.disabled = ui.cancel.disabled = !!pending?.committing;
       if (consent) consent.disabled = busy;
       ui.submit.disabled = busy || !record || !!consent && !consent.checked;
-      ui.output.inert = busy && !!equation;
-      ui.submit.textContent = equation ? 'Сохранить копию .tex' : mode === 'open' ? 'Открыть в редакторе' : 'Сохранить файл';
+      ui.output.inert = busy && (!!equation || mode === 'macros');
+      ui.submit.textContent = equation || mode === 'macros' ? 'Сохранить копию .tex' : mode === 'open' ? 'Открыть в редакторе' : 'Сохранить файл';
       ui.submit.hidden = mode === 'open' && !selected;
       ui.output.setAttribute('aria-busy',String(busy));
     }
@@ -276,11 +278,46 @@ export function installFormulaFiles(editor, opened) {
       redo.onclick = () => act(session.redo);
       refresh();
     }
+    function showProject() {
+      const original = selected ? new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(selected.bytes) : '';
+      const area = textBox('Исходник проекта LaTeX',selected?.text ?? '');
+      area.classList.add('ff-project');
+      area.readOnly = false;
+      area.rows = 5;
+      area.autocomplete = 'off';
+      area.placeholder = '\\newcommand{\\R}{\\mathbb{R}}\n\\R^n\\to\\R';
+      const source = element('label','ff-source','Исходник проекта LaTeX');
+      source.append(area);
+      const verify = button('Проверить и показать','ff-preview-macros');
+      const view = element('div','ff-expression');
+      ui.output.append(source,element('p','ff-muted','Введите определения \\newcommand и одну формулу. Например, \\newcommand{\\sq}[1]{#1^2} и \\sq{x}. Определения действуют только в этом файле. Сохраните копию до смены режима или закрытия окна.'),verify,view);
+      function clear() {
+        record = null;
+        view.replaceChildren();
+        say();
+        updateButtons();
+      }
+      area.oninput = clear;
+      verify.onclick = () => {
+        if (pending || mode !== 'macros' || !area.isConnected || !live()) return;
+        clear();
+        try {
+          const project = previewProject(editProject(original,area.value));
+          view.append(preview(project.tree));
+          record = {format:'latex',copy:true,text:project.text,originalName:selected?.name ?? ''};
+          say(['В копии останутся исходные вызовы макросов.',...project.warnings].join(' '));
+          updateButtons();
+        } catch (error) {
+          failure(error,'Не удалось показать формулу. Проверьте проект.',true);
+        }
+      };
+    }
     function reveal(asFragment = false) {
       ui.output.replaceChildren();
       record = consent = null;
       say();
       try {
+        if (mode === 'macros') return showProject();
         if (mode === 'open' && !selected) return;
         equation = !asFragment && mode === 'open' ? openEquation(selected) : null;
         if (equation) {
@@ -360,6 +397,8 @@ export function installFormulaFiles(editor, opened) {
       if (pending || next === mode) return;
       mode = next;
       resetChoice();
+      ui.macros.setAttribute('aria-pressed',String(mode === 'macros'));
+      if (mode === 'macros') ui.supported.textContent = 'Проект .tex в UTF-8. Выберите файл или введите текст ниже.';
       ui.open.setAttribute('aria-pressed',String(mode === 'open'));
       ui.save.setAttribute('aria-pressed',String(mode === 'save'));
       ui.input.hidden = mode === 'save';
@@ -372,17 +411,21 @@ export function installFormulaFiles(editor, opened) {
       if (mode === 'save') saving = ui.select.value;
       reveal();
     };
+    ui.macros.onclick = () => setMode('macros');
     ui.open.onclick = () => setMode('open');
     ui.save.onclick = () => setMode('save');
 
     ui.choose.onclick = async () => {
       const request = begin('Выберите файл на этом устройстве.');
       if (!request) return;
-      resetChoice();
-      record = consent = null;
-      ui.output.replaceChildren();
-      pickFormats([]);
-      updateButtons();
+      const project = mode === 'macros';
+      if (!project) {
+        resetChoice();
+        record = consent = null;
+        ui.output.replaceChildren();
+        pickFormats([]);
+        updateButtons();
+      }
       let reading = false;
       try {
         const file = await chooseFormula(request.signal, () => check(request));
@@ -390,7 +433,8 @@ export function installFormulaFiles(editor, opened) {
         if (!file) return say('Выбор отменён.');
         reading = true;
         say('Проверяем запись…');
-        const data = await readLocalFile(file);
+        if (project && !/\.tex$/i.test(file.name)) throw Error('Выберите проект .tex.');
+        const data = await readLocalFile(file,project);
         check(request);
         selected = {...data,name:file.name};
         const txt = data.extension === '.txt';
@@ -406,7 +450,7 @@ export function installFormulaFiles(editor, opened) {
       } finally {
         complete(request);
         if (active === session && !pending) {
-          const field = equation && ui.output.querySelector(equation.missing ? '.ff-repair' : equation.targets.length ? '.ff-target' : '.ff-text');
+          const field = project ? ui.output.querySelector('.ff-project') : equation && ui.output.querySelector(equation.missing ? '.ff-repair' : equation.targets.length ? '.ff-target' : '.ff-text');
           (field || (ui.picker.hidden ? ui.choose : ui.select)).focus();
         }
       }

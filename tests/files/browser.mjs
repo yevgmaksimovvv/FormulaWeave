@@ -564,3 +564,75 @@ async function host(ui) {
 
 await freshProfile(profile=>run(profile,host,{virtual:true,init:setupPicker}));
 console.log('Модель файлового диалога: привязки, повторы, задержки, отказы и проверка нового файла — успешно.');
+
+await freshProfile(async profile => {
+  const box = '.ff-project', check = '.ff-preview-macros', math = '.ff-dialog .fw-preview math';
+  const visible = text => text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+  const projects = ['x','y'].map((value,index)=>({
+    value, digit:String(index+3),
+    text:'\uFEFF\\newcommand{\\R}{'+value+'}\r\n\\begin{equation}\n\\R^n\\to\\R\r\n\\end{equation}\n',
+  }));
+  async function start({click,find}) {
+    await click(trigger);
+    await click('.ff-macros');
+    assert.equal(await find(box).inputValue(),'');
+  }
+  async function verify({click,find}, expected) {
+    assert.equal(await find(math).count(),0);
+    await click(check);
+    await find(math+' msup').waitFor();
+    assert.equal((await find(math).textContent()).replace(/\s/g,''),expected);
+  }
+  async function reject({find,click}, text, reason) {
+    await find(box).fill(text);
+    assert.ok(await find(submit).isDisabled());
+    await click(check);
+    assert.match(await find('.ff-feedback').innerText(),reason);
+    assert.ok(await find(box).isEditable());
+    assert.equal(await find(box).inputValue(),text);
+    assert.equal(await find(math).count(),0);
+    assert.ok(await find(submit).isDisabled());
+  }
+  await run(profile,async ui => {
+    const {find,click,page} = ui;
+    const draft = await ui.source();
+    for (const p of projects) {
+      await start(ui);
+      await upload(ui,p.value+'.tex',p.text);
+      assert.equal(await find(box).inputValue(),visible(p.text));
+      await verify(ui,p.value+'n→'+p.value);
+      await find(box).fill(visible(p.text).replace('^n','^'+p.digit));
+      assert.ok(await find(submit).isDisabled());
+      await verify(ui,p.value+p.digit+'→'+p.value);
+      assert.equal(await find(submit).innerText(),'Сохранить копию .tex');
+      const pending = page.waitForEvent('download');
+      await click(submit);
+      const copy = await pending;
+      p.bytes = await readFile(await copy.path());
+      assert.deepEqual(p.bytes,Buffer.from(p.text.replace('^n','^'+p.digit)));
+      assert.equal(await ui.source(),draft);
+    }
+  });
+  await run(profile,async ui => {
+    const {find,click} = ui;
+    const sq = '\\newcommand{\\sq}[1]{#1^2}\n';
+    await start(ui);
+    await reject(ui,sq+'\\R',/неизвестный макрос.*\\R/i);
+    await find(box).fill(sq+'\\sq{z}');
+    await verify(ui,'z2');
+    await reject(ui,'\\newcommand{\\R}{\\R}\n\\R',/рекурс/i);
+    await reject(ui,sq+'\\input{other}',/запрещ|недопустим/i);
+    await reject(ui,sq+'\\href{https://example.invalid}{z}',/запрещ|недопустим/i);
+    await reject(ui,sq+'z'.repeat(16385),/предел|размер/i);
+    await click(cancel);
+    for (const p of projects.toReversed()) {
+      await start(ui);
+      await upload(ui,'copy.tex',p.bytes);
+      assert.equal(await find(box).inputValue(),visible(p.text.replace('^n','^'+p.digit)));
+      await verify(ui,p.value+p.digit+'→'+p.value);
+      await reject(ui,sq+'\\R',/неизвестный макрос.*\\R/i);
+      await click(cancel);
+    }
+  });
+});
+console.log('Two macro projects, byte comparison and independent restart OK');
