@@ -1,14 +1,14 @@
 import { icon } from './icons.js';
 const $=id=>document.getElementById(id);
 
-export function attachControls({field,source,focus,focusTabs,undo,redo,copy,notify,getPanel,updateOverflow}) {
+export function attachControls({field:port,source,focus,focusTabs,command,notify,getPanel,updateOverflow}) {
+  const field=port.element;
   for(const name of ['undo','redo','clear','copy']) {
     $(name).addEventListener('pointerdown',event=>{
       if(event.pointerType==='mouse') event.preventDefault();
     });
   }
-  $('undo').onclick=undo;
-  $('redo').onclick=redo;
+  for(const name of ['undo','redo','clear','copy','restore']) $(name).onclick=()=>command(name);
   document.querySelector('.stage').addEventListener('click',event=>{
     if(event.target!==field) focus();
   });
@@ -40,9 +40,7 @@ export function attachControls({field,source,focus,focusTabs,undo,redo,copy,noti
   field.addEventListener('keyup',event=>{
     if (!['Tab','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.code)) return;
     if(document.activeElement!==field) return;
-    const selected=field.getValue(field.selection,'latex');
-    const line=selected.includes('\\placeholder')?'Выбрано пустое поле. Позиция '+field.position+'.':
-      selected?'Выделен фрагмент.':'Позиция '+field.position+' из '+field.lastOffset+'.';
+    const line=port.positionNotice();
     if(lastPosition===line) return;
     $('positionNotice').textContent=line;
     lastPosition=line;
@@ -60,8 +58,8 @@ export function attachControls({field,source,focus,focusTabs,undo,redo,copy,noti
     }
     if(ctrl && !event.altKey && ['KeyZ','KeyY'].includes(key) &&
         ([source,field].includes(active) || active?.closest('.fw-appearance'))) {
-      handle(key==='KeyZ'&&!event.shiftKey?undo:redo);
-    } else if(ctrl && !event.altKey && key==='KeyC' && active===field) handle(copy);
+      handle(()=>command(key==='KeyZ'&&!event.shiftKey?'undo':'redo'));
+    } else if(ctrl && !event.altKey && key==='KeyC' && active===field) handle(()=>command('copy'));
     else if(event.altKey&&!ctrl && key==='Digit1') handle(focus);
     else if(event.altKey&&!ctrl && key==='Digit2') handle(()=>source.focus());
     else if(event.altKey&&!ctrl && key==='Digit3') handle(focusTabs);
