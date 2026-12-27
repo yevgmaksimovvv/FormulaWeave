@@ -16,11 +16,28 @@ function finished(stream, last) {
   return true;
 }
 
+// fflate 0.8.4 ignores NLEN. Stored blocks end on byte boundaries, so
+// their headers are directly reachable only up to the first coded block.
+/** @param {Uint8Array} bytes */
+function checkStoredPrefix(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = 0;
+  while (at < bytes.length && (bytes[at] & 6) === 0) {
+    if (at + 5 > bytes.length) throw new Error('Незавершённый поток или неверный размер части ZIP.');
+    const length = view.getUint16(at + 1, true);
+    if ((length ^ view.getUint16(at + 3, true)) !== 0xffff)
+      throw new Error('Не согласованы LEN и NLEN несжатого блока Deflate.');
+    if (bytes[at] & 1) return;
+    at += 5 + length;
+  }
+}
+
 /**
  * @param {Uint8Array} compressed
  * @param {number} size Validated by the archive reader before allocation.
  */
 export function inflateExact(compressed, size) {
+  checkStoredPrefix(compressed);
   const result = new Uint8Array(size);
   let length = 0;
   const stream = new Inflate(chunk => {

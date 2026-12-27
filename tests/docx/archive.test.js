@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deflateRawSync } from 'node:zlib';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { openDocx } from '../../src/docx/index.js';
 import { limits, pack, unpack } from '../../src/docx/archive.js';
@@ -155,9 +155,55 @@ test('обрыв Deflate и второй поток до, на и после г�
     assert.throws(() => read(stream.subarray(0, -1)), /Незавершённый поток/);
     assert.throws(() => read(Buffer.concat([stream, deflateRawSync('')])), /лишние данные/);
   }
+  const bytes = payload.subarray(0, 256);
+  const stored = storedBlock(bytes, true);
+  for (let length = 1; length < 5; length++) {
+    const short = stored.subarray(0, length);
+    assert.throws(() => unpack(replaceDeflate(bytes, short)), /Незавершённый поток/);
+  }
+  const trailing = Buffer.concat([stored, Buffer.alloc(5)]);
+  assert.throws(() => unpack(replaceDeflate(bytes, trailing)), /лишние данные/);
   const coded = deflateRawSync(payload);
   assert.throws(() => unpack(replaceDeflate(payload, coded.subarray(0, -1))), /Незавершённый поток/);
   assert.throws(() => unpack(replaceDeflate(payload, new Uint8Array())), /Незавершённый поток/);
+});
+
+function storedBlock(bytes, last) {
+  const block = Buffer.alloc(5 + bytes.length);
+  block[0] = last ? 1 : 0;
+  block.writeUInt16LE(bytes.length, 1);
+  block.writeUInt16LE(bytes.length ^ 0xffff, 3);
+  block.set(bytes, 5);
+  return block;
+}
+
+test('LEN и NLEN в каждом начальном несжатом блоке Deflate согласованы', () => {
+  const tail = Uint8Array.from({ length: 256 }, (_, i) => i);
+  for (const length of [0, 1, 4090, 4091, 4092, 65534, 65535]) {
+    const head = new Uint8Array(length);
+    const first = storedBlock(head, false);
+    const stream = Buffer.concat([first, storedBlock(tail, true)]);
+    const expected = new Uint8Array([...head, ...tail]);
+    const read = data => unpack(replaceDeflate(expected, data)).get('item.bin');
+    assert.deepEqual(read(stream), expected);
+    assert.deepEqual(inflateRawSync(stream), Buffer.from(expected));
+    for (const at of [1, 2, 3, 4, first.length + 3, first.length + 4]) {
+      const bad = Buffer.from(stream);
+      bad[at] ^= 1;
+      assert.throws(() => inflateRawSync(bad), { code: 'Z_DATA_ERROR' });
+      assert.throws(() => read(bad), /LEN и NLEN/);
+    }
+  }
+});
+
+test('пропускаются биты выравнивания, данные блока и сжатое продолжение', () => {
+  const head = Uint8Array.of(0, 0, 0, 0, 0);
+  const first = storedBlock(head, false);
+  first[0] |= 0xf8;
+  const stream = Buffer.concat([first, deflateRawSync(payload)]);
+  assert.notEqual(stream[first.length] & 6, 0);
+  const bytes = new Uint8Array(inflateRawSync(stream));
+  assert.deepEqual(unpack(replaceDeflate(bytes, stream)).get('item.bin'), bytes);
 });
 
 test('Store, смещение Buffer, пустой файл и имена после нормализации', () => {
@@ -183,6 +229,23 @@ test('пределы XML проверяются до разбора и учит�
   assert.throws(() => parseXml('<!DOCTYPE a><a/>'), /DTD/);
   assert.throws(() => parseXml('<a xmlns:x="urn:t" xmlns:y="urn:t" x:b="1" y:b="2"/>'), /Некорректная разметка/);
   assert.throws(() => parseXml('<a key=unquoted/>'), /Некорректная разметка/);
+});
+
+test('зарезервированные префиксы и URI проверяются и в дополнительных XML-частях', () => {
+  const xml = 'http://www.w3.org/XML/1998/namespace';
+  const xmlns = 'http://www.w3.org/2000/xmlns/';
+  const document = item => sample(basic, { extra: { 'custom/item.xml': strToU8(item) } });
+  for (const declaration of [
+    'xmlns:xmlns="urn:bad"', 'xmlns:xml="urn:bad"', 'xmlns:xml=""', 'xmlns:p=""',
+    'xmlns:q="http://www.w3.org/XML/1998/&#110;amespace"',
+    'xmlns:p="' + xml + '"', 'xmlns="' + xml + '"', 'xmlns:q="' + xmlns + '"', 'xmlns="' + xmlns + '"',
+  ]) {
+    const input = document('<root><x ' + declaration + '/></root>');
+    assert.throws(() => openDocx(input), /Некорректная разметка XML/, declaration);
+  }
+  const item = '<root xmlns="urn:a" xml:space="preserve"><x xmlns="" xmlns:xml="' + xml + '" xml:space="default"/></root>';
+  const copy = openDocx(document(item)).exportCopy();
+  assert.deepEqual(unpack(copy).get('custom/item.xml'), strToU8(item));
 });
 
 test('позиции исходной строки и пространства имён сохраняются при разборе XML', () => {
