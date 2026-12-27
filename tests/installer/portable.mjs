@@ -78,7 +78,9 @@ try {
     const [file] = await Promise.all([page.waitForEvent('download'), click('save')]);
     assert.match(file.suggestedFilename(), /\.docx$/iu);
     const bytes = Buffer.concat(await (await file.createReadStream()).toArray());
-    assert.deepEqual(unzipSync(new Uint8Array(bytes)), expected);
+    const parts = unzipSync(new Uint8Array(bytes));
+    assert.deepEqual(Object.keys(parts).sort(), Object.keys(expected).sort());
+    for (const name of Object.keys(expected)) assert.deepEqual(parts[name], expected[name], name);
   }
 
   await page.goto(base + 'index.html');
