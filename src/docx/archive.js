@@ -1,4 +1,4 @@
-import { Inflate, zipSync } from 'fflate';
+import { inflateExact, writeZip } from './zip-codec.js';
 
 const MiB = 1024 * 1024;
 export const limits = Object.freeze({
@@ -7,10 +7,19 @@ export const limits = Object.freeze({
   formula: 128 * 1024, objects: 15_000, edits: 5_000,
 });
 
+/**
+ * @param {unknown} ok
+ * @param {string} [message]
+ * @returns {asserts ok}
+ */
 export function check(ok, message = 'Повреждён ZIP или расходятся заголовки его частей.') {
   if (!ok) throw new Error(message);
 }
 
+/**
+ * @param {Uint8Array} left
+ * @param {Uint8Array} right
+ */
 export function sameBytes(left, right) {
   if (left.length !== right.length) return false;
   for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
@@ -22,37 +31,16 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   return value;
 });
 
+/** @param {Uint8Array} bytes */
 function crc32(bytes) {
   let sum = 0xffffffff;
   for (let i = 0; i < bytes.length; i++) sum = (sum >>> 8) ^ crcTable[(sum ^ bytes[i]) & 255];
   return ~sum >>> 0;
 }
 
-// Feed small compressed chunks. An output buffer of the advertised size alone
-// could hide truncation if the compressed stream actually produced more data.
-function expand(compressed, size) {
-  const result = new Uint8Array(size);
-  let length = 0;
-  const stream = new Inflate(chunk => {
-    check(length + chunk.length <= size, 'Распакованная часть ZIP больше заявленного размера.');
-    result.set(chunk, length);
-    length += chunk.length;
-  });
-  const step = 4096;
-  for (let i = 0; i < compressed.length; i += step) {
-    stream.push(compressed.subarray(i, i + step), i + step >= compressed.length);
-    // fflate 0.8.4 does not expose a public count of bytes consumed. Reject a
-    // second stream or trailing bytes. Re-test this guard on library upgrades.
-    if (stream.s.f && !stream.s.l)
-      check(i + step >= compressed.length && stream.p.length === Math.ceil(stream.s.p / 8),
-        'В конце сжатой части ZIP есть лишние данные.');
-  }
-  check(stream.s.f && !stream.s.l && length === size, 'Незавершённый поток или неверный размер части ZIP.');
-  return result;
-}
-
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
+/** @param {string} name */
 export function partKey(name) {
   check(name.length <= 1024 && !/[\\?#:\u0000-\u001f\u007f\ufeff]/u.test(name),
     'Недопустимое имя части DOCX.');
@@ -70,10 +58,17 @@ export function partKey(name) {
   }).join('/');
 }
 
+/** @param {Uint8Array} bytes */
 function readArchive(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  /** @param {number} at */
   const u16 = at => view.getUint16(at, true);
+  /** @param {number} at */
   const u32 = at => view.getUint32(at, true);
+  /**
+   * @param {number} start
+   * @param {number} end
+   */
   const verifyExtras = (start, end) => {
     for (let i = start; i < end;) {
       check(i + 4 <= end);
@@ -157,32 +152,50 @@ function readArchive(bytes) {
     boundary = entry.finish;
   }
   check(boundary === directory, 'Перед каталогом ZIP есть скрытые данные.');
+  /** @type {Map<string, Uint8Array>} */
   const parts = new Map();
   for (const { name, offset, packed, size, method, sum } of entries) {
     const data = bytes.subarray(offset, offset + packed);
-    const part = method === 8 ? expand(data, size) : data.slice();
+    const part = method === 8 ? inflateExact(data, size) : data.slice();
     check(crc32(part) === sum, 'Контрольная сумма CRC части ZIP не совпадает.');
     parts.set(name, part);
   }
   return parts;
 }
 
+/** @param {Uint8Array | ArrayBuffer} input */
 export function unpack(input) {
   check(input instanceof Uint8Array || input instanceof ArrayBuffer, 'Ожидаются байты DOCX.');
   check(input.byteLength <= limits.archive, 'Файл DOCX превышает 50 МиБ.');
   // A Buffer.slice() may alias the caller's memory. Always work on a Uint8Array.
-  const bytes = new Uint8Array(input instanceof ArrayBuffer ? input : input.buffer,
-    input.byteOffset ?? 0, input.byteLength);
+  const bytes = input instanceof ArrayBuffer ? new Uint8Array(input)
+    : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
   try {
     return readArchive(bytes);
   } catch (error) {
-    if (/^[А-ЯЁ]/u.test(error.message)) throw error;
+    if (error instanceof Error && /^[А-ЯЁ]/u.test(error.message)) throw error;
     throw new Error('Повреждены данные ZIP или кодировка имён частей.');
   }
 }
 
+/**
+ * Reopen through the full reader before handing bytes to the caller.
+ * @param {ReadonlyMap<string, Uint8Array>} parts
+ * @param {typeof writeZip} [write]
+ */
+export function packVerified(parts, write = writeZip) {
+  // Keep the comparison bytes independent even if a writer edits a buffer in place.
+  const bytes = write(new Map(Array.from(parts, ([name, data]) => [name, new Uint8Array(data)])));
+  const checked = unpack(bytes);
+  check(checked.size === parts.size, 'При упаковке изменился состав DOCX.');
+  for (const [name, expected] of parts) {
+    const actual = checked.get(name);
+    check(actual && sameBytes(expected, actual), 'Не удалось сверить части после упаковки DOCX.');
+  }
+  return { bytes, checked };
+}
+
+/** @param {ReadonlyMap<string, Uint8Array>} parts */
 export function pack(parts) {
-  const files = Object.create(null);
-  for (const [name, data] of parts) files[name] = data;
-  return zipSync(files, { level: 6, mtime: new Date(2000, 0, 1) });
+  return packVerified(parts).bytes;
 }
