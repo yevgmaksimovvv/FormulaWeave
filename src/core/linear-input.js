@@ -16,9 +16,13 @@ const isDigit = c => /^[0-9]$/.test(c);
 const isSeparator = value => relation.test(value) || ['&', '@', '\\\\', '\\end', '\\right', '\\bmod'].includes(value);
 const ungroup = node => node.type === 'fence' && node.left === '(' && node.right === ')' ? node.body : node;
 
-function stripComments(input, warn, breaks) {
+function stripComments(input, warn, breaks, offsets) {
   const spans = [];
   let start = 0;
+  function copy(end) {
+    spans.push(input.slice(start, end));
+    if (offsets) for (let j = start; j < end; j++) offsets.push(j);
+  }
   for (let i = 0; i < input.length; i++) {
     if (input[i] === '\\') {
       if (breaks && input[i + 1] === '\\') breaks.push(i + 2);
@@ -27,14 +31,17 @@ function stripComments(input, warn, breaks) {
     }
     if (input[i] !== '%') continue;
     warn('Комментарии LaTeX оставлены только в исходнике.');
-    spans.push(input.slice(start, i));
+    copy(i);
     while (i < input.length && !/[\n\r]/.test(input[i])) i++;
     if (input[i] === '\r' && input[i + 1] === '\n') i++;
     start = i + 1;
     // Не склеивать имя команды перед комментарием с переменной следующей строки.
-    if (/\\[a-zA-Z]+$/.test(spans.at(-1)) && isLetter(input[start])) spans.push(' ');
+    if (/\\[a-zA-Z]+$/.test(spans.at(-1)) && isLetter(input[start])) {
+      spans.push(' ');
+      offsets?.push(-1);
+    }
   }
-  spans.push(input.slice(start));
+  copy(input.length);
   return spans.join('');
 }
 
@@ -88,10 +95,12 @@ function tokenize(input, latex) {
   return tokens;
 }
 
-export function parseLinear(source, format, warn, emptyRowEnds) {
+export function parseLinear(source, format, warn, emptyRowEnds, trace) {
   const latex = format === 'latex' || format === 'mathlive';
   const breaks = emptyRowEnds && [];
-  const input = (latex ? stripComments(source, warn, breaks) : source).trim();
+  const offsets = trace && latex ? [] : null;
+  const cleaned = latex ? stripComments(source, warn, breaks, offsets) : source;
+  const input = cleaned.trim();
   if (!input) throw new Error('В записи не осталось математического выражения.');
   const tokens = tokenize(input, latex);
   // Номера переносов не меняются при удалении комментариев. Позиции нужны
@@ -105,6 +114,42 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
   const peek = (offset = 0) => token(offset)?.value;
   const take = () => tokens[i++]?.value;
   const accept = value => peek() === value && (i++, true);
+  const shift = trace ? cleaned.length - cleaned.trimStart().length : 0;
+  const original = p => offsets ? offsets[shift + p] : shift + p;
+  // После удаления цепочки комментариев из разных частей записи может
+  // получиться знакомая команда. Для привязки её имя должно быть непрерывным.
+  const splitCommand = offsets && tokens.find(({ start, end }) =>
+    input[start] === '\\' && original(end - 1) - original(start) !== end - 1 - start);
+  const trustedEnd = splitCommand?.start ?? input.length;
+  let opaqueEnd = 0;
+  // После первой группы могут идти необязательные аргументы и тело
+  // определения. Без сигнатуры команды границу угадывать нельзя.
+  function skipOpaque(name) {
+    if (!trace || token(-1).start < opaqueEnd) return;
+    let j = i;
+    if (name !== 'label' || input[tokens[j]?.start] !== '{') {
+      opaqueEnd = input.length;
+      return;
+    }
+    let level = 0;
+    do {
+      const c = input[tokens[j++].start];
+      if (c === '{') level++;
+      if (c === '}') level--;
+    } while (level && j < tokens.length);
+    opaqueEnd = tokens[j - 1].end;
+  }
+  const starts = trace && new WeakMap();
+  function canMap(start, end) {
+    return start >= opaqueEnd && (end ?? token(-1).end) <= trustedEnd;
+  }
+  function mark(node, start, end, merged = false) {
+    if (trace && canMap(start, end) && (merged || !starts.has(node))) {
+      starts.set(node, start);
+      trace.node(node, original(start), original((end ?? token(-1).end) - 1) + 1);
+    }
+    return node;
+  }
   function error(message) {
     throw new Error(`${message} Позиция ${(token()?.start ?? input.length) + 1}.`);
   }
@@ -186,6 +231,9 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
       if (layout === 'equations' && (peek() === '[' || peek() === '*')) {
         error('Неоднозначный перенос строки. Заключите начало следующей строки в группу или уберите параметр переноса.');
       }
+      // Начало строки может быть параметром переноса. Смотрим на исходный
+      // знак, чтобы сохранить привязку для явной скобки \lbrack.
+      if (trace && layout === 'matrix' && ['[', '*'].includes(input[token()?.start])) opaqueEnd = input.length;
     }
     return matrix(rows, warn, layout);
   }
@@ -204,7 +252,10 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
     return left || right ? fence(left, body, right) : body;
   }
   function environment() {
-    const name = rawGroup().trim();
+    const raw = rawGroup();
+    const name = raw.trim();
+    // Разбор как таблицы не подтверждает, что содержимое математическое.
+    if (trace && !environments.has(raw) && raw !== 'equation') opaqueEnd = input.length;
     if (!environments.has(name)) warn(`Окружение «${name.slice(0, 40)}» прочитано как таблица. Проверьте разметку.`);
     if (name === 'array') {
       rawGroup();
@@ -285,6 +336,7 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
   }
   function scripts(position, allowPrime = true) {
     let sub = null, sup = null;
+    let exponent;
     if (accept('\\limits')) position = 'limits';
     else if (accept('\\nolimits')) position = 'side';
     while (peek() != null) {
@@ -309,12 +361,19 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
         part = row(items);
       } else {
         take();
+        const first = i;
         part = argument();
+        if (trace && !lower && part.type === 'symbol' && /^[0-9]+$/.test(part.value)) {
+          const grouped = input[tokens[first].start] === '{';
+          const start = tokens[first + Number(grouped)].start;
+          const end = tokens[i - 1 - Number(grouped)].end;
+          exponent = { start, end, grouped };
+        }
       }
       if (lower) sub = part;
       else sup = part;
     }
-    return { sub, sup, position };
+    return { sub, sup, position, exponent };
   }
   function application(value, large) {
     const position = large ? undefined : withLimits.has(value) ? 'limits' : 'side';
@@ -404,12 +463,14 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
         error('Неожиданный конец группы.');
         break;
       default:
+        skipOpaque(name);
         warn(`Неизвестная команда «\\${name.slice(0, 40)}» сохранена как текст.`);
         return text('\\' + name);
     }
   }
   function atom(argumentGroup = false) {
-    return nested(() => {
+    const start = token()?.start;
+    const result = nested(() => {
       // В обязательной позиции пропуск отдельного токена сдвинул бы границы
       // аргументов. В фигурных скобках оформление разбирается внутри sequence.
       if (formatting.has(peek())) error('Команда оформления не заменяет аргумент. Заключите выражение в фигурные скобки.');
@@ -445,17 +506,25 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
       if (styled) return style(symbol(styled.value), styled.variant);
       return symbol(c);
     });
+    return mark(result, start);
   }
   function factor() {
+    const start = token()?.start;
     let node = atom();
-    while (/^\p{M}$/u.test(peek() ?? '')) node = accent(node, take());
+    while (/^\p{M}$/u.test(peek() ?? '')) node = mark(accent(node, take()), start);
     const position = node.type === 'accent' && ['⏞', '⏟'].includes(node.mark) ? 'limits' : 'side';
     const canPrime = node.type !== 'symbol' || !(isSeparator(node.value) || node.value === 'mod');
-    const { sub, sup, position: place } = scripts(position, canPrime);
+    const { sub, sup, position: place, exponent } = scripts(position, canPrime);
     if (sub || sup) {
       if (empty(node) && peek() && !closing.has(peek()) && !isSeparator(peek())) {
         node = script(atom(), sub, sup, 'pre');
-      } else node = script(node, sub, sup, place);
+      } else {
+        node = script(node, sub, sup, place);
+        if (exponent && canMap(start) && place === 'side' && !empty(node.base)) {
+          trace.exponent(sup, original(exponent.start), original(exponent.end - 1) + 1, exponent.grouped);
+        }
+      }
+      mark(node, start);
     }
     if (accept('⁡')) node = fn(node, peek() === '(' ? argument() : nested(factor));
     return node;
@@ -473,6 +542,7 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
     return fraction(ungroup(numerator), ungroup(row(parts)), bar);
   }
   function sequence(stop = [], set = false) {
+    const first = token()?.start;
     const nodes = [];
     let start = 0;
     while (peek() != null && !stop.includes(peek())) {
@@ -493,22 +563,31 @@ export function parseLinear(source, format, warn, emptyRowEnds) {
       if (!separated && latex && c === '.' && nodes.at(-1)?.kind === 'number' && !nodes.at(-1).value.includes('.')
         && !token().gap && isDigit(peek(1)) && !token(1).gap) {
         nodes.at(-1).value += take();
+        if (trace) mark(nodes.at(-1), starts.get(nodes.at(-1)), undefined, true);
         continue;
       }
       if (token().gap) start = nodes.length;
       const afterNumber = !separated && latex && !token().gap && isDigit(c) && nodes.at(-1)?.kind === 'number'
         && (isDigit(peek(-1)) || peek(-1) === '.');
+      const end = token().end;
       const node = factor();
       if (afterNumber && node.type === 'script' && node.base.kind === 'number') {
         // У 15″ и 15^\circ основание индекса — всё число.
-        node.base = symbol(nodes.pop().value + node.base.value, 'number');
+        const previous = nodes.pop();
+        node.base = symbol(previous.value + node.base.value, 'number');
+        if (trace) {
+          mark(node.base, starts.get(previous), end);
+          mark(node, starts.get(previous), undefined, true);
+        }
         nodes.push(node);
       } else if (!separated && latex && !token(-1).gap && node.kind === 'number' && nodes.at(-1)?.kind === 'number') {
         nodes.at(-1).value += node.value;
+        if (trace) mark(nodes.at(-1), starts.get(nodes.at(-1)), undefined, true);
       } else nodes.push(node);
       if (isSeparator(c)) start = nodes.length;
     }
-    return row(nodes);
+    const result = row(nodes);
+    return nodes.length > 1 ? mark(result, first) : result;
   }
 
   const tree = sequence();
