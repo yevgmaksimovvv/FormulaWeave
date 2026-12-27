@@ -14,6 +14,8 @@ test('пробная разметка вымышленных наблюдени�
     [{ helpReceived: true }, 'success', true, false],
     [{ state: 'declined', edited: null }, 'declined', false, false],
     [{ state: 'unavailable' }, 'unavailable', null, null],
+    [{ state: 'unavailable', helpReceived: true, elapsedMs: 86400000 }, 'unavailable', null, null],
+    [{ state: 'completed', elapsedMs: 0 }, 'success', false, false],
     [{ first: false, edited: false }, 'failed', false, false],
     [{ edited: null }, 'unverified', false, false],
     [{ state: 'stuck', first: false, edited: null }, 'stopped', false, false],
