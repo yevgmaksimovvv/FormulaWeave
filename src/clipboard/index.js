@@ -1,14 +1,11 @@
 import { ClipboardError, DOCS_MIME, plainDocsText, readDocsTree } from './docs.js';
 import { docsLatex } from './vocabulary.js';
 import { argumentAdvice } from './arguments.js';
+import { copyOutcome } from '../core/result.js';
 import * as localCore from '../core/index.js';
 
 export { DOCS_MIME };
 
-const formats = new Map([
-  ['docs', 'latex'], ['word', 'mathml'], ['latex', 'latex'], ['unicodemath', 'unicodemath'],
-  ['ascii', 'ascii'], ['mathml', 'mathml'], ['omml', 'omml'],
-]);
 const docsFailure = 'Не удалось прочитать формулу Google Документов. Вставьте исходник LaTeX.';
 const importHint = 'Из Google Документов переносится структура формулы. При необходимости сверьте оформление.';
 
@@ -166,8 +163,10 @@ function inlineMathML(text, warnings) {
 
 // core — локальное ядро. В буфер может попасть только результат его сериализации.
 export function prepareFormulaCopy(tree, target, core) {
-  const format = formats.get(target);
-  if (!format) throw new ClipboardError('Выберите назначение копирования формулы.');
+  let outcome;
+  try { outcome = copyOutcome(target); }
+  catch (error) { throw new ClipboardError(error.message); }
+  const { format } = outcome;
   let result = core.serializeFormula(tree, format);
   if (target === 'docs') result = groupParentheses(tree, result, core);
   const warnings = new Set(result.warnings);
@@ -186,7 +185,7 @@ export function prepareFormulaCopy(tree, target, core) {
     text = inlineMathML(text, warnings);
     hint = 'Для OMML используйте надстройку Word.';
   }
-  return Object.freeze({ target, format, text, warnings: Object.freeze([...warnings]),
+  return Object.freeze({ target, format, text, outcome, warnings: Object.freeze([...warnings]),
     ...(hint ? { hint } : {}), ...(advisory ? { advisory } : {}) });
 }
 
@@ -201,7 +200,7 @@ export function copyFormula(event, prepared) {
   if (event?.type !== 'copy' || event.defaultPrevented || !event.cancelable) return false;
   try {
     const data = event.clipboardData;
-    if (!data || data.types.length || !formats.has(prepared.target)) return false;
+    if (!data || data.types.length || prepared.format !== copyOutcome(prepared.target).format) return false;
     data.setData('text/plain', checkedText(prepared.text));
     event.preventDefault();
     return true;

@@ -1,4 +1,5 @@
 import { wordMatch } from './verify.js';
+import { resultKinds, wordOutcome } from '../core/result.js';
 
 const entry = 'https://formulaweave.invalid/index.html';
 const unavailable = 'Связь с Word доступна только в установленной надстройке.';
@@ -88,6 +89,11 @@ export function createWordClient({ webview = wordWebView(), timeoutMs = 15000, o
       if (pending.writing) {
         const match = wordMatch(pending.omml, result.omml);
         if (!match) throw new Error(unknown);
+        // Только ответ на текущую запись после сверки OMML. Повторную
+        // правку после сохранения и открытия этот запрос не проверяет.
+        result.outcome = Object.freeze({ ...wordOutcome, receiver: Object.freeze({
+          kind: resultKinds.equation.kind, check: 'readback', edit: null,
+        }) });
         if (match === 'asterisk') result.normalizedAsterisk = true;
       }
     } catch (error) {

@@ -44,12 +44,11 @@ function mount(t, clipboard = {}) {
   });
   const dialogs = [], log = [];
   const transfer = attachTransfer({
-    field, session, refresh() {}, syncVisual() {},
+    field, session, installClipboard, refresh() {}, syncVisual() {},
     load: item => session.load(item), insert: () => assert.fail('Unexpected partial insertion'),
     notify: (message, kind) => log.push({ message, kind }),
     dialogs: { copyDialog: data => dialogs.push(data) },
   });
-  installClipboard(transfer);
   return { field, session, transfer, dialogs, log };
 }
 
@@ -87,6 +86,51 @@ test('Вставка объекта в редактор, выбор назнач
   assert.match(dialogs[0].warnings.join(' '), /биномиальный/);
   assert.ok(session.undo());
   assert.equal(session.current.draft.source, expected);
+});
+
+test('Одна картинка без исходника не заменяет редактируемый черновик', t => {
+  const { field, session, log } = mount(t);
+  for (const source of ['\\frac{x}{2}', '\\begin{matrix}1&\\\\3&4\\end{matrix}', '\\sum_{k=1}^{8}k']) {
+    session.setDraft(source, 'latex');
+    const revision = session.revision;
+    field.selection = { ranges: [[0, 6]] };
+    const { reads } = dispatch(field, 'paste', { 'image/png': 'synthetic', Files: '' });
+    assert.deepEqual(reads, ['text/plain']);
+    assert.equal(session.revision, revision);
+    assert.equal(session.current.draft.source, source);
+    assert.equal(log.at(-1).kind, 'error');
+    assert.match(log.at(-1).message, /Изображения/);
+  }
+});
+
+test('Обработчик копирования не может подтвердить вставку в документ', t => {
+  const { field, session, transfer, dialogs, log } = mount(t);
+  session.setDraft('\\frac{a}{2}', 'latex');
+  for (const target of ['word', 'docs', 'latex']) {
+    transfer.setTarget(target);
+    transfer.setCopyProvider(() => ({
+      target, text: 'a', warnings: [], hint: 'Уравнение вставлено в документ.',
+      outcome: { receiver: { kind: 'native-equation', check: 'readback' } }, verified: true,
+    }));
+    const prepared = transfer.forCopy(false);
+    assert.equal(prepared.outcome.receiver, null);
+    assert.equal(prepared.verified, undefined);
+    dispatch(field, 'copy');
+    assert.match(log.at(-1).message, target === 'latex' ? /Текст скопирован/ : /Формула скопирована для/);
+    assert.doesNotMatch(log.at(-1).message, /вставлено|вставлена|выполнена/);
+    const claim = 'Уравнение вставлено в документ.';
+    transfer.setCopyProvider(() => ({ target, text: 'a', warnings: [claim], advisory: claim, hint: claim }));
+    assert.equal(dispatch(field, 'copy').values.size, 0);
+    assert.equal(dialogs.at(-1).warnings.length, 1);
+    assert.doesNotMatch(JSON.stringify(dialogs.at(-1)), /вставлено/);
+    transfer.setCopyProvider(() => { throw Error(claim); });
+    assert.equal(dispatch(field, 'copy').values.size, 0);
+    assert.equal(log.at(-1).kind, 'error');
+    assert.doesNotMatch(log.at(-1).message, /вставлено/);
+    transfer.setCopyProvider(() => ({ target, text: 'a', format: 'image', warnings: [] }));
+    assert.equal(dispatch(field, 'copy').values.size, 0);
+    assert.equal(log.at(-1).kind, 'error');
+  }
 });
 
 test('Поздний ответ не показывает прежний успех поверх нового отказа и не открывает устаревший диалог', async t => {

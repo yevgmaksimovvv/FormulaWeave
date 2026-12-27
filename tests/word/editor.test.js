@@ -367,6 +367,37 @@ test('предупреждения неполного импорта остаю�
   controller.dispose();
 });
 
+test('Только сверка уравнения по текущему запросу разрешает сообщение об успешной записи', async () => {
+  const { editor, controller, webview, apply, read } = open();
+  webview.select('caret');
+  await controller.ready;
+  editor.edit('\\frac{x}{2}');
+  const xml = omml(editor.getDraft().source);
+  const first = apply.click();
+  const old = webview.sent.at(-1).id;
+  webview.select('equation', { omml: xml });
+  await first;
+  assert.equal(editor.notices.at(-1).kind, 'success');
+  for (const response of [
+    { kind: 'text', text: 'x/2' }, { kind: 'image' }, { kind: 'equation' },
+    { kind: 'equation', omml: '<broken' }, { kind: 'equation', omml: omml('\\frac{x}{3}') },
+  ]) {
+    const refresh = read.click();
+    webview.select('equation', { omml: xml });
+    await refresh;
+    const next = apply.click();
+    webview.reply({ ok: true, token: 'old', kind: 'equation', omml: xml }, old);
+    assert.equal(editor.notices.at(-1).message, '');
+    webview.reply({ ok: true, token: 'new', ...response,
+      outcome: { receiver: { kind: 'native-equation', check: 'readback' } } });
+    await next;
+    assert.equal(editor.notices.at(-1).kind, 'error');
+    assert.match(editor.notices.at(-1).message, /Не удалось подтвердить вставку/);
+    assert.ok(apply.disabled);
+  }
+  controller.dispose();
+});
+
 test('отказ и устаревшие ответы не дают повторно записать старую цель', async () => {
   const { editor, controller, webview, apply } = open();
   webview.select('unsupported', { reason: 'Граница уравнения.' });

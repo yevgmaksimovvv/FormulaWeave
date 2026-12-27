@@ -1,5 +1,6 @@
 import { mathLiveDraftSource, parseFormula, serializeFormula } from '../core/index.js';
 import { checkString, checkTree } from '../core/tree.js';
+import { copyOutcome } from '../core/result.js';
 import { argumentAdvice } from '../clipboard/arguments.js';
 
 // Одна строка может занимать весь лимит ячеек визуального редактора.
@@ -342,16 +343,20 @@ function copyText(text,target) {
 
 export function prepareCopy(draft, target, provider) {
   if (!draft.ready) throw Error(draft.error || 'Сначала введите формулу.');
-  if (!Object.hasOwn(targets,target)) throw Error('Выберите цель копирования.');
+  if (typeof target!=='string' || !Object.hasOwn(targets,target)) throw Error('Выберите цель копирования.');
+  const outcome = copyOutcome(target);
+  const {format} = outcome;
   const supplied = provider?.(structuredClone(draft.tree),target);
   if (supplied != null) {
     if (typeof supplied.text !== 'string' || !supplied.text || supplied.target !== target ||
+        (supplied.format!==undefined && supplied.format!==format) ||
         !Array.isArray(supplied.warnings) || supplied.warnings.some(w=>typeof w!=='string')) {
       throw Error('Проверьте результат подготовки формулы для копирования.');
     }
-    return {...supplied, text:copyText(supplied.text,target), warnings:unique(draft.warnings,supplied.warnings)};
+    // Провайдер готовит запись. Он не подтверждает вставку в документ.
+    return {target,format,outcome,text:copyText(supplied.text,target),warnings:unique(draft.warnings,supplied.warnings),
+      ...(supplied.hint ? {hint:supplied.hint} : {}), ...(supplied.advisory ? {advisory:supplied.advisory} : {})};
   }
-  const format = target === 'word' ? 'mathml' : target === 'docs' ? 'latex' : target;
   const {text,warnings} = serializeFormula(draft.tree,format);
   const {kinds} = draft;
   if (target === 'docs' && ['matrix','style','accent','enclosure'].some(k=>kinds.has(k))) {
@@ -363,6 +368,6 @@ export function prepareCopy(draft, target, provider) {
   if (target==='docs' && /[\r\n\u0085\u2028\u2029]/.test(text)) {
     throw Error('Для Google Docs нужна однострочная запись. Выберите другой формат.');
   }
-  return {format,target,text:target==='docs'?'\\('+text+'\\)':copyText(text,target),warnings:unique(draft.warnings,warnings),
+  return {format,target,outcome,text:target==='docs'?'\\('+text+'\\)':copyText(text,target),warnings:unique(draft.warnings,warnings),
     ...(target==='docs' ? argumentAdvice(draft.tree) : null)};
 }

@@ -1,5 +1,6 @@
 import { makeDraft, prepareCopy, targets, unique } from './model.js';
 import { decorate, fromField } from './appearance.js';
+import { resultKinds } from '../core/result.js';
 
 const key='formulaweave.copy-target';
 const isTarget = target => Object.hasOwn(targets,target);
@@ -11,11 +12,33 @@ const storedTarget = () => {
   return 'word';
 };
 
-export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual,readSelection,onPanelChange}) {
+// Произвольный текст расширения не должен попасть в сообщение об успехе,
+// диалог подтверждения или сообщение об ошибке. Сохраняем требование проверки.
+function externalCopy(fn) {
+  return (tree,target)=>{
+    try {
+      const result=fn(tree,target);
+      if(result==null) return null;
+      const {text,format,warnings,hint}=result;
+      if(!Array.isArray(warnings) || warnings.some(w=>typeof w!=='string')) throw Error();
+      return {text,format,target:result.target,
+        warnings:warnings.length?['Обработчик копирования сообщил о возможных потерях. Сверьте запись с исходником.']:[],
+        ...(hint ? {hint:'Проверьте вставку.'} : {})};
+    } catch {
+      throw Error('Обработчик не смог подготовить формулу для копирования.');
+    }
+  };
+}
+
+export function attachTransfer({field,session,dialogs,notify,refresh,load,insert,syncVisual,readSelection,onPanelChange,installClipboard}) {
   const selector=document.getElementById('target');
   const copyButton=document.getElementById('copy');
   const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
   let provider=null, reader=null, operation=0;
+  installClipboard?.({
+    setCopyProvider(fn) {provider=fn;},
+    setPasteReader(fn) {reader=fn;},
+  });
   let destination=storedTarget();
   selector.value=destination;
   onPanelChange?.(()=>{operation++;});
@@ -50,10 +73,11 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     return { ...result, partial, details };
   }
   function success(result) {
-    const what=result.partial?'Фрагмент':'Формула';
-    const copied=result.partial?'скопирован':'скопирована';
+    const text=result.outcome.expected.kind===resultKinds.text.kind;
+    const copied=result.partial?'Фрагмент скопирован':text?'Текст скопирован':'Формула скопирована';
     const hint=result.hint?' · '+result.hint:'';
-    notify(`${what} ${copied} · ${targets[result.target]}${hint}`,'success',{
+    const destination=(text?' · ':' для ')+targets[result.target];
+    notify(copied+destination+hint,'success',{
       untilPanelChange:true,copyAdvice:!!result.advisory,
     });
   }
@@ -156,6 +180,6 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     copy, forCopy,
     getTarget:()=>selector.value, setTarget,
     setPasteReader(fn) {reader=fn;},
-    setCopyProvider(fn) {provider=fn; refresh();},
+    setCopyProvider(fn) {provider=fn==null?null:externalCopy(fn); refresh();},
   };
 }

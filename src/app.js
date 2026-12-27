@@ -7,8 +7,7 @@ import { installWordTools } from './word-tools/panel.js';
 import { installFormulaFiles } from './files/index.js';
 
 // Each installed feature receives this instance. Document data stays in module scope.
-export const editor = createEditor();
-installClipboard(editor);
+export const editor = createEditor({ installClipboard });
 const word = installWord(editor);
 attachDocx(editor);
 installLibrary(editor);

@@ -1,5 +1,6 @@
 import {makeDraft, unique} from '../ui/model.js';
 import {serializeFormula} from '../core/index.js';
+import {fileOutcome, mathOutcome} from '../core/result.js';
 import {checkString, limits} from '../core/tree.js';
 import {readXML, office, strictOffice, word, strictWord, mathML} from '../core/xml.js';
 import {signs, functions, styles, marks, spaces, environments, delimiters} from '../core/notation.js';
@@ -155,5 +156,6 @@ export function previewExport(draft, format) {
     const reason = error.message === markupError ? 'Запись содержит неподдерживаемую команду или разметку.' : error.message;
     throw Error(unique('Не удалось проверить запись ' + types[format].name + '. Выберите другой формат.',reason,notices).join(' '));
   }
-  return {...verified, warnings:unique(notices, verified.warnings)};
+  return {...verified, outcome:fileOutcome(format), warnings:unique(notices, verified.warnings),
+    ...(format===mathOutcome.format ? {importOutcome:mathOutcome} : {})};
 }

@@ -37,7 +37,9 @@ function sequence(root, normalizeMathAsterisk = false) {
 export function wordMatch(expected, received) {
   try {
     const sent = parseFormula(expected, 'omml').tree;
-    const actual = JSON.stringify(sequence(parseFormula(received, 'omml').tree));
+    const returned = sequence(parseFormula(received, 'omml').tree);
+    if (!returned.length) return null;
+    const actual = JSON.stringify(returned);
     const original = JSON.stringify(sequence(sent));
     if (original === actual) return 'exact';
     // У Word наблюдалась только замена U+2217 на U+002A. Отдельно

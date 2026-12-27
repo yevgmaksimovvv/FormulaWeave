@@ -56,6 +56,8 @@ test('ответ с прежним числителем, цветом или о�
   assert.equal(sameWordEquation(split, natural), true);
   assert.equal(sameWordEquation(colored, colored.replace('245BBC', '245bbc')), true);
   assert.equal(sameWordEquation(x, '<broken'), false);
+  const empty = omml('x').replace(/<m:r>.*<\/m:r>/, '');
+  assert.equal(wordMatch(empty, empty), null);
   client.dispose();
 });
 
