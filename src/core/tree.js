@@ -1,11 +1,21 @@
+/** @import { FormulaNode as Expr, NodeOf, Warn } from '../contracts/tree.js' */
+
 export const limits = Object.freeze({
   source: 131072, nodes: 10000, depth: 48, xmlDepth: 128, cells: 4096,
 });
 
 // Отсутствующий аргумент обозначается null. Пустая ячейка или группа — row без детей.
+/** @type {(children: Expr[]) => Expr} */
 export const row = children => children.length === 1 ? children[0] : { type: 'row', children };
+/** @param {Expr | null | undefined} node */
 export const empty = node => node?.type === 'row' && node.children.length === 0;
+/** @type {(value: string) => NodeOf<'text'>} */
 export const text = value => ({ type: 'text', value });
+/**
+ * @param {string} value
+ * @param {NodeOf<'symbol'>['kind']} [kind]
+ * @returns {NodeOf<'symbol'>}
+ */
 export function symbol(value, kind) {
   if (!kind) {
     if (/^\p{N}+([.,]\p{N}+)?$/u.test(value)) kind = 'number';
@@ -15,21 +25,43 @@ export function symbol(value, kind) {
   return { type: 'symbol', kind, value: value === '-' && kind === 'operator' ? '−' : value };
 }
 
+/** @type {(numerator: Expr, denominator: Expr, bar?: NodeOf<'fraction'>['bar']) => NodeOf<'fraction'>} */
 export const fraction = (numerator, denominator, bar = 'bar') =>
   ({ type: 'fraction', numerator, denominator, bar });
+/** @type {(body: Expr, degree?: Expr | null) => NodeOf<'root'>} */
 export const root = (body, degree = null) => ({ type: 'root', body, degree });
+/** @type {(base: Expr, sub: Expr | null, sup: Expr | null, position?: NodeOf<'script'>['position']) => NodeOf<'script'>} */
 export const script = (base, sub, sup, position = 'side') => ({ type: 'script', base, sub, sup, position });
+/** @type {(left: string, body: Expr, right: string) => NodeOf<'fence'>} */
 export const fence = (left, body, right) => ({ type: 'fence', left, body, right });
+/** @type {(body: Expr, mark: string, position?: NodeOf<'accent'>['position']) => NodeOf<'accent'>} */
 export const accent = (body, mark, position = 'over') => ({ type: 'accent', body, mark, position });
+/** @type {(body: Expr, variant?: string | null, color?: string | null) => NodeOf<'style'>} */
 export const style = (body, variant = null, color = null) => ({ type: 'style', body, variant, color });
+/** @type {(body: Expr, notation: NodeOf<'enclosure'>['notation']) => NodeOf<'enclosure'>} */
 export const enclosure = (body, notation) => ({ type: 'enclosure', body, notation });
+/** @type {(name: Expr, body: Expr) => NodeOf<'function'>} */
 export const fn = (name, body) => ({ type: 'function', name, body });
+
+/** @param {string} value */
 export const isIntegral = value => /^[∫-∳⨋-⨜]$/u.test(value);
+/** @param {string} value */
 export const isNary = value => isIntegral(value) || /^[∑∏∐⋃⋂⋁⋀⨁⨂⨀⨄⨆]$/u.test(value);
+/** @param {string} op */
 export const defaultPosition = op => isIntegral(op) ? 'side' : 'limits';
+/**
+ * @type {(operator: string, sub: Expr | null, sup: Expr | null, body: Expr,
+ *   position?: NodeOf<'nary'>['position']) => NodeOf<'nary'>}
+ */
 export const nary = (operator, sub, sup, body, position = defaultPosition(operator)) =>
   ({ type: 'nary', operator, sub, sup, body, position });
 
+/**
+ * @param {Expr[][]} rows
+ * @param {Warn} warn
+ * @param {NodeOf<'matrix'>['layout']} [layout]
+ * @returns {NodeOf<'matrix'>}
+ */
 export function matrix(rows, warn, layout = 'matrix') {
   if (rows.some(r => r.length !== rows[0].length)) {
     warn('В строках матрицы разное число ячеек. Проверьте столбцы после переноса.');
@@ -50,6 +82,10 @@ const colors = new Map(Object.entries({
   teal: '008080', maroon: '800000', olive: '808000', lime: '00FF00', silver: 'C0C0C0',
 }));
 
+/**
+ * @param {string | null | undefined} input
+ * @param {Warn} warn
+ */
 export function parseColor(input, warn) {
   if (!input) return null;
   let hex = colors.get(input.toLowerCase()) ?? input.replace(/^#/, '');
@@ -60,8 +96,10 @@ export function parseColor(input, warn) {
 }
 
 export function diagnostics() {
+  /** @type {Set<string>} */
   const unique = new Set();
   return {
+    /** @param {string} message */
     warn(message) {
       unique.add(unique.size < 30 ? message : 'Остальные предупреждения скрыты. Сверьте результат с исходником.');
     },
@@ -69,6 +107,7 @@ export function diagnostics() {
   };
 }
 
+/** @param {unknown} value */
 export function checkString(value) {
   if (typeof value !== 'string') throw new Error('Для формулы нужна строка.');
   if (value.length > limits.source) throw new Error(`Слишком длинная формула. Предел — ${limits.source} знаков UTF-16.`);
@@ -77,33 +116,53 @@ export function checkString(value) {
   }
 }
 
+/**
+ * @param {number} depth
+ * @param {number} [max]
+ */
 export function checkDepth(depth, max = limits.depth) {
   if (depth > max) throw new Error(`Слишком много вложенных конструкций. Предел — ${max} уровней.`);
 }
 
+/** @param {unknown} test */
 function requireValue(test) {
   if (!test) throw new Error('Некорректный узел дерева формулы. Проверьте тип, свойства и аргументы.');
 }
 
 // Сериализатор принимает в том числе JSON из редактора. Проверяем его до обхода,
 // включая размеры повторно использованных поддеревьев и все значения атрибутов.
+/**
+ * @param {Expr} tree
+ * @param {Warn} warn
+ */
 export function checkTree(tree, warn) {
   let count = 0, characters = 0, cells = 0;
+  /**
+   * @param {Expr} node
+   * @returns {boolean}
+   */
   function blank(node) {
     if (node.type === 'row') return node.children.every(blank);
     if (node.type === 'style') return blank(node.body);
     return (node.type === 'text' || node.type === 'symbol') && !/[^\s\u200B-\u200F\u2060-\u2064\uFEFF]/u.test(node.value);
   }
+  /** @param {string} value */
   function string(value) {
     checkString(value);
     characters += value.length;
     if (characters > limits.source) throw new Error('Слишком много текста в дереве формулы.');
   }
+  /**
+   * @param {Expr} node
+   * @param {number} depth
+   */
   function visit(node, depth) {
     checkDepth(depth);
     if (++count > limits.nodes) throw new Error('Слишком много элементов в формуле.');
     requireValue(node && typeof node === 'object' && !Array.isArray(node));
+    /** @param {Expr} x */
     const child = x => visit(x, depth + 1);
+    /** @param {Expr | null} x */
     const maybe = x => { if (x != null) child(x); };
     switch (node.type) {
       case 'row':
