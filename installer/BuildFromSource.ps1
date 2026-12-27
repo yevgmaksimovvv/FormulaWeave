@@ -5,7 +5,8 @@ param(
     [string] $CacheDir = (Join-Path $PSScriptRoot '..\word\.cache'),
     [string] $OutDir,
     [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $ExpectedRevision,
-    [switch] $LegacyCompiler
+    [switch] $LegacyCompiler,
+    [switch] $Candidate
 )
 
 Set-StrictMode -Version Latest
@@ -53,7 +54,11 @@ $revision = Invoke-SourceGit @('rev-parse', '--verify', 'HEAD^{commit}')
 if ($revision -cnotmatch '\A[0-9a-f]{40}\z') { throw 'Нужен полный SHA коммита Git.' }
 if ($ExpectedRevision -and $revision -ne $ExpectedRevision) { throw 'Текущий коммит отличается от ожидаемой ревизии.' }
 Assert-SourceRevision $revision
+if ($Candidate -and (!$ExpectedRevision -or $LegacyCompiler)) {
+    throw 'Для кандидата укажите -ExpectedRevision и используйте штатную сборку MSBuild.'
+}
 . (Join-Path $PSScriptRoot 'Packaging.ps1')
+. (Join-Path $PSScriptRoot 'Candidate.ps1')
 $package = Invoke-SourceGit @('show', ($revision + ':package.json')) | ConvertFrom-Json -AsHashtable
 $version = $package.version
 if ($package.name -cne 'formulaweave' -or $version -cnotmatch '\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z') {
@@ -75,6 +80,21 @@ if (Test-Path -LiteralPath $OutDir) { throw 'Выходной каталог у�
 $nodeVersion = & $node --version
 if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v(\d+)\.' -or [int] $Matches[1] -lt 22) {
     throw 'Для сборки нужен Node.js 22 или новее.'
+}
+
+if ($Candidate) {
+    $npmVersion = & $npm --version
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось определить версию npm.' }
+    $tools = [ordered] @{
+        node = $nodeVersion.Substring(1)
+        npm = $npmVersion
+        powershell = $PSVersionTable.PSVersion.ToString()
+        msbuild = (Get-Item -LiteralPath (Get-WindowsMSBuild)).VersionInfo.FileVersion
+        roslyn = '4.14.0'
+        framework = 'net48-x64'
+        webview2 = '1.0.3650.58'
+    }
+    Assert-CandidateTools $tools $package
 }
 
 # npm ci removes existing dependencies. Run it only in a fresh export, never
@@ -134,6 +154,7 @@ Assert-Export $source $entries
 $word = & (Join-Path $source 'word\Build.ps1') -Name candidate -CacheDir $CacheDir -Offline:$Offline
 $wordHash = (Get-FileHash -LiteralPath (Join-Path $word 'FormulaWeave.Word.dll')).Hash
 $editorHash = $web['web/app.js']
+$exchangeHash = (Get-FileHash -LiteralPath (Join-Path $source 'word\.cache\build\word-exchange.js')).Hash
 
 Write-Host '4/4  Собираем EXE и ZIP. Проверяем архивы и контрольные суммы.'
 $options = @{
@@ -149,8 +170,20 @@ $options = @{
 }
 # The packager runs the new EXE only in --verify mode. The independent
 # reader checks both delivered archives and their manifest without executing them.
-& (Join-Path $source 'installer\Build.ps1') @options | Out-Null
-& (Join-Path $source 'tests\installer\CheckBundle.ps1') -Folder $staged -Revision $revision -WordSha256 $wordHash -EditorSha256 $editorHash -RequireNet48:(!$LegacyCompiler)
+$inventory = & (Join-Path $source 'installer\Build.ps1') @options -PassInventory
+Assert-CandidateInventory $inventory (Get-CandidateInventory $staged $version)
+$checks = [ordered] @{ setupVerify = 'passed' }
+$check = @{
+    Folder = $staged
+    Revision = $revision
+    WordSha256 = $wordHash
+    EditorSha256 = $editorHash
+    ExchangeSha256 = $exchangeHash
+    RequireNet48 = !$LegacyCompiler
+}
+& (Join-Path $source 'tests\installer\CheckBundle.ps1') @check
+$checks.archives = 'passed'
+$checks.wordExchange = 'passed'
 $manifest = Get-Content -LiteralPath (Join-Path $staged 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
 if (@($manifest.files.Keys | Where-Object { $_.StartsWith('web/') }).Count -ne $web.Count) {
     throw 'Состав веб-клиента изменился при упаковке.'
@@ -165,12 +198,33 @@ foreach ($item in $browser.GetEnumerator()) {
 foreach ($dependency in $package.dependencies.GetEnumerator()) {
     if ($manifest.components[$dependency.Key] -cne $dependency.Value) { throw "Проверьте версию $($dependency.Key) в манифесте." }
 }
+$checks.webFiles = 'passed'
 Assert-Export $source $entries
 Assert-SourceRevision $revision
+if ($Candidate) {
+    $record = [ordered] @{
+        schema = 'FormulaWeave/verified/1'
+        version = $version
+        revision = $revision
+        tools = $tools
+        wordSha256 = $wordHash
+        editorSha256 = $editorHash
+        exchangeSha256 = $exchangeHash
+        files = $inventory
+        checks = $checks
+    }
+    $receipt = Join-Path $staged 'verified.json'
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($record | ConvertTo-Json -Depth 5))
+    $receiptHash = Get-BytesHash $bytes
+    [IO.File]::WriteAllBytes($receipt, $bytes)
+    & (Join-Path $source 'installer\CheckCandidate.ps1') -Folder $staged -ExpectedRevision $revision -ReceiptSha256 $receiptHash
+}
+Assert-CandidateInventory $inventory (Get-CandidateInventory $staged $version -WithReceipt:$Candidate)
 Assert-PlainPath $staged
 Assert-PlainPath $OutDir
 [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($OutDir))
 [IO.Directory]::Move($staged, $OutDir)
+if ($Candidate) { Write-Host "$receiptHash  verified.json" }
 Write-Host "Готово. Проверенные файлы находятся в $OutDir"
 Get-Content -LiteralPath (Join-Path $OutDir 'SHA256SUMS.txt') | ForEach-Object { Write-Host $_ }
 $OutDir

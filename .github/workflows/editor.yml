@@ -14,13 +14,13 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - run: node --version
+      - uses: ./.github/actions/node
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
       - run: npm run check:build
       - run: node tests/build/files.mjs
       - run: npm run test:editor
       - run: node --test "tests/clipboard/*.test.js"
-      - run: npx --no-install playwright install --with-deps chromium --only-shell
+      - uses: ./.github/actions/chromium
       - run: node tests/build/browser.mjs
       - run: npm run test:ui

@@ -1,0 +1,12 @@
+name: FormulaWeave Node.js
+description: Use the Node.js and npm versions recorded in package.json
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: package.json
+        package-manager-cache: false
+    - shell: bash
+      run: |
+        node -e "const {volta} = require('./package.json'); if (process.versions.node !== volta.node || process.argv[1] !== volta.npm) throw Error('Expected Node.js ' + volta.node + ' and npm ' + volta.npm)" "$(npm --version)"

@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Package,
+    [switch] $PassThru,
     [string] $CacheDir = (Join-Path $PSScriptRoot '..\..\word\.cache')
 )
 $ErrorActionPreference = 'Stop'
@@ -131,3 +132,4 @@ if ($retry -ne $retryOutput -or !(Test-Path -LiteralPath (Join-Path $retryOutput
 foreach ($name in $archives) { [IO.File]::Delete((Join-Path $probe $name)) }
 [IO.Directory]::Delete($probe)
 Write-Host 'OK. Шесть отказов без частичных результатов. После восстановления кэша сборка с тем же именем прошла.'
+if ($PassThru) { $retry }

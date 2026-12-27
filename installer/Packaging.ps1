@@ -173,7 +173,8 @@ function New-FormulaBundle {
         [System.Collections.IDictionary] $BrowserFiles,
         [string] $CacheDir = (Join-Path $PSScriptRoot '..\word\.cache'),
         [switch] $Offline,
-        [switch] $LegacyCompiler
+        [switch] $LegacyCompiler,
+        [switch] $PassInventory
     )
 
     $Output = [IO.Path]::TrimEndingDirectorySeparator($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output))
@@ -254,6 +255,7 @@ using System.Reflection;
             Invoke-WindowsProject $msbuild (Join-Path $PSScriptRoot 'FormulaWeave.Setup.csproj') $work $properties
             $setup = Join-Path $work "bin\FormulaWeave-$Version-Setup-x64.exe"
         }
+        $tested = (Get-FileHash -LiteralPath $setup).Hash
         $check = Start-Process -FilePath $setup -ArgumentList '--verify' -WindowStyle Hidden -Wait -PassThru
         if ($check.ExitCode -ne 0) { throw "Ошибка проверки архива. Код $($check.ExitCode)." }
 
@@ -261,6 +263,7 @@ using System.Reflection;
         foreach ($path in $setup, $portable) {
             $artifacts[[IO.Path]::GetFileName($path)] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
         }
+        if ($artifacts[[IO.Path]::GetFileName($setup)] -cne $tested) { throw 'EXE изменился при проверке.' }
         $release = [ordered] @{
             product = 'FormulaWeave'
             version = $Version
@@ -292,7 +295,10 @@ using System.Reflection;
         foreach ($path in $setup, $portable, $manifest, $checksum) {
             [IO.File]::Copy($path, (Join-Path $Output ([IO.Path]::GetFileName($path))), $false)
         }
-        $Output
+        if ($PassInventory) {
+            $artifacts['SHA256SUMS.txt'] = (Get-FileHash -LiteralPath $checksum).Hash
+            $artifacts
+        } else { $Output }
     }
     finally { Remove-WindowsBuildDirectory $root $work }
 }

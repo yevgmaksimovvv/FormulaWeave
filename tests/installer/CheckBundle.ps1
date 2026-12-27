@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $Revision,
     [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-f]{64}\z')] [string] $WordSha256,
     [Parameter(Mandatory)] [ValidatePattern('\A[0-9a-f]{64}\z')] [string] $EditorSha256,
+    [ValidatePattern('\A[0-9a-f]{64}\z')] [string] $ExchangeSha256,
     [switch] $RequireNet48
 )
 
@@ -12,6 +13,7 @@ param(
 # command-line dispatch to the installer, Office or Windows registry access.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($ExchangeSha256) { . (Join-Path $PSScriptRoot '..\..\installer\Packaging.ps1') }
 $root = (Get-Item -LiteralPath $Folder).FullName
 $manifest = Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
 if ($manifest.version -cnotmatch '\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z' -or
@@ -116,12 +118,14 @@ function Test-Archive([IO.Stream] $Stream, [System.Collections.IDictionary] $Exp
             $remaining -= $entry.Length
             $inputStream = $entry.Open()
             try {
-                if ($Installer -and $name -ceq 'Uninstall.exe') {
+                if ($Installer -and ($name -ceq 'Uninstall.exe' -or ($ExchangeSha256 -and $name -ceq 'FormulaWeave.Word.dll'))) {
                     $image = [byte[]]::new($entry.Length)
                     $inputStream.ReadExactly($image, 0, $image.Length)
-                    if ($inputStream.ReadByte() -ne -1) { throw 'Неверный размер программы удаления.' }
+                    if ($inputStream.ReadByte() -ne -1) { throw "Неверный размер $name." }
                     $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($image))
-                    $null = Read-SetupResources ([IO.MemoryStream]::new($image, $false)) $name
+                    if ($name -ceq 'Uninstall.exe') {
+                        $null = Read-SetupResources ([IO.MemoryStream]::new($image, $false)) $name
+                    } else { Assert-ReleaseHost $image $ExchangeSha256 }
                 } else {
                     $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputStream))
                 }

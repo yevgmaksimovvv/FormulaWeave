@@ -3,6 +3,7 @@ param(
     [string] $CacheDir = (Join-Path $PSScriptRoot '..\..\word\.cache'),
     [switch] $Offline,
     [switch] $Live,
+    [switch] $CompareBuilds,
     [string] $ReleasePackage
 )
 
@@ -20,7 +21,13 @@ foreach ($script in Get-ChildItem -LiteralPath $word -Filter '*.ps1') {
     [void][Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errorsFound)
     if ($errorsFound.Count) { throw $errorsFound[0] }
 }
-$output = & (Join-Path $word 'Build.ps1') -CacheDir $CacheDir -NativeOnly -Offline:$Offline
+if ($CompareBuilds) {
+    if (!$ReleasePackage -or $Live) { throw 'Для сравнения нужна сборка Release и тесты без Word.' }
+    # The successful retry after the cache rejection cases is already a fresh NativeOnly build.
+    $output = & (Join-Path $PSScriptRoot 'CompareBuilds.ps1') -Package $ReleasePackage -CacheDir $CacheDir -PassThru
+} else {
+    $output = & (Join-Path $word 'Build.ps1') -CacheDir $CacheDir -NativeOnly -Offline:$Offline
+}
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $source = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | ForEach-Object { $_.FullName })
 $tests = Join-Path $output 'FormulaWeave.Word.Tests.exe'
