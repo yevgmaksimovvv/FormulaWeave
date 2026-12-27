@@ -1,3 +1,4 @@
+import './destinations.mjs';
 import assert from 'node:assert/strict';
 import {freshProfile, run} from './driver.mjs';
 import {appearanceChecks} from './appearance.mjs';

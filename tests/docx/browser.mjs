@@ -655,14 +655,18 @@ async function hostPicker() {
 }
 
 async function unconfirmedDownload() {
-  const { page, dw, click, snapshot, done } = await start(360, 760);
+  const { page, dw, click, upload, snapshot, done } = await start(360, 760);
   await page.evaluate(() => { HTMLAnchorElement.prototype.click = () => {}; });
   await click('demo');
   await click('all');
   await click('apply');
   await click('save');
   assert.match(await page.locator('#notification').innerText(), /список загрузок/);
-  await click('example');
+  const first = await dw('copy').innerText();
+  assert.match(first, /изменено формул — 4$/);
+  const number = await dw('copy').getAttribute('data-number');
+  const sameName = await dw('name').textContent();
+  await upload(demoDocx(), sameName);
   await dw('dialog').waitFor();
   assert.match(await dw('dialog-body').innerText(), /не подтвердил сохранение/);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'dw-cancel');
@@ -670,8 +674,14 @@ async function unconfirmedDownload() {
   await page.keyboard.press('Escape');
   assert.equal(await dw('undo').isEnabled(), true);
   assert.equal(await page.locator('.dw-added').count(), 4);
-  await click('example');
+  assert.equal(await dw('copy').innerText(), first);
+  await upload(demoDocx(), sameName);
+  await dw('dialog').waitFor();
   await click('confirm');
+  await idle(page);
+  assert.equal(await dw('name').textContent(), sameName);
+  assert.notEqual(await dw('copy').getAttribute('data-number'), number);
+  assert.match(await dw('copy').innerText(), /изменено формул — 0$/);
   assert.equal(await dw('dialog').isVisible(), false);
   assert.equal(await dw('undo').isEnabled(), false);
   await done('Неподтверждённое скачивание не сбрасывает правки без согласия');

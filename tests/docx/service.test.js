@@ -110,7 +110,12 @@ test('одинаковые копии на ревизии 0 не принима�
   b.send('cancel', { planId: other.planId });
   assert.throws(() => b.send('confirm', { planId: other.planId }), /План/);
   assert.deepEqual(unzipSync(b.send('export').bytes), unzipSync(bytes));
-  assert.equal(a.send('confirm', { planId }).revision, 1);
+  const saved = a.send('confirm', { planId });
+  assert.equal(saved.revision, 1);
+  assert.equal(saved.changedFormulas, 1);
+  assert.deepEqual(unzipSync(b.send('export').bytes), unzipSync(bytes));
+  assert.equal(a.send('undo').changedFormulas, 0);
+  assert.equal(a.send('redo').changedFormulas, 1);
 });
 
 test('смена файла и новый поиск отзывают предыдущие страницы, цели и подтверждения', () => {
