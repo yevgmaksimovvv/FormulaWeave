@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import {resolve, sep} from 'node:path';
+import {chromium} from 'playwright';
+import {freshProfile} from './driver.mjs';
+
+const origin = 'https://localtest.invalid';
+const dist = resolve('dist');
+const inputs = ['  \\frac{\\mathbb{R}^n}{  ', '  \\frac{a}{  '];
+const panel = 'details.fw-recovery';
+const rows = '.fw-draft-row';
+const keys = p => p.evaluate(() => Object.keys(localStorage)
+  .filter(k => /^(fw\.pending1\.)?fw\.draft1\.web\./.test(k)).sort());
+
+async function run(profile, test, deny = false) {
+  const ctx = await chromium.launchPersistentContext(profile, {
+    headless:true, offline:true, serviceWorkers:'block', permissions:[], locale:'ru-RU',
+    args:['--disable-background-networking'],
+  });
+  const errors = [];
+  try {
+    await ctx.addInitScript(deny => {
+      for (const name of ['copy','cut','paste']) addEventListener(name, e => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }, true);
+      Object.defineProperty(navigator, 'clipboard', {value:undefined});
+      if (deny) Storage.prototype.setItem = () => {
+        throw new DOMException('Full', 'QuotaExceededError');
+      };
+    }, deny);
+    await ctx.route('**/*', route => {
+      const req = route.request(), url = new URL(req.url());
+      const file = resolve(dist, decodeURIComponent(url.pathname.slice(1)) || 'index.html');
+      if (url.origin !== origin || !file.startsWith(dist + sep) ||
+          req.method() !== 'GET' || url.search || ['fetch','xhr'].includes(req.resourceType())) {
+        errors.push(req.resourceType());
+        return route.abort();
+      }
+      return route.fulfill({path:file});
+    });
+    async function open() {
+      const p = await ctx.newPage();
+      p.setDefaultTimeout(7500);
+      p.on('pageerror', e => errors.push(e.message));
+      await p.goto(origin + '/');
+      await p.locator(panel + ' summary').waitFor();
+      assert.equal(await p.inputValue('#source'), '');
+      return p;
+    }
+    await test(open);
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
+}
+
+async function show(p) {
+  if (!await p.locator(panel).evaluate(el => el.open)) await p.click(panel + ' summary');
+}
+
+async function count(p, n) {
+  await p.waitForFunction(([s,n]) => document.querySelectorAll(s).length === n, [rows,n]);
+}
+
+async function restore(open, n, i) {
+  const p = await open();
+  await show(p);
+  await count(p, n);
+  await p.locator(rows).nth(i).locator('.fw-draft-open').click();
+  await p.waitForFunction(() => document.querySelector('#source').value !== '');
+  assert.equal(await p.inputValue('#format'), 'latex');
+  return p;
+}
+
+await freshProfile(async profile => {
+  await run(profile, async open => {
+    const pages = [await open(), await open()];
+    for (const p of pages) await p.selectOption('#format', 'latex');
+    await Promise.all(pages.map(async (p,i) => {
+      await p.fill('#source', inputs[i]);
+      await p.close();
+    }));
+  });
+
+  let edited;
+  await run(profile, async open => {
+    const seen = [];
+    for (const i of [0,1]) {
+      const p = await restore(open, 2, i);
+      seen.push(await p.inputValue('#source'));
+      if (i === 1) {
+        edited = seen[i].trimEnd() + 'b}';
+        await p.fill('#source', edited);
+      }
+      await p.close();
+    }
+    assert.deepEqual(seen.sort(), [...inputs].sort());
+  });
+
+  await run(profile, async open => {
+    const seen = [];
+    for (const i of [0,1,2]) {
+      const p = await restore(open, 3, i);
+      seen.push(await p.inputValue('#source'));
+      await p.close();
+    }
+    assert.deepEqual(seen.sort(), [...inputs, edited].sort());
+    const p = await open();
+    await show(p);
+    await count(p, 3);
+    for (const n of [2,1,0]) {
+      await p.locator('.fw-draft-delete').first().click();
+      await count(p, n);
+    }
+  });
+
+  await run(profile, async open => {
+    const p = await open();
+    await show(p);
+    assert.deepEqual(await keys(p), []);
+    assert.equal(await p.locator(rows).count(), 0);
+    await p.locator(panel + ' input[type=checkbox]').uncheck();
+    await p.fill('#source', 'disabled+1');
+    await p.reload();
+    await show(p);
+    assert.equal(await p.locator(panel + ' input[type=checkbox]').isChecked(), false);
+    assert.deepEqual(await keys(p), []);
+  });
+});
+
+await freshProfile(async profile => {
+  await run(profile, async open => {
+    const p = await open();
+    await p.selectOption('#format', 'latex');
+    await p.fill('#source', inputs[0]);
+    await p.reload();
+    await show(p);
+    await count(p, 1);
+    await p.evaluate(() => {
+      const k = 'fw.draft1.web.' + Date.now() + '.' + crypto.randomUUID() + '.' + crypto.randomUUID();
+      localStorage.setItem(k, '{');
+      localStorage.setItem('fw.pending1.' + k, '{');
+    });
+    await p.reload();
+    await show(p);
+    await p.locator(panel).filter({hasText:/поврежд|прочитать|ошиб/i}).waitFor();
+    await p.locator('.fw-draft-open:enabled').click();
+    await p.waitForFunction(s => document.querySelector('#source').value === s, inputs[0]);
+  });
+});
+
+await freshProfile(profile => run(profile, async open => {
+  const p = await open();
+  await show(p);
+  await p.locator(panel).filter({hasText:/недоступ|не удалось|невозмож|ошиб|не сохран/i}).waitFor();
+  await p.selectOption('#format', 'latex');
+  await p.fill('#source', inputs[1]);
+  await p.click('button.fw-draft-copy');
+  const copy = JSON.parse(await p.inputValue('textarea.fw-draft-json'));
+  assert.equal(copy.source, inputs[1]);
+  assert.deepEqual(await keys(p), []);
+}, true));
+console.log('Черновики, перезапуск, удаление и отказ хранения OK');

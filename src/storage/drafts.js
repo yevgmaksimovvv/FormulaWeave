@@ -14,7 +14,7 @@ function checkId(id) {
 
 // A draft may be blank or incomplete. No tree, host fields or targeting data.
 /** @param {unknown} value @returns {Draft} */
-function detached(value) {
+export function detached(value) {
   if (!isRecord(value) || Object.keys(value).length !== 4) throw new InvalidRecord();
   const {source, format, variant, color} = value;
   if (typeof source !== 'string' || source.length > limits.source ||
@@ -56,20 +56,64 @@ async function load(key, signal) {
   signal.throwIfAborted();
 
   /** @param {Draft | null} value */
-  async function change(value) {
-    const next = await encode(key, crypto.randomUUID(), value);
-    await access([key], ([current], table) => {
-      signal.throwIfAborted();
-      if (current !== before) throw new Conflict('Черновик изменился. Откройте его заново.');
-      table.put(next, key);
-    });
+  function plan(value) {
+    const revision = crypto.randomUUID();
+    async function commit() {
+      const next = await encode(key, revision, value);
+      await access([key], ([current], table) => {
+        signal.throwIfAborted();
+        if (current !== before) throw new Conflict('Черновик изменился. Откройте его заново.');
+        table.put(next, key);
+      });
+    }
+    return Object.freeze({revision, commit});
   }
 
   return Object.freeze({
     value,
+    revision: /** @type {string|null} */ (
+      before === undefined ? null : JSON.parse(before).revision
+    ),
     /** @param {Draft} draft */
-    async save(draft) { await change(detached(draft)); },
-    clear:() => change(null),
+    prepare(draft) { return plan(detached(draft)); },
+    /** @param {Draft} draft */
+    async save(draft) { await plan(detached(draft)).commit(); },
+    clear:() => plan(null).commit(),
+  });
+}
+
+// An explicit deletion also handles an unreadable record. Keep a tombstone
+// so a previously opened writer can never recreate a cleared draft.
+/** @param {string} key @param {AbortSignal} signal */
+async function discard(key,signal) {
+  signal.throwIfAborted();
+  const next=await encode(key,crypto.randomUUID(),null);
+  /** @type {string|undefined} */
+  let before;
+  try {
+    [before]=await access([key]);
+  } catch(error) {
+    if(!(error instanceof InvalidRecord)) throw error;
+    await access([key+':cleanup'],(_,table)=>{
+      signal.throwIfAborted();
+      const request=table.openCursor(key);
+      request.onsuccess=()=>{
+        try {
+          const cursor=request.result;
+          if(signal.aborted || !cursor || typeof cursor.value==='string') {
+            table.transaction.abort();
+            return;
+          }
+          table.put(next,key);
+        } catch {table.transaction.abort();}
+      };
+    });
+    return;
+  }
+  await access([key],([current],table)=>{
+    signal.throwIfAborted();
+    if(current!==before) throw new Conflict('Черновик изменился.');
+    table.put(next,key);
   });
 }
 
@@ -90,6 +134,12 @@ export function openDocumentScope(documentScope, data) {
     close() {
       lifetime.abort();
       current = undefined;
+    },
+    /** @param {string} windowScope */
+    async discard(windowScope) {
+      checkId(windowScope);
+      const key='draft:'+await digest([documentScope,windowScope]);
+      await discard(key,lifetime.signal);
     },
     /** @param {string} windowScope */
     async draft(windowScope) {

@@ -332,6 +332,12 @@ export function createEditor(mountField=mountMathField) {
   return Object.freeze({
     getDraft,getDraftKey,setDraft,setTree,setViewFormat,undo,redo,focus,
     bindDraftContext,checkpoint:binding.checkpoint,
+    recover(value) {
+      binding.flush();
+      session.recover(value);
+      update();
+      source.focus();
+    },
     getAppearance:session.getAppearance,
     // Extra warning lines must not scroll the next style button out of reach.
     setAppearance(options) {session.setAppearance(options);update(false);},
