@@ -137,6 +137,7 @@ await freshProfile(async profile => {
   await run(profile, async open => {
     const p = await open();
     await p.selectOption('#format', 'latex');
+    await p.locator(panel + '[data-ready=yes]').waitFor();
     await p.fill('#source', inputs[0]);
     await p.reload();
     await show(p);
@@ -157,7 +158,8 @@ await freshProfile(async profile => {
 for (const deny of [true, 'db']) await freshProfile(profile => run(profile, async open => {
   const p = await open();
   await show(p);
-  await p.locator(panel).filter({hasText:/недоступ|не удалось|невозмож|ошиб|не сохран/i}).waitFor();
+  await p.locator(panel + '[data-ready=no]').waitFor();
+  await p.locator(panel + ' summary').filter({hasText:'Сохранение недоступно'}).waitFor();
   await p.selectOption('#format', 'latex');
   await p.fill('#source', inputs[1]);
   await p.click('button.fw-draft-copy');
@@ -257,3 +259,57 @@ await freshProfile(async profile => {
   }, options);
 });
 console.log('Draft formatting and original spelling restored OK');
+
+// Deny only draft commits, after a real IndexedDB write has succeeded.
+async function interruptWrites(page) {
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function(value, key) {
+      if (String(key).startsWith('draft:')) throw new DOMException('Full','QuotaExceededError');
+      return original.apply(this, arguments);
+    };
+  });
+}
+await freshProfile(async profile => {
+  await run(profile, async open => {
+    const p = await open();
+    await p.locator(panel + '[data-ready=yes]').waitFor();
+    await p.selectOption('#format','latex');
+    await p.fill('#source','a+1');
+    await p.locator(panel + ' summary').filter({hasText:'Сохранено локально'}).waitFor();
+    await interruptWrites(p);
+    await p.fill('#source','a+2');
+    await p.locator(panel + ' summary').filter({hasText:'Сохранение недоступно'}).waitFor();
+    await show(p);
+    await p.click('.fw-draft-copy');
+    assert.equal(JSON.parse(await p.inputValue('.fw-draft-json')).source,'a+2');
+  });
+  await run(profile, async open => {
+    const p = await restore(open, 1, 0);
+    assert.equal(await p.inputValue('#source'),'a+2');
+    await interruptWrites(p);
+    await show(p);
+    await p.click('.fw-draft-delete');
+    await p.locator(panel + ' summary').filter({hasText:'Удаление не подтверждено'}).waitFor();
+  });
+  await run(profile, async open => {
+    const p = await open();
+    await p.waitForFunction(() => !Object.keys(localStorage).some(k => k.includes('fw.draft1.web.')));
+    const values = await p.evaluate(async () => {
+      const read = req => new Promise((resolve,reject) => {
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const db = await read(indexedDB.open('formulaweave.library'));
+      try {
+        const table = db.transaction('library').objectStore('library');
+        const range = IDBKeyRange.bound('draft:', 'draft;');
+        return (await read(table.getAll(range))).map(text => JSON.parse(text).value);
+      } finally { db.close(); }
+    });
+    assert.deepEqual(values,[null]);
+    await show(p);
+    assert.deepEqual(await keys(p),[]);
+  });
+});
+console.log('Mid-edit quota failure and interrupted deletion recovered after restart OK');
