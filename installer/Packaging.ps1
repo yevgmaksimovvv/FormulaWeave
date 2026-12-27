@@ -14,13 +14,17 @@ function Assert-PlainPath([string] $Path) {
     }
 }
 
-function Assert-ReleaseHost([byte[]] $Bytes, [string] $ExchangeSha256) {
+function Assert-ReleaseHost([byte[]] $Bytes, [string] $ExchangeSha256, [string] $ManifestVersion) {
     # Inspect the PE and metadata without loading the input as executable code.
     $stream = [IO.MemoryStream]::new($Bytes, $false)
     $reader = [Reflection.PortableExecutable.PEReader]::new($stream)
     try {
         $meta = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($reader)
-        $identity = $meta.GetAssemblyDefinition().GetAssemblyName().FullName
+        $assembly = $meta.GetAssemblyDefinition().GetAssemblyName()
+        if ($PSBoundParameters.ContainsKey('ManifestVersion') -and !$assembly.Version.ToString().Equals($ManifestVersion)) {
+            throw 'Версия FormulaWeave.Word в манифесте не совпала с DLL.'
+        }
+        $identity = $assembly.FullName
         if ($reader.PEHeaders.CoffHeader.Machine.ToString() -cne 'Amd64' -or
             $identity -cne 'FormulaWeave.Word, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null') {
             throw 'Нужна совместимая FormulaWeave.Word.dll x64.'

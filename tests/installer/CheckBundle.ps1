@@ -15,9 +15,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($ExchangeSha256) { . (Join-Path $PSScriptRoot '..\..\installer\Packaging.ps1') }
 $root = (Get-Item -LiteralPath $Folder).FullName
-$manifest = Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+. (Join-Path $PSScriptRoot '..\..\installer\Candidate.ps1')
+$manifest = Read-BundleManifest $root
 if ($manifest.version -cnotmatch '\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z' -or
-    $manifest.product -cne 'FormulaWeave' -or $manifest.revision -ne $Revision -or
+    !$manifest.product.Equals('FormulaWeave') -or !$manifest.revision.Equals($Revision, [StringComparison]::OrdinalIgnoreCase) -or
     $manifest.files['FormulaWeave.Word.dll'] -ne $WordSha256 -or $manifest.files['web/app.js'] -ne $EditorSha256 -or
     !$manifest.files.Contains('Uninstall.exe') -or !$manifest.files.Contains('web/licenses/fflate.txt') -or $manifest.components.fflate -ne '0.8.4') {
     throw 'Ревизия, состав или контрольные суммы расходятся с проверенной сборкой.'
@@ -26,7 +27,7 @@ if ($manifest.version -cnotmatch '\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z' -or
 $exe = "FormulaWeave-$($manifest.version)-Setup-x64.exe"
 $portable = "FormulaWeave-Portable-$($manifest.version).zip"
 $sums = @(Get-Content -LiteralPath (Join-Path $root 'SHA256SUMS.txt'))
-if ($sums.Count -ne 3 -or $manifest.artifacts.Count -ne 2) { throw 'Проверьте список артефактов.' }
+if ($sums.Count -ne 3 -or $manifest.artifacts.psbase.Count -ne 2) { throw 'Проверьте список артефактов.' }
 foreach ($name in $exe, $portable, 'manifest.json') {
     $digest = (Get-FileHash -LiteralPath (Join-Path $root $name)).Hash
     if ("$digest  $name" -cnotin $sums -or ($name -ne 'manifest.json' -and $manifest.artifacts[$name] -cne $digest)) {
@@ -99,7 +100,7 @@ function Read-SetupResources([IO.Stream] $Stream, [string] $FileName) {
 $embedded = Read-SetupResources ([IO.File]::OpenRead((Join-Path $root $exe))) $exe
 $receipt = $embedded['FormulaWeave.files']
 $lines = [Text.Encoding]::UTF8.GetString($receipt).Split([char] 10)
-if ($lines.Length -ne $manifest.files.Count + 3 -or $lines[0] -cne 'FormulaWeave/1' -or
+if ($lines.Length -ne $manifest.files.psbase.Count + 3 -or $lines[0] -cne 'FormulaWeave/1' -or
     $lines[1] -cne $manifest.version -or $lines[2] -cne $manifest.revision) { throw 'Неверная опись.' }
 foreach ($item in $manifest.files.GetEnumerator()) {
     if (($item.Value + [char] 9 + $item.Key) -cnotin $lines) { throw "Нет записи $($item.Key)." }
@@ -109,11 +110,11 @@ function Test-Archive([IO.Stream] $Stream, [System.Collections.IDictionary] $Exp
     $zip = [IO.Compression.ZipArchive]::new($Stream, [IO.Compression.ZipArchiveMode]::Read)
     try {
         $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        if ($zip.Entries.Count -ne $Expected.Count) { throw 'Неверное количество файлов архива.' }
+        if ($zip.Entries.Count -ne $Expected.psbase.Count) { throw 'Неверное количество файлов архива.' }
         $remaining = 48MB
         foreach ($entry in $zip.Entries) {
             $name = $entry.FullName
-            if (!$seen.Add($name) -or $name -cnotin $Expected.Keys -or
+            if (!$seen.Add($name) -or $name -cnotin $Expected.psbase.Keys -or
                 $entry.Length -lt 1 -or $entry.Length -gt $remaining) { throw "Недопустимая запись $name." }
             $remaining -= $entry.Length
             $inputStream = $entry.Open()
@@ -125,7 +126,9 @@ function Test-Archive([IO.Stream] $Stream, [System.Collections.IDictionary] $Exp
                     $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($image))
                     if ($name -ceq 'Uninstall.exe') {
                         $null = Read-SetupResources ([IO.MemoryStream]::new($image, $false)) $name
-                    } else { Assert-ReleaseHost $image $ExchangeSha256 }
+                    } else {
+                        Assert-ReleaseHost $image $ExchangeSha256 -ManifestVersion $manifest.components['FormulaWeave.Word']
+                    }
                 } else {
                     $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputStream))
                 }
@@ -137,16 +140,16 @@ function Test-Archive([IO.Stream] $Stream, [System.Collections.IDictionary] $Exp
     finally { $zip.Dispose() }
 }
 
-$webCount = @($manifest.files.Keys | Where-Object { $_.StartsWith('web/') }).Count
-if ($manifest.portableFiles.Count -ne $webCount -or
+$webCount = @($manifest.files.psbase.Keys | Where-Object { $_.StartsWith('web/') }).Count
+if ($manifest.portableFiles.psbase.Count -ne $webCount -or
     $manifest.portableFiles['app.js'] -eq $manifest.files['web/app.js']) { throw 'Проверьте версию ZIP.' }
 foreach ($item in $manifest.portableFiles.GetEnumerator()) {
     $path = 'web/' + $item.Key
-    if ($path -cnotin $manifest.files.Keys -or
+    if ($path -cnotin $manifest.files.psbase.Keys -or
         ($item.Key -cnotin 'app.js','app.css' -and $item.Value -cne $manifest.files[$path])) {
         throw "Неверная запись ZIP $path."
     }
 }
 Test-Archive ([IO.MemoryStream]::new($embedded['Payload.zip'], $false)) $manifest.files -Installer
 Test-Archive ([IO.File]::OpenRead((Join-Path $root $portable))) $manifest.portableFiles
-Write-Host "EXE $($manifest.files.Count)/$($manifest.files.Count), ZIP $webCount/$webCount, $Revision"
+Write-Host "EXE $($manifest.files.psbase.Count)/$($manifest.files.psbase.Count), ZIP $webCount/$webCount, $Revision"
