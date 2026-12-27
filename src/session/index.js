@@ -1,4 +1,4 @@
-import { serializeFormula } from '../core/index.js';
+import { parseFormula, serializeFormula } from '../core/index.js';
 import { appearanceSnapshot, decorate, retainSingleStyle } from './appearance.js';
 import { emptyDraft, failedDraft, makeDraft } from './draft.js';
 import { formats, project } from './projection.js';
@@ -7,8 +7,37 @@ import { fromField } from './dialect.js';
 
 // Switching a representation never replaces the authoritative tree. History stores
 // references to immutable drafts, including the exact original spelling and context.
-export function createSession() {
-  let state = {draft:emptyDraft(), view:'auto', saved:null};
+export function createSession(initialReading = 'fraction') {
+  const preference = initialReading === 'slash' ? 'slash' : 'fraction';
+  let state = {draft:emptyDraft(), view:'auto', saved:null, preference};
+
+  // Accept a slash alternative only if the two readers agree on everything
+  // else. Escaping / in ASCII preserves keyboard constructs such as sqrt,
+  // which a blind switch to LaTeX would silently turn into four letters.
+  function read(draft, automatic) {
+    const {source, format, context, ready, appearance} = draft;
+    if (automatic && ready && !appearance && format === 'ascii' && draft.preview &&
+        draft.kinds.has('fraction') && source.includes('/') && !source.includes('\\')) {
+      try {
+        const literal = parseFormula(source.replaceAll('/', '\\/'), 'ascii');
+        const slash = makeDraft(source,'latex',{context,warnings:draft.provenance});
+        if (slash.ready && slash.preview && JSON.stringify(literal.tree) === JSON.stringify(slash.tree)) {
+          const samples = {fraction:project(draft,'mathml').text, slash:project(slash,'mathml').text};
+          const readings = {fraction:draft, slash, samples};
+          return {readings, draft:readings[state.preference]};
+        }
+      } catch { /* An optional alternative cannot invalidate the normal reading. */ }
+    }
+    return {draft};
+  }
+  function chooseReading(name) {
+    const {readings, draft, saved} = state;
+    if (composing || !readings || !['fraction','slash'].includes(name) || readings[name].format === draft.format) return false;
+    const next = readings[name];
+    record({...state, draft:next, view:'auto', pinned:false, selection:undefined,
+      preference:name, saved:saved === next ? null : saved ?? draft});
+    return true;
+  }
   let revision = 0;
   const past = [], future = [];
 
@@ -48,7 +77,7 @@ export function createSession() {
       }
     }
     future.length = 0;
-    state = next;
+    state = {preference:state.preference, ...next};
     revision++;
   }
 
@@ -83,7 +112,7 @@ export function createSession() {
         const losses=warnings.filter(item=>item!==state.textWarning);
         const fresh=makeDraft(source,format,{context:draft.context,warnings:losses});
         if(fresh.ready && !fresh.kinds.has('text')) {
-          record({draft:fresh,view,pinned:state.pinned,saved:losses.length?saved:null,losses});
+          record({...read(fresh,format==='auto'),view,pinned:state.pinned,saved:losses.length?saved:null,losses});
           return;
         }
       }
@@ -96,21 +125,22 @@ export function createSession() {
     }
     const pinned=visual && view==='auto' || state.pinned && view==='latex';
     record({
-      draft:next, view:pinned || visual && next.kind==='invalid'?'latex':view, pinned,
+      ...read(next,format==='auto'), view:pinned || visual && next.kind==='invalid'?'latex':view, pinned,
       saved:saved ?? (keep ? draft : null),losses:warnings,
       textWarning:source.trim() ? textWarning || state.textWarning : '',
     });
   }
 
-  function load(draft, view=['mathml','omml'].includes(draft.format)?'latex':'auto') {
+  function load(draft, view=['mathml','omml'].includes(draft.format)?'latex':'auto', automatic=false) {
     if(view!=='auto' && !Object.hasOwn(formats,view)) throw Error('Выберите формат ввода.');
-    project(draft,view);
-    record({draft,view,saved:null});
+    const input=read(draft,automatic);
+    project(input.draft,view);
+    record({...input,view,saved:null});
   }
   function setDraft(source, format = 'auto', options = {}) {
     const draft = decorate(makeDraft(source,format,options), options.appearance);
     const linear=['latex','ascii','unicodemath'].includes(format);
-    load(draft,options.viewFormat??(linear && !draft.appearance?format:undefined));
+    load(draft,options.viewFormat??(linear && !draft.appearance?format:undefined),format==='auto' && options.tree===undefined);
   }
   function setAppearance(options) {
     if (!state.draft.ready) throw Error(state.draft.error || 'Сначала заполните формулу.');
@@ -118,7 +148,7 @@ export function createSession() {
     const draft=decorate(base,options);
     const saved=state.saved ?? (draft!==base ? base : null);
     // Resetting the toolbar never discards a previous conversion's source.
-    record({...state, draft, view:state.view==='auto'?'latex':state.view,
+    record({...state, draft, readings:undefined, view:state.view==='auto'?'latex':state.view,
       saved:draft===base && saved===base ? null : saved});
   }
   function setTree(tree, options = {}) {
@@ -169,7 +199,12 @@ export function createSession() {
       draft.appearance = {...draft.appearance, base:bound};
       if (saved === base) saved = bound;
     }
-    state = {...state, draft, saved};
+    const readings=state.readings && {
+      ...state.readings,
+      fraction:{...state.readings.fraction, context},
+      slash:{...state.readings.slash, context},
+    };
+    state = {...state, draft, saved, readings};
     return true;
   }
   // Local commands never imply permission to change a document. The
@@ -206,7 +241,7 @@ export function createSession() {
     get canUndo() {return can('undo');},
     get canRedo() {return can('redo');},
     beginComposition, endComposition, checkpoint, can, run, select,
-    load, setDraft, setTree, setAppearance, selectFormat, edit, bindDraftContext, recover,
+    load, setDraft, setTree, setAppearance, selectFormat, edit, bindDraftContext, recover, chooseReading,
     getAppearance:()=>appearanceSnapshot(state.draft),
     restore:()=>run('restore'),
     clear:()=>run('clear'),
