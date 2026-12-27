@@ -1,19 +1,14 @@
-import { MathfieldElement } from 'mathlive';
+import { mountMathField } from './mathlive-field.js';
+import { connectField } from '../session/field.js';
 import { icon, mark } from './icons.js';
 import { setupPalette } from './palette.js';
 import { setupDialogs } from './dialogs.js';
-import { observeOverflow } from './overflow.js';
-import {
-  formats, targets, unique, exportDraft, project, editableText, makeDraft,
-  maxVisualMatrixCells, matchesVisualMatrices, matrixCursorShift,
-} from './model.js';
+import { formats, targets, unique, exportDraft, project } from './model.js';
 import { createSession } from './session.js';
-import { describe, linkDescription } from './description.js';
+import { describe } from './description.js';
 import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachControls } from './controls.js';
-import { installFieldAppearance, toField, fromField } from './appearance.js';
-import { readFieldText, readExpandedFieldText } from './field-text.js';
 
 const $ = id=>document.getElementById(id);
 function text(node,value) { if(node.textContent!==value) node.textContent=value; }
@@ -24,64 +19,29 @@ const placeholders = {
   mathml:'<math><mi>x</mi></math>', omml:'Вставьте XML уравнения Office Math',
 };
 
-export function createEditor() {
+export function createEditor(mountField=mountMathField) {
   for (const element of document.querySelectorAll('[data-icon]')) {
     element.outerHTML=element.dataset.icon==='mark'?mark:icon(element.dataset.icon);
   }
-  MathfieldElement.fontsDirectory=null;
-  MathfieldElement.soundsDirectory=null;
-  MathfieldElement.locale='ru';
-  const field=new MathfieldElement({mathVirtualKeyboardPolicy:'manual',maxMatrixCols:maxVisualMatrixCells});
-  field.id='editor';
-  field.setAttribute('aria-label','Формула');
-  $('field').append(field);
-  field.menuItems=[];
-  field.smartFence=true;
-  const setDescription=linkDescription(field);
-  const setFieldAppearance=installFieldAppearance(field);
-  const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
   const session=createSession();
   const shell=createShell();
-  // При попытке добавить столбец к уже полной строке MathLive отклоняет
-  // команду до события input. Различаем отказ во вставке и край курсора.
-  let atColumnLimit=false;
-  field.addEventListener('beforeinput',event=>{
-    if(event.inputType!=='insertText' ||
-        !session.current.draft.matrices?.some(({rows})=>rows[0].length===field.maxMatrixCols)) return;
-    atColumnLimit=true;
-    queueMicrotask(()=>{atColumnLimit=false;});
+  const field=mountField($('field'),{
+    notify:shell.notify,
+    atLimit:columns=>session.current.draft.matrices?.some(({rows})=>rows[0].length===columns),
   });
-  field.addEventListener('announce',event=>{
-    if(atColumnLimit && event.detail?.command==='plonk')
-      shell.notify(`Достигнут предел столбцов на холсте — ${maxVisualMatrixCells}. Продолжите в строке ввода.`,'warning');
-  });
+  const {element,updateOverflow}=field;
   const source=$('source'), format=$('format');
   const canvas=document.querySelector('.canvas'), empty=canvas.querySelector('.empty');
-  const updateOverflow=observeOverflow(field,$('field'));
   const listeners=new Set();
   const draftKeys=new WeakMap();
-  let painting=false, lastValue='', description='', visualWarning='', hintState='';
-  let pendingShortcut=false, fieldText=null;
+  let description='', hintState='';
   populateOptions(format,{auto:'Авто',...formats});
   populateOptions($('target'),targets);
 
   function focus() {
     if(field.disabled) return source.focus();
-    if(document.activeElement!==field) HTMLElement.prototype.focus.call(field);
-    if(!field.hasFocus()) field.focus();
+    field.focus();
   }
-  // Closing a native dialog can focus the contenteditable keyboard sink while
-  // leaving the browser's insertion point inside the dismissed dialog. Arrow
-  // keys still reach MathLive in that state, but printable keys have no target.
-  // Restore only the native selection, never the math selection or the draft.
-  sink?.addEventListener('focus',()=>queueMicrotask(()=>{
-    if(document.activeElement!==field || field.shadowRoot.activeElement!==sink || !sink.isContentEditable) return;
-    const selection=window.getSelection();
-    const anchor=field.shadowRoot.getSelection?.()?.anchorNode ??
-      selection?.getComposedRanges?.({shadowRoots:[field.shadowRoot]})[0]?.startContainer ??
-      selection?.anchorNode;
-    if(!sink.contains(anchor)) selection?.selectAllChildren(sink);
-  }));
   // History can return to an earlier draft even though its revision changes.
   // Expose an opaque identity, never the editable object or its context.
   function getDraftKey() {
@@ -89,18 +49,21 @@ export function createEditor() {
     if(!draftKeys.has(draft)) draftKeys.set(draft,Object.freeze({}));
     return draftKeys.get(draft);
   }
-  function bindDraftContext(revision,context) {
+  function bindDraftContext(revision,context,expected=null) {
+    binding.flush();
     const key=getDraftKey();
-    if(!session.bindDraftContext(revision,context)) return false;
+    if(!session.bindDraftContext(revision,context,expected)) return false;
     // Only the association changed. Keep the identity of this history entry.
     draftKeys.set(session.current.draft,key);
+    // A previous document may still expose a return action for the old link.
+    if(expected!==null) notifyListeners();
     return true;
   }
   function getDraft() {
     const {draft,view}=session.current;
     return {
       source:draft.source, format:draft.format, tree:structuredClone(draft.tree),
-      warnings:unique(draft.warnings,draft.previewWarnings,visualWarning),
+      warnings:unique(draft.warnings,draft.previewWarnings,field.warning),
       error:draft.error, ready:draft.ready, revision:session.revision,
       context:draft.context, viewFormat:view, target:transfer.getTarget(),
     };
@@ -109,79 +72,6 @@ export function createEditor() {
     for(const fn of listeners) {
       try {fn(getDraft());}
       catch {shell.notify('Не удалось обновить связанный раздел. Проверьте его состояние.','error');}
-    }
-  }
-
-  // MathLive's parser and typing mode are independent. Changing the mode
-  // across a selection reinterprets its text, so keep the range out of it.
-  function mathTyping() {
-    if(field.mode==='math') return;
-    const selection=field.selectionIsCollapsed ? null : field.selection;
-    if(selection) field.position=0;
-    field.mode='math';
-    if(selection) field.selection=selection;
-  }
-
-  function replaceExpression(value) {
-    const options={mode:'math',format:'latex',silenceNotifications:true,
-      selectionMode:value.includes('\\placeholder{')?'placeholder':'after'};
-    if(pendingShortcut && value) {
-      // Unlike setValue(), insert clears the previous keystroke sequence.
-      // Keep old styling out of the replacement.
-      field.insert(value,{...options,insertionMode:'replaceAll',style:{}});
-    } else {
-      // setValue keeps an unchanged preview intact on appearance updates.
-      // insert('') is a no-op at a collapsed caret, so end a pending shortcut
-      // on clear with a navigation command instead.
-      field.setValue(value,options);
-      if(pendingShortcut) field.executeCommand('moveToMathfieldEnd');
-    }
-    pendingShortcut=false;
-    mathTyping();
-  }
-
-  function showPreview() {
-    const {draft,selection}=session.current;
-    painting=true;
-    visualWarning='';
-    let projected='',checked=null;
-    try {
-      // Only core-generated LaTeX reaches the renderer. The original source
-      // (including XML, pasted text and unsupported commands) stays in the model.
-      field.disabled=false;
-      const base=draft.appearance?.base ?? draft;
-      const preview=editableText(base);
-      projected=toField(preview??'');
-      replaceExpression(projected);
-      if (field.errors.length) throw Error();
-      if(preview!==null && base.matrices?.length) {
-        checked=readFieldText(field,null,null,projected);
-        const expanded=readExpandedFieldText(field,projected,checked);
-        if(expanded===null || !matchesVisualMatrices(base,fromField(expanded))) {
-          replaceExpression('');
-          field.disabled=true;
-          visualWarning=expanded===null
-            ? 'Не удалось сверить подписи ячеек матрицы. Правьте запись в строке ввода.'
-            : 'Визуальное поле меняет ячейки матрицы. Правьте запись в строке ввода.';
-          return;
-        }
-      }
-      if(selection && selection.ranges.every(r=>r.every(offset=>offset>=0 && offset<=field.lastOffset))) {
-        field.selection=selection;
-      }
-      field.disabled=preview===null;
-    } catch {
-      replaceExpression('');
-      field.disabled=true;
-      visualWarning='Эта формула не отображается в визуальном поле. Правьте её в строке ввода.';
-    } finally {
-      // MathLive mirrors the selection only when the field has focus.
-      // Silent setValue also bypasses this mirror. Keep the actual textbox
-      // value consistent after loading, clearing or travelling in history.
-      if(sink) text(sink,field.selectionIsCollapsed?'':field.getValue(field.selection,'latex-expanded'));
-      fieldText=checked && !field.disabled ? checked : readFieldText(field,null,null,projected);
-      lastValue=fieldText.latex;
-      painting=false;
     }
   }
 
@@ -214,7 +104,7 @@ export function createEditor() {
     updateWarningFocus();
     const box=$('warning');
     const active=document.activeElement;
-    if(box.hidden || ![field,source].includes(active)) return;
+    if(box.hidden || ![element,source].includes(active)) return;
     if($('notice-frame').classList.contains('copy-result') && !$('notification').hidden) return;
     const offset=box.getBoundingClientRect().bottom+12-window.innerHeight;
     if(offset<=0) return;
@@ -240,19 +130,19 @@ export function createEditor() {
       try {output=transfer.forCopy(false);}
       catch(failure) {copyError=failure.message;}
     }
-    const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,visualWarning);
+    const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,field.warning);
     const hints=ready && !copyError ? unique(draft.advisory?.split('\n'),output?.advisory) : [];
     const hintOnly=hints.length && !warnings.length;
     const warning=kind==='slots'
-      ? field.disabled ? unique(draft.previewWarnings,visualWarning).join('\n') : ''
+      ? field.disabled ? unique(draft.previewWarnings,field.warning).join('\n') : ''
       : error || copyError || unique(warnings,hints).join('\n');
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
-    toggle($('copy'),'disabled',!ready || !!copyError);
+    toggle($('copy'),'disabled',session.composing || !ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);
     toggle($('redo'),'disabled',!session.canRedo);
-    toggle($('clear'),'disabled',!draft.source && !tree);
+    toggle($('clear'),'disabled',!session.can('clear'));
     toggle($('structure'),'disabled',!tree);
-    const showEmpty=!lastValue;
+    const showEmpty=field.empty;
     canvas.classList.toggle('is-empty',showEmpty);
     toggle(empty,'hidden',!showEmpty);
     if(showEmpty) {
@@ -262,7 +152,7 @@ export function createEditor() {
     }
     text(format.options[0],tree && formats[draft.format]?'Авто · '+formats[draft.format]:'Авто');
     toggle(format,'value',view);
-    if(source.value!==projection.text) source.value=projection.text;
+    if(!session.composing && source.value!==projection.text) source.value=projection.text;
     toggle(source,'placeholder',placeholders[view]);
     const invalid=String(kind==='invalid' || kind==='incomplete');
     if(source.getAttribute('aria-invalid')!==invalid) source.setAttribute('aria-invalid',invalid);
@@ -273,6 +163,7 @@ export function createEditor() {
     toggle($('reinterpret'),'hidden',!reinterpret);
     if(reinterpret) text($('reinterpret'),'Прочитать исходник как '+formats[view]);
     toggle($('restore'),'hidden',!saved);
+    toggle($('restore'),'disabled',!session.can('restore'));
     toggle($('sourceOptions'),'hidden',!saved && !reinterpret);
     const box=$('warning');
     const role=hintOnly?'status':'alert';
@@ -307,15 +198,15 @@ export function createEditor() {
       '<kbd>←</kbd><kbd>→</kbd> Курсор <kbd class="next">↑</kbd><kbd class="secondary">↓</kbd><span class="secondary">Между строками</span>';
     hintState=nextHint;
     description=kind==='invalid'?error:describe(tree);
-    setDescription(description);
+    field.describe(description);
     resize();
     if(warning && (!hintOnly || boundaries) && revealWarning) requestAnimationFrame(showWarning);
   }
 
-  function update(replace=true,revealWarning=true) {
+  function update(revealWarning=true) {
     if($('notification').classList.contains('success')) $('notification').hidden=true;
-    setFieldAppearance(session.current.draft.appearance);
-    if(replace) showPreview();
+    field.setAppearance(session.current.draft.appearance);
+    binding.show();
     render(revealWarning);
     notifyListeners();
   }
@@ -327,79 +218,35 @@ export function createEditor() {
     session.setTree(tree,options);
     update();
   }
-  function syncVisual(event) {
-    if(painting || event?.type==='input' && event.composedPath()[0]!==field) return;
-    const next=readFieldText(field,fieldText);
-    if(lastValue===next.latex && (fieldText?.signature??'')===(next.signature??'')) return;
-    fieldText=next;
-    lastValue=next.latex;
-    pendingShortcut=true;
-    visualWarning='';
-    const previous=session.current.draft;
-    session.edit(next.source,true,session.current.view,next.warning);
-    const {draft}=session.current;
-    const sourceOnly=(draft.appearance?.base ?? draft).preview===null;
-    const shift=matrixCursorShift(previous,draft);
-    const selection=field.selection;
-    session.select(shift ? {...selection,ranges:selection.ranges.map(r=>r.map(offset=>offset+shift))} : selection);
-    update(draft.promoted || sourceOnly || !!shift);
-    if(sourceOnly) source.focus();
-  }
-  function insert(latex,template=null) {
-    if(field.disabled) return shell.notify('Сначала завершите правку в строке ввода.','warning');
-    focus();
-    if(['power','index','sum','integral','limit'].includes(template)) {
-      latex=latex.replace('#0','\\mleft.#0\\mright.');
-    }
-    // The automatic #0 substitution re-parses the ambiguous LaTeX of a
-    // selection. Serialize the checked fragment when it contains text.
-    if(latex.includes('#0') && !field.selectionIsCollapsed && fieldText?.runs.length) {
-      const fragment=readFieldText(field,fieldText,field.selection);
-      if(fragment.latex.includes('\\text{')) {
-        try {
-          const item=makeDraft(fromField(fragment.source),'mathlive',{},true);
-          const safe=editableText(item);
-          if(!item.ready || !safe || fragment.warning || item.warnings.length) throw Error();
-          latex=latex.replace('#0',()=>safe);
-        } catch {
-          return shell.notify('Проверьте выделенный текст в строке ввода перед применением шаблона.','warning');
-        }
-      }
-    }
-    mathTyping();
-    field.insert(toField(latex),{mode:'math',format:'latex',focus:true,selectionMode:'placeholder'});
-    syncVisual();
-  }
-  function travel(action) {
-    if(!action()) return false;
+  const binding=connectField(session,field,sourceOnly=>{
     update();
-    if(document.activeElement!==source && !document.activeElement?.closest('.fw-appearance')) focus();
+    if(sourceOnly) source.focus();
+  },()=>render(false));
+  function insert(latex,template) {
+    if(session.composing) return;
+    field.insert(latex,template);
+    binding.flush();
+  }
+  function command(name) {
+    if(session.composing) return false;
+    if(name==='copy') return transfer.copy();
+    binding.flush();
+    if(!session.run(name)) return false;
+    update();
+    if(name==='clear' || document.activeElement!==source && !document.activeElement?.closest('.fw-appearance')) focus();
     return true;
   }
-  const undo=()=>travel(session.undo), redo=()=>travel(session.redo);
+  const undo=()=>command('undo'), redo=()=>command('redo');
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description);
   const transfer=attachTransfer({
-    field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,syncVisual,
-    readSelection:()=>readFieldText(field,fieldText,field.selection),
-    load:item=>{session.load(item);update();focus();},
+    field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,
+    checkpoint:binding.checkpoint,load:item=>{session.load(item);update();focus();},
   });
 
-  // MathLive coalesces input events. Settling the value on keyup keeps a
-  // correction separate from the previous keystroke even at high typing speed.
-  field.addEventListener('input',syncVisual);
-  field.addEventListener('keyup',syncVisual,true);
-  field.addEventListener('selection-change',()=>{
-    if(painting || lastValue!==field.value) return;
-    // A real space after a symbol can leave the LaTeX string unchanged.
-    // In that case the selection belongs to the new edit, not its Undo entry.
-    if(fieldText?.runs.length && readFieldText(field,fieldText).signature!==fieldText.signature) return;
-    session.select(field.selection);
-  });
   const focusTabs=setupPalette(insert);
-  attachControls({field,source,focus,focusTabs,undo,redo,copy:transfer.copy,
-    notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
+  attachControls({field,source,focus,focusTabs,command,notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
   source.addEventListener('focus',showWarning);
-  field.addEventListener('focus',()=>requestAnimationFrame(showWarning));
+  element.addEventListener('focus',()=>requestAnimationFrame(showWarning));
   // A native dialog can return focus to the textarea but collapse its range
   // to zero. Restore just that range, only for the same draft and view.
   source.addEventListener('blur',()=>{
@@ -419,14 +266,42 @@ export function createEditor() {
   // selected range before replacement, not a string diff after the edit.
   let wholeRevision=null;
   source.addEventListener('beforeinput',event=>{
+    if(session.composing) return;
     wholeRevision=event.inputType?.startsWith('insert') && source.value &&
       source.selectionStart===0 && source.selectionEnd===source.value.length ? session.revision : null;
   });
-  source.addEventListener('input',()=>{
+  function commitSource() {
     const replaceAll=wholeRevision===session.revision;
     wholeRevision=null;
     session.edit(source.value,false,session.current.view,'',replaceAll);
     update();
+  }
+  let originalSource;
+  source.addEventListener('compositionstart',()=>{
+    binding.flush();
+    if(!session.beginComposition('source')) return;
+    const {value,selectionStart,selectionEnd,selectionDirection}=source;
+    originalSource={value,selectionStart,selectionEnd,selectionDirection};
+    wholeRevision=source.selectionStart===0 && source.selectionEnd===source.value.length ? session.revision : null;
+    render(false);
+  });
+  source.addEventListener('compositionend',event=>{
+    if(!session.endComposition('source')) return;
+    const {value,selectionStart,selectionEnd,selectionDirection}=originalSource;
+    originalSource=null;
+    // Chromium may have already deleted the original selection on cancel.
+    if(event.data==='') {
+      source.value=value;
+      source.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+    }
+    if(value!==source.value) commitSource();
+    else {
+      wholeRevision=null;
+      render(false);
+    }
+  });
+  source.addEventListener('input',event=>{
+    if(!session.composing && !event.isComposing) commitSource();
   });
   function setViewFormat(value) {
     const revision=session.revision;
@@ -452,20 +327,14 @@ export function createEditor() {
     update();
     source.focus();
   };
-  $('restore').onclick=()=>travel(session.restore);
-  $('clear').onclick=()=>{
-    session.clear();
-    update();
-    focus();
-  };
   render();
   focus();
   return Object.freeze({
     getDraft,getDraftKey,setDraft,setTree,setViewFormat,undo,redo,focus,
-    bindDraftContext,
+    bindDraftContext,checkpoint:binding.checkpoint,
     getAppearance:session.getAppearance,
     // Extra warning lines must not scroll the next style button out of reach.
-    setAppearance(options) {session.setAppearance(options);update(true,false);},
+    setAppearance(options) {session.setAppearance(options);update(false);},
     exportFormula:format=>exportDraft(session.current.draft,format),
     onChange(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
     getTarget:transfer.getTarget,setTarget:transfer.setTarget,
