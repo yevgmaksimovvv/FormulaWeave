@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
+import { readFieldText, readExpandedFieldText } from '../../src/ui/field-text.js';
 import {
   editableText, makeDraft, matchesVisualMatrices, matrixCursorShift, maxVisualMatrixCells,
 } from '../../src/ui/model.js';
@@ -50,6 +51,24 @@ test('сверка развёрнутого поля различает гран
     text.replace('\\\\y&z&t',''),text.replaceAll('cases','matrix'),
     text.replaceAll('cases','Bmatrix'),text+'+'+table('w'),table('x&y\\\\z&t'), 'x', '\\frac{',
   ]) assert.equal(matchesVisualMatrices(draft,actual),false,actual);
+});
+
+test('одинаковая запись знака валюты не скрывает пропажу пробела или перестановку подписей',()=>{
+  const source=table(tex`\text{A€ B}&\text{A€B}&\text{три  слова}`);
+  const expanded=table(tex`\text{A\euro B}&\text{A\euro B}&\text{три слова}`);
+  function read(values) {
+    const field={value:source,maxMatrixCols:maxVisualMatrixCells,getValue(format) {
+      if(format==='latex-expanded') return expanded;
+      assert.equal(format,'math-ml');
+      return '<mtable><mtr>'+values.map(v=>'<mtd><mtext>'+v+'</mtext></mtd>').join('')+'</mtr></mtable>';
+    }};
+    const current=readFieldText(field,null,null,source);
+    return readExpandedFieldText(field,source,current);
+  }
+  assert.equal(read(['A€ B','A€B','три слова']),source);
+  assert.equal(read(['A€B','A€ B','три слова']),null);
+  assert.equal(read(['A€B','A€B','три слова']),null);
+  assert.equal(read(['A€ B','A€B']),null);
 });
 
 test('явная скобка широкой системы нужна только полю MathLive',()=>{

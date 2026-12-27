@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
+import { openDocx } from '../../src/docx/index.js';
 import { maxVisualMatrixCells } from '../../src/ui/model.js';
 import { fromField } from '../../src/ui/appearance.js';
 
@@ -20,7 +22,7 @@ export async function wideMatrices(browser,browserPage) {
 
   // The field's cached value can still look correct after a line wrap. Read
   // both the rendered rows and the model that will receive the next key.
-  async function checkField(text,plainRows) {
+  async function rendered() {
     const actual=await field.evaluate(f=>{
       const xml=new DOMParser().parseFromString('<math>'+f.getValue('math-ml')+'</math>','application/xml');
       return {expanded:f.getValue('latex-expanded'),disabled:f.disabled,errors:f.errors,
@@ -30,6 +32,10 @@ export async function wideMatrices(browser,browserPage) {
     assert.equal(actual.disabled,false);
     assert.deepEqual(actual.errors,[]);
     assert.doesNotMatch(actual.expanded,/\\placeholder/);
+    return actual;
+  }
+  async function checkField(text,plainRows) {
+    const actual=await rendered();
     if(plainRows) assert.deepEqual(actual.rows,[plainRows]);
     assert.deepEqual(tree(fromField(actual.expanded),'mathlive'),tree(text));
   }
@@ -88,6 +94,47 @@ export async function wideMatrices(browser,browserPage) {
   const nested=latex([['p',latex(grid(2,11),'bmatrix'),'q']]);
   await fill(nested);
   await append(nested);
+
+  // MathLive serializes both euro labels identically and collapses visible
+  // whitespace. Compare every displayed coordinate, then the exact text of
+  // every branch in the source and copied MathML, even after Undo/Redo.
+  for(const [width,name,left,old,edited] of [
+    [11,'matrix',3,'AB','AvB'],[12,'bmatrix',7,'CD','CvD'],[20,'cases',11,'EF','EvF'],
+  ]) {
+    const rows=grid(2,width), visible=grid(2,width);
+    for(let i=0;i<rows.length;i++) {
+      for(let j=0;j<width;j++) {
+        const label=`Р${i}К${j}`;
+        const pair=[
+          ['\\text{A€ B}','A€ B'],['\\text{A€B}','A€B'],['\\text{слова  рядом}','слова рядом'],
+          [`\\frac{\\text{длина${i}}}{x}`,`длина${i}x`],
+          [`p_{\\text{низ${i}}}^{\\text{верх${i}}}`,`pниз${i}верх${i}`],
+        ][j] ?? (j===width-1
+          ? ['\\overset{\\text{AB}}{\\underset{\\text{CD}}{\\text{EF}}}','EFCDAB']
+          : [`\\text{${label}}`,label]);
+        [rows[i][j],visible[i][j]]=pair;
+      }
+    }
+    const initial=latex(rows,name);
+    await fill(initial);
+    assert.deepEqual((await rendered()).rows,[visible]);
+    await press('Control+Enter','End',...Array(left).fill('ArrowLeft'));
+    assert.equal(await field.evaluate(f=>f.mode),'text');
+    await page.keyboard.type('v');
+    rows[1][width-1]=rows[1][width-1].replace(old,edited);
+    visible[1][width-1]=visible[1][width-1].replace(old,edited);
+    const changed=latex(rows,name);
+    assert.deepEqual((await rendered()).rows,[visible]);
+    assert.deepEqual(tree(await source()),tree(changed));
+    await checkCopy(changed);
+    await press('Alt+1','Control+z');
+    assert.equal(await source(),initial);
+    await press('Control+y','End');
+    await page.keyboard.type('+7');
+    assert.deepEqual((await rendered()).rows,[visible]);
+    assert.deepEqual(tree(await source()),tree(changed+'+7'));
+    await checkCopy(changed+'+7');
+  }
 
   for(const view of ['mathml','omml']) {
     await click('clear');
@@ -208,5 +255,22 @@ export async function wideMatrices(browser,browserPage) {
   await field.evaluate((f,limit)=>f.maxMatrixCols=limit,maxVisualMatrixCells);
   await fill(latex(grid(2,3)));
   await append(latex(grid(2,3)),grid(2,3));
+
+  // A zero-length text run is a different node from an empty expression.
+  // Use the checked original for DOCX when the canvas elides the text run.
+  const emptyText=grid(2,11);
+  emptyText[0][3]=emptyText[1][10]='\\text{}';
+  const original=latex(emptyText);
+  await fill(original);
+  assert.equal(await disabled(),true);
+  assert.equal(await source(),original);
+  assert.match(await id('warning').textContent(),/подписи ячеек|меняет ячейки/);
+  await page.locator('#navigation [aria-controls="docx"]').click();
+  await click('dw-single');
+  const pending=page.waitForEvent('download');
+  await click('dw-confirm');
+  const copy=openDocx(await readFile(await (await pending).path()));
+  assert.equal(copy.objects.length,1);
+  assert.deepEqual(tree(copy.objects[0].omml,'omml'),tree(original));
   await finish();
 }

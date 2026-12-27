@@ -13,7 +13,7 @@ import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachControls } from './controls.js';
 import { installFieldAppearance, toField, fromField } from './appearance.js';
-import { readFieldText } from './field-text.js';
+import { readFieldText, readExpandedFieldText } from './field-text.js';
 
 const $ = id=>document.getElementById(id);
 function text(node,value) { if(node.textContent!==value) node.textContent=value; }
@@ -144,7 +144,7 @@ export function createEditor() {
     const {draft,selection}=session.current;
     painting=true;
     visualWarning='';
-    let projected='';
+    let projected='',checked=null;
     try {
       // Only core-generated LaTeX reaches the renderer. The original source
       // (including XML, pasted text and unsupported commands) stays in the model.
@@ -154,11 +154,17 @@ export function createEditor() {
       projected=toField(preview??'');
       replaceExpression(projected);
       if (field.errors.length) throw Error();
-      if(preview!==null && base.matrices?.length && !matchesVisualMatrices(base,fromField(field.getValue('latex-expanded')))) {
-        replaceExpression('');
-        field.disabled=true;
-        visualWarning='Визуальное поле меняет ячейки матрицы. Правьте запись в строке ввода.';
-        return;
+      if(preview!==null && base.matrices?.length) {
+        checked=readFieldText(field,null,null,projected);
+        const expanded=readExpandedFieldText(field,projected,checked);
+        if(expanded===null || !matchesVisualMatrices(base,fromField(expanded))) {
+          replaceExpression('');
+          field.disabled=true;
+          visualWarning=expanded===null
+            ? 'Не удалось сверить подписи ячеек матрицы. Правьте запись в строке ввода.'
+            : 'Визуальное поле меняет ячейки матрицы. Правьте запись в строке ввода.';
+          return;
+        }
       }
       if(selection && selection.ranges.every(r=>r.every(offset=>offset>=0 && offset<=field.lastOffset))) {
         field.selection=selection;
@@ -173,7 +179,7 @@ export function createEditor() {
       // Silent setValue also bypasses this mirror. Keep the actual textbox
       // value consistent after loading, clearing or travelling in history.
       if(sink) text(sink,field.selectionIsCollapsed?'':field.getValue(field.selection,'latex-expanded'));
-      fieldText=readFieldText(field,null,null,projected);
+      fieldText=checked && !field.disabled ? checked : readFieldText(field,null,null,projected);
       lastValue=fieldText.latex;
       painting=false;
     }
