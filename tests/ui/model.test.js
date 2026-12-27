@@ -49,7 +49,8 @@ test('цель получает только копию проверенного
     return {text:'test',target,warnings:['Проверьте начертание.','Проверьте цвет.']};
   });
   assert.equal(imported.tree.numerator.body.children[0].value,'x');
-  assert.deepEqual(result.warnings,['Проверьте начертание.','Проверьте цвет.']);
+  assert.deepEqual(result.warnings,['Проверьте начертание.',
+    'Обработчик копирования сообщил о возможных потерях. Сверьте запись с исходником.']);
   assert.throws(()=>prepareCopy(imported,'word',()=>({text:'x',target:'docs',warnings:[]})),/результат/);
   assert.throws(()=>prepareCopy(imported,'html'),/цель/);
 });

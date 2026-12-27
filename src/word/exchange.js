@@ -1,6 +1,7 @@
 import * as core from '../core/index.js';
 import { decodeCommands } from '../clipboard/docs.js';
 import { prepareFormulaCopy } from '../clipboard/index.js';
+import { wordOutcome } from '../core/result.js';
 
 const entry = 'https://formulaweave.invalid/word-exchange.html';
 const isId = x => typeof x === 'string' && /^[a-f0-9]{32}$/.test(x);
@@ -33,7 +34,7 @@ function paste(spacers, pairs) {
   }
   const tree = decodeCommands(spacers, commands);
   // Сохраняем исходную группировку, в том числе у пределов суммы и интеграла.
-  const omml = core.serializeFormula(tree, 'omml');
+  const omml = core.serializeFormula(tree, wordOutcome.format);
   return omml.warnings.length ? { decline: 'review' } : { result: omml.text };
 }
 

@@ -1,5 +1,6 @@
 import { makeDraft, prepareCopy, targets, unique } from './model.js';
 import { decorate, fromField } from './appearance.js';
+import { resultKinds } from '../core/result.js';
 
 const key='formulaweave.copy-target';
 const isTarget = target => Object.hasOwn(targets,target);
@@ -50,10 +51,11 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     return { ...result, partial, details };
   }
   function success(result) {
-    const what=result.partial?'Фрагмент':'Формула';
-    const copied=result.partial?'скопирован':'скопирована';
+    const text=result.outcome.expected.kind===resultKinds.text.kind;
+    const copied=result.partial?'Фрагмент скопирован':text?'Текст скопирован':'Формула скопирована';
     const hint=result.hint?' · '+result.hint:'';
-    notify(`${what} ${copied} · ${targets[result.target]}${hint}`,'success',{
+    const destination=(text?' · ':' для ')+targets[result.target];
+    notify(copied+destination+hint,'success',{
       untilPanelChange:true,copyAdvice:!!result.advisory,
     });
   }

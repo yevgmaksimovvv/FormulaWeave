@@ -1,4 +1,5 @@
 import {decorate} from '../ui/appearance.js';
+import {templateOutcome} from '../core/result.js';
 export {withAppearance} from '../ui/appearance.js';
 
 const review = 'До сохранения редактор предупредил о возможных потерях. Проверьте структуру и оформление.';
@@ -35,7 +36,7 @@ export function createFormatting(editor, makeDraft) {
     requireReady(base);
     const draft = decorate(base, item);
     requireReady(draft);
-    return {base, draft};
+    return {base, draft, outcome:templateOutcome};
   }
 
   function capture(draft) {
