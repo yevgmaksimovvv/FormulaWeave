@@ -1,0 +1,150 @@
+.ff-trigger {
+  min-height:32px;
+  padding:0 10px;
+  gap:6px;
+  color:var(--accent-strong);
+  background:var(--tint);
+  font-size:13px;
+}
+.ff-trigger .icon {width:17px;height:17px}
+.ff-dialog {
+  width:min(556px,calc(100% - 24px));
+  max-height:calc(100dvh - 24px);
+  overflow-wrap:anywhere;
+}
+.ff-dialog header button {margin-right:-8px;color:var(--muted)}
+.ff-dialog button {min-width:0;white-space:normal}
+.ff-dialog .ff-modes {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  padding:4px;
+  gap:4px;
+  border-radius:11px;
+  background:#f1f3fa;
+}
+.ff-modes button {color:var(--muted);gap:7px}
+.ff-modes [aria-pressed=true] {
+  color:var(--accent-strong);
+  background:white;
+  box-shadow:0 1px 5px #17205e21;
+}
+.ff-modes button:focus-visible {outline-offset:-1px}
+.ff-input,.ff-picker,.ff-footer,.ff-caption,.ff-consent {display:flex;align-items:center;gap:12px}
+.ff-input,.ff-picker {margin-top:19px}
+.ff-input {justify-content:space-between}
+.ff-input button:not(.primary),.ff-dialog summary {color:var(--accent-strong)}
+.ff-input .primary {flex:none}
+.ff-dialog .ff-muted,.ff-caption span,.ff-feedback,.ff-dialog details {font-size:13px;color:var(--muted);line-height:1.55}
+.ff-picker,.ff-caption strong {font-size:14px;font-weight:560}
+.ff-picker {justify-content:space-between;flex-wrap:wrap}
+.ff-picker select {
+  max-width:100%;
+  min-width:0;
+  padding:8px 11px;
+  border:1px solid #dfe3ef;
+  background:#fafbfe;
+  border-radius:8px;
+  font-size:14px;
+}
+.ff-output {display:grid;grid-template-columns:minmax(0,1fr);gap:11px}
+.ff-expression {
+  margin:16px 0 3px;
+  border-radius:11px;
+  background:#f7f8fc;
+}
+.ff-expression .fw-preview {font-size:30px;padding:17px 12px;max-height:min(148px,26vh)}
+.ff-caption {justify-content:space-between}
+.ff-dialog .ff-text {
+  display:block;
+  margin-top:7px;
+  padding:11px 12px;
+  width:100%;
+  min-width:0;
+  border:1px solid #dfe3ef;
+  background:#fcfdff;
+  color:var(--ink);
+  font-size:14px;
+  line-height:1.5;
+  height:auto;
+  field-sizing:content;
+  max-height:min(144px,24vh);
+  overflow:auto;
+}
+.ff-dialog summary {cursor:pointer;width:fit-content}
+.ff-dialog summary:hover {text-decoration:underline}
+.ff-warnings {
+  margin:3px 0 0;
+  font-size:14px;
+  padding:12px 12px 12px 29px;
+  border-radius:9px;
+  color:#80500e;
+  background:#fff7e6;
+}
+.ff-warnings li+li {margin-top:5px}
+.ff-consent {cursor:pointer;gap:8px;font-size:14px;padding-block:3px}
+.ff-consent input {height:17px;width:17px;margin:0;accent-color:var(--accent);flex:none}
+.ff-feedback:not(:empty) {margin-top:13px}
+.ff-error {color:var(--warn)}
+.ff-footer {gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:18px}
+@media (max-width:740px) {
+  .ff-trigger {padding-inline:7px}
+  .ff-dialog {padding:17px}
+}
+@media (max-width:540px) {
+  .ff-trigger {font-size:12px;padding-inline:6px;gap:4px}
+  .ff-trigger .icon {width:15px;height:15px}
+  .ff-dialog {padding:16px}
+  .ff-modes button {font-size:13px;padding:0 5px}
+  .ff-modes .icon {width:16px;height:16px}
+  .ff-input,.ff-picker {margin-top:14px;gap:8px}
+  .ff-input {flex-wrap:wrap-reverse}
+  .ff-input .primary {width:100%}
+  .ff-dialog .ff-text {font-size:13px;padding:9px}
+  .ff-picker {font-size:13px}
+  .ff-picker select {font-size:13px;padding:8px}
+  .ff-footer {margin-top:13px}
+  .ff-footer button {font-size:13px;padding-inline:9px}
+}
+@media (max-width:540px), (max-height:730px) {
+  .ff-dialog header {margin-bottom:10px}
+  .ff-input,.ff-picker {margin-top:11px}
+  .ff-output {gap:9px}
+  .ff-expression {margin:9px 0 0}
+  .ff-expression .fw-preview {padding:10px;font-size:26px}
+  .ff-dialog .ff-text {max-height:clamp(72px,14vh,108px);line-height:1.4;padding:8px}
+  .ff-warnings {font-size:13px;padding:8px 10px 8px 25px}
+  .ff-consent {font-size:13px}
+}
+@media (max-width:390px) {
+  .source-head:has(.ff-trigger) #status:empty {display:none}
+  .source-head:has(.ff-trigger) #original:not([hidden]) {flex:1 0 53%}
+  .source-head:has(.ff-trigger) #original:not([hidden]) + #status {order:5}
+}
+@media (max-width:359px) {
+  .ff-dialog {width:calc(100% - 12px);padding:13px}
+  .ff-trigger {margin-left:auto}
+  .ff-dialog .ff-modes {grid-template-columns:repeat(auto-fit,minmax(min(100%,108px),1fr))}
+  .ff-picker select {width:100%}
+}
+@media (max-width:260px) {
+  .ff-input button,.ff-footer button {flex:1 1 100%;min-height:36px}
+  .ff-trigger {margin-left:0}
+}
+@media (forced-colors:active) {
+  .ff-dialog,.ff-trigger {
+    --ink:CanvasText;
+    --muted:CanvasText;
+    --warn:CanvasText;
+    --accent-strong:ButtonText;
+    --tint:ButtonFace;
+    color:CanvasText;
+    background:Canvas;
+  }
+  .ff-dialog .ff-modes,.ff-expression,.ff-warnings {color:CanvasText;background:Canvas}
+  .ff-dialog .ff-text,.ff-picker select {color:FieldText;background:Field;border-color:FieldText}
+  .ff-dialog button:enabled,.ff-trigger {background:ButtonFace;color:ButtonText}
+  .ff-dialog button:disabled {background:ButtonFace;color:GrayText}
+  .ff-trigger,.ff-input .primary,.ff-footer .primary,.ff-warnings {outline:1px solid ButtonText;outline-offset:-1px}
+  .ff-modes [aria-pressed=true] {text-decoration:underline 2px;text-underline-offset:.25em}
+  .ff-dialog button:focus-visible,.ff-trigger:focus-visible {outline:3px solid Highlight;outline-offset:1px}
+}

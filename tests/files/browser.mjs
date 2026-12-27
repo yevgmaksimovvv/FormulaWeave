@@ -1,0 +1,443 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {freshProfile,run} from '../library/driver.mjs';
+import {palette,painted} from '../library/contrast.mjs';
+import {types} from '../../src/files/model.js';
+import {mathML,office} from '../../src/core/xml.js';
+import {setupPicker,scenarios} from './picker.mjs';
+
+const trigger = '.ff-trigger', dialog = '.ff-dialog';
+const open = '.ff-modes button:first-child', save = '.ff-modes button:last-child';
+const choose = '.ff-input button', format = '.ff-picker select', content = '.ff-source textarea';
+const agree = '.ff-consent input', submit = '.ff-footer .primary', cancel = '.ff-footer button:first-child';
+const error = '.ff-feedback.ff-error';
+const formula = '\\frac{\\sqrt{p+3}}{q-5}';
+const annotated = '<?xml version="1.0" encoding="UTF-8"?>\n<math xmlns="'+mathML+'">' +
+  '<semantics><mfrac><mi>p</mi><mi>q</mi></mfrac>' +
+  '<annotation encoding="StarMath 5.0">p over q</annotation></semantics></math>';
+const grouped = '<m:oMath xmlns:m="'+office+'"><m:box><m:e><m:r><m:t>v</m:t></m:r></m:e></m:box></m:oMath>';
+
+function focused(ui, selector) {
+  return ui.find(selector+':focus').waitFor();
+}
+
+async function upload(ui, name, input, keyboard=false) {
+  const chooser = ui.page.waitForEvent('filechooser');
+  if (keyboard) await ui.press('Enter');
+  else await ui.click(choose);
+  await (await chooser).setFiles({name, mimeType:'text/plain', buffer:Buffer.from(input)});
+  await ui.find('.ff-output[aria-busy=false]').waitFor({state:'attached'});
+}
+
+async function fit(ui) {
+  for (const [width,height] of [[180,720],[320,720],[420,760],[575,400],[740,640],[1149,800]]) {
+    await ui.page.setViewportSize({width,height});
+    assert.deepEqual(await ui.page.evaluate(() => {
+      const dialog = document.querySelector('.ff-dialog');
+      return [document.documentElement.scrollWidth-innerWidth, dialog.scrollWidth-dialog.clientWidth];
+    }),[0,0],'Переполнение окна файла при ширине ' + width);
+  }
+  await ui.page.setViewportSize({width:320,height:720});
+}
+
+async function browser(ui) {
+  const {find,click,page,press} = ui;
+  // Keep Playwright's interception enabled between requests. A keyboard
+  // activation can beat the protocol subscription of a one-shot listener.
+  const multiple = [];
+  page.on('filechooser',chooser=>multiple.push(chooser.isMultiple()));
+  await ui.widths();
+  await page.setViewportSize({width:320,height:720});
+  await press('Alt+2','Shift+Tab');
+  await focused(ui,trigger);
+  await press('Enter');
+  await focused(ui,choose);
+  assert.ok(await find(save).isDisabled());
+  await ui.audit('file-open-320');
+  await fit(ui);
+  await press('Escape');
+  await focused(ui,trigger);
+  await press('Space');
+  await focused(ui,choose);
+  await upload(ui,'макет.mml','\uFEFF'+annotated,true);
+  await focused(ui,choose);
+  assert.equal(await ui.source(),'');
+  assert.equal(await find(content).inputValue(),annotated);
+  assert.ok(await find(content).evaluate(el=>el.readOnly));
+  assert.ok(await find(submit).isDisabled());
+  assert.match(await find('.ff-feedback').textContent(),/предупреждения/);
+  assert.match(await find(agree).evaluate(el=>document.getElementById(el.getAttribute('aria-describedby'))?.textContent),/аннотации/);
+  await ui.audit('file-check-320');
+  await fit(ui);
+  await press('Tab','Tab');
+  await focused(ui,agree);
+  await press('Space','Tab','Tab');
+  await focused(ui,submit);
+  await press('Enter');
+  await focused(ui,'#editor');
+  assert.match(await ui.source(),/frac/);
+  assert.match(await find('#warning').textContent(),/аннотации/);
+  assert.ok(await find('#notification').isHidden());
+  await press('Control+z');
+  assert.equal(await ui.source(),'');
+  await press('Control+y');
+  await click('#original');
+  assert.equal(await ui.source(),annotated);
+  await press('Alt+1','End','ArrowRight','+','7');
+  assert.match(await ui.source(),/\+7/);
+  await ui.widths();
+
+  await click('#clear');
+  await find('#format').selectOption('latex');
+  await ui.set(formula);
+  await click(trigger);
+  await focused(ui,format);
+  await find(format).selectOption('latex');
+  await ui.audit('file-save-1149');
+  await fit(ui);
+  for (const colorScheme of ['dark','light']) {
+    await page.emulateMedia({forcedColors:'active',colorScheme});
+    const colors = await palette(page);
+    assert.match(await find('.ff-modes [aria-pressed=true]').evaluate(el=>getComputedStyle(el).textDecorationLine),/underline/);
+    await painted(ui,'file-preview-'+colorScheme,'.ff-expression math',colors.CanvasText);
+    await ui.audit('file-contrast-'+colorScheme);
+  }
+  await page.emulateMedia({forcedColors:'none',colorScheme:'light'});
+  await click(open);
+  await click(save);
+  await click(cancel);
+  await focused(ui,trigger);
+
+  for (const [type,{name,suffix}] of Object.entries(types)) {
+    await click(trigger);
+    await find(format).selectOption(type);
+    const approved = await find(content).inputValue();
+    if (await find(agree).count()) await find(agree).check();
+    const pending = page.waitForEvent('download');
+    await click(submit);
+    const file = await pending;
+    assert.equal(file.suggestedFilename(),'FormulaWeave-'+name+suffix);
+    const bytes = await readFile(await file.path());
+    assert.deepEqual(bytes,Buffer.from(approved));
+    assert.equal(await ui.source(),formula);
+    await click(trigger);
+    await click(open);
+    await upload(ui,'формула'+suffix,bytes);
+    if (suffix === '.txt') {
+      await find(format).selectOption(type==='ascii' ? 'unicodemath' : 'ascii');
+      await find(format).selectOption(type);
+    }
+    assert.equal(await find(content).inputValue(),approved);
+    if (await find(agree).count()) await find(agree).check();
+    await click(submit);
+    await focused(ui,'#editor');
+    assert.ok(await find('#copy').isEnabled());
+    await press('Control+z');
+    assert.equal(await ui.source(),formula);
+    await press('Control+y','Control+z');
+    assert.equal(await ui.source(),formula);
+  }
+
+  await click(trigger);
+  await click(open);
+  await upload(ui,'одна.tex','a/b');
+  assert.equal(await find('.ff-expression mfrac').count(),0);
+  await upload(ui,'одна.txt','a/b');
+  assert.equal(await find('.ff-expression mfrac').count(),1);
+  await upload(ui,'сбой.txt','\\unknown{1}');
+  await find(error).waitFor();
+  await find(format).selectOption('unicodemath');
+  assert.ok(await find(submit).isDisabled());
+  assert.equal(await find(content).count(),0);
+  for(const [name,data] of [
+    ['one.tex','\\input{other}'], ['two.mml','<!DOCTYPE math><math/>'],
+    ['three.xml','<math><mi href="https://example.invalid/">q</mi></math>'],
+    ['four.txt',Buffer.from([0xff,0xfe,65,0])], ['five.docx','PK'], ['six.tex','x'.repeat(393220)],
+  ]) {
+    await upload(ui,name,data);
+    await find(error).waitFor();
+    assert.ok(await find(submit).isDisabled());
+    assert.equal(await find(content).count(),0);
+    assert.equal(await ui.source(),formula);
+    assert.doesNotMatch(await find(error).textContent(),/example\.invalid|one\.tex|\.docx/);
+  }
+  const long = 'a+b+'.repeat(650)+'c';
+  await upload(ui,'длинная.tex',long);
+  assert.match(await find('.ff-warnings').textContent(),/Крупная формула/);
+  assert.equal(await find(content).inputValue(),long);
+  await fit(ui);
+  await find(agree).check();
+  await click(submit);
+  await focused(ui,'#source');
+  assert.equal(await ui.source(),long);
+  await press('Control+z');
+  assert.equal(await ui.source(),formula);
+  await click(trigger);
+  await click(open);
+  await upload(ui,'группа.xml',grouped);
+  assert.match(await find('.ff-warnings').textContent(),/группировк/);
+  await find(agree).check();
+  await click(submit);
+  assert.match(await find('#warning').textContent(),/группировк/);
+  await click(trigger);
+  await find(format).selectOption('latex');
+  assert.ok(await find(submit).isDisabled());
+  await find(agree).check();
+  await find(format).selectOption('mathml');
+  assert.ok(await find(submit).isDisabled());
+  await click('.ff-output summary');
+  assert.equal(await find('.ff-output details textarea').inputValue(),grouped);
+  await press('Escape','Alt+1','Control+z');
+  assert.equal(await ui.source(),formula);
+  await ui.set('\\frac{a}{}');
+  await click(trigger);
+  assert.ok(await find(save).isDisabled());
+  await click('.ff-dialog header button');
+  assert.equal(await ui.source(),'\\frac{a}{}');
+  assert.ok(multiple.length && !multiple.some(Boolean));
+  assert.deepEqual(await page.evaluate(()=>navigator.clipboard.writes),[]);
+}
+
+await freshProfile(profile=>run(profile,browser));
+console.log('Файлы формул в браузере: пять форматов, клавиатура, axe, отказы и отмена — успешно.');
+
+async function host(ui) {
+  const {find,click,page,press} = ui;
+  const {plan,result,wait,release} = scenarios(page);
+  const closed = () => find(dialog).waitFor({state:'detached'});
+  const settled = () => find('.ff-output[aria-busy=false]').waitFor({state:'attached'});
+  const accept = async () => {if (await find(agree).count()) await find(agree).check();};
+  const double = selector => find(selector).evaluate(button => {button.click(); button.click();});
+  const reopen = () => page.evaluate(() => {
+    document.querySelector('.ff-dialog header button')?.click();
+    document.querySelector('.ff-trigger').click();
+  });
+  const panels = () => page.evaluate(() => {
+    testEditor.openPanel('library');
+    testEditor.openPanel('editor');
+  });
+
+  // One independent edit. The previous visual overrides, warning, draft
+  // identity and Word/DOCX association must return together on Undo.
+  const before = await page.evaluate(() => {
+    testEditor.setDraft('u+2','latex',{context:'test-document',warnings:['Только для прежней формулы.']});
+    testEditor.setAppearance({color:'#245BBC',variant:'bold'});
+    window.oldKey=testEditor.getDraftKey();
+    return {draft:testEditor.getDraft(), appearance:testEditor.getAppearance(), saved:JSON.stringify(localStorage)};
+  });
+  await click(trigger);
+  await find(format).selectOption('ascii');
+  assert.match(await find('.ff-warnings').textContent(),/цвет/);
+  assert.match(await find('.ff-warnings').textContent(),/прежней/);
+  await click('.ff-output summary');
+  assert.equal(await find('.ff-output details textarea').inputValue(),'u+2');
+  await click(open);
+  const original = '  a/b\r\n  + \\text{радиус} ';
+  const first = await plan({text:'\uFEFF'+original});
+  await double(choose);
+  await settled();
+  assert.deepEqual((await result(first)).steps,['open','get','read']);
+  assert.equal(await page.evaluate(()=>testEditor.getDraftKey()===oldKey),true);
+  await double(submit);
+  await closed();
+  const next = await page.evaluate(()=>testEditor.getDraft());
+  assert.equal(next.context,null);
+  assert.equal(next.revision,before.draft.revision+1);
+  assert.equal(next.source,original);
+  assert.equal(next.format,'latex');
+  assert.equal(next.target,before.draft.target);
+  assert.deepEqual(next.warnings,[]);
+  assert.equal(await page.evaluate(()=>testEditor.getAppearance()),null);
+  await press('Control+z');
+  const undo = await page.evaluate(()=>[testEditor.getDraft(),testEditor.getAppearance(),testEditor.getDraftKey()===oldKey]);
+  assert.deepEqual(undo,[{...before.draft,revision:next.revision+1},before.appearance,true]);
+  await press('Control+y');
+  assert.deepEqual(await page.evaluate(()=>testEditor.getDraft()),{...next,revision:next.revision+2});
+  assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),before.saved);
+
+  await page.evaluate(text=>testEditor.setDraft(text,'latex',{context:'test-document'}),formula);
+  for (const [type,{name,suffix}] of Object.entries(types)) {
+    await click(trigger);
+    await find(format).selectOption(type);
+    await accept();
+    const approved = await find(content).inputValue();
+    const request = await plan({});
+    await double(submit);
+    await closed();
+    const state = await result(request);
+    assert.deepEqual(state.steps,['save','first','create','ready','write','last','close','verify']);
+    assert.equal(state.output,approved);
+    assert.equal(state.options.suggestedName,'FormulaWeave-'+name+suffix);
+    assert.deepEqual(state.options.types[0].accept,{'text/plain':[suffix]});
+    assert.equal(await page.evaluate(()=>testEditor.getDraft().context),'test-document');
+  }
+
+  await click(trigger);
+  await find(format).selectOption('latex');
+  for (const [options,pattern,last] of [
+    [{cancel:'save'},/отменено/,'save'],
+    [{name:'wrong.xml'},/расширением/,'first'],
+    [{occupied:'first'},/новое имя/,'first'],
+    [{occupied:'ready'},/новое имя/,'abort'],
+    [{changed:'last'},/новое имя/,'abort'],
+    [{occupied:'last'},/новое имя/,'abort'],
+    [{fail:'create'},/не подтверждено/,'create'],
+    [{cancel:'write'},/не подтверждено/,'abort'],
+    [{fail:'close'},/не подтверждено/,'abort'],
+    [{corrupt:true},/подтвердить содержимое/,'verify'],
+  ]) {
+    const id = await plan(options);
+    await click(submit);
+    await settled();
+    const state = await result(id);
+    assert.equal(state.steps.at(-1),last);
+    if (!options.corrupt) assert.equal(state.output,undefined);
+    assert.match(await find('.ff-feedback').textContent(),pattern);
+    assert.doesNotMatch(await find(dialog).textContent(),/private-path|test-document/);
+    await focused(ui,submit);
+    assert.equal(await ui.source(),formula);
+  }
+  await page.evaluate(()=>{window.savePicker=window.showSaveFilePicker;window.showSaveFilePicker=undefined;});
+  await click(submit);
+  await find(error).filter({hasText:/браузере/}).waitFor();
+  await page.evaluate(()=>{window.showSaveFilePicker=window.savePicker;});
+  await click(open);
+  for (const [options,pattern] of [[{cancel:'open'},/отменён/],[{fail:'get'},/доступ/],[{fail:'read'},/недоступен/]]) {
+    await plan({...options,text:'x'});
+    await click(choose);
+    await settled();
+    assert.match(await find('.ff-feedback').textContent(),pattern);
+    assert.doesNotMatch(await find(dialog).textContent(),/private-path/);
+    await focused(ui,choose);
+    assert.ok(await find(submit).isDisabled());
+  }
+  await press('Escape');
+  await closed();
+
+  // Lose and regain the same panel while the first picker, handle or read
+  // is outstanding. Neither a late success nor a late rejection owns B.
+  for (const stage of ['open','get','read']) {
+    await click(trigger);
+    await click(open);
+    const stale = await plan({hold:stage,fail:stage==='read'?'read':null,text:'old'});
+    await click(choose);
+    await wait(stale,stage);
+    if (stage==='open') await press('Escape');
+    if (stage==='get') await panels();
+    await reopen();
+    await click(open);
+    const current = await plan({hold:'read',text:'k+7'});
+    await click(choose);
+    await wait(current,'read');
+    await release(stale);
+    assert.equal((await result(stale)).steps.at(-1),stage);
+    assert.ok(await find(choose).isDisabled());
+    await focused(ui,cancel);
+    await release(current);
+    await settled();
+    assert.equal(await find(content).inputValue(),'k+7');
+    assert.equal(await find(error).count(),0);
+    await focused(ui,choose);
+    await press('Escape');
+    await closed();
+  }
+
+  await click(trigger);
+  await click(open);
+  const old = await plan({text:'a+4',hold:'read'});
+  await click(choose);
+  await wait(old,'read');
+  await page.evaluate(()=>document.querySelector('#guide').click());
+  await closed();
+  await release(old);
+  assert.equal(await find('dialog[open]').count(),1);
+  assert.ok(await find('#dialog').evaluate(el=>el.contains(document.activeElement)));
+  await press('Escape');
+  assert.equal(await ui.source(),formula);
+
+  for (const [stage,action] of [
+    ['save','escape'],['first','panels'],['create','reopen'],['ready','context'],
+    ['write','escape'],['last','update'],
+  ]) {
+    await page.evaluate(text=>testEditor.setDraft(text,'latex'),formula);
+    await click(trigger);
+    await find(format).selectOption('latex');
+    const obsolete = await plan({hold:stage});
+    await click(submit);
+    await wait(obsolete,stage);
+    if (action==='escape') await press('Escape');
+    if (action==='panels') await panels();
+    if (action==='context') {
+      assert.ok(await page.evaluate(()=>testEditor.bindDraftContext(testEditor.getDraft().revision,'new-association')));
+    }
+    if (action==='update') await page.evaluate(()=>testEditor.setDraft('u+3','latex'));
+    if (action!=='context') {
+      await reopen();
+      await focused(ui,format);
+    }
+    await release(obsolete);
+    const state = await result(obsolete);
+    assert.equal(state.output,undefined);
+    assert.equal(state.steps.at(-1),['save','first'].includes(stage)?stage:'abort');
+    if (action==='context') {
+      await closed();
+      assert.equal(await page.evaluate(()=>testEditor.getDraft().context),'new-association');
+    } else {
+      await focused(ui,format);
+      assert.equal(await find(error).count(),0);
+      assert.equal(await ui.source(),action==='update'?'u+3':formula);
+      await click(cancel);
+    }
+  }
+
+  for (const phase of ['picker','preview']) {
+    await page.evaluate(()=>testEditor.setDraft('prior','latex'));
+    await click(trigger);
+    await click(open);
+    const id = await plan({text:'replacement',hold:phase==='picker'?'open':null});
+    await click(choose);
+    if (phase==='picker') await wait(id,'open');
+    else await settled();
+    assert.ok(await page.evaluate(()=>testEditor.bindDraftContext(testEditor.getDraft().revision,'now-linked')));
+    if (phase==='picker') {
+      await release(id);
+      assert.deepEqual((await result(id)).steps,['open']);
+    } else await click(submit);
+    await closed();
+    assert.equal(await ui.source(),'prior');
+    assert.equal(await page.evaluate(()=>testEditor.getDraft().context),'now-linked');
+  }
+  await page.evaluate(()=>testEditor.setDraft('⨋x','latex'));
+  await click(trigger);
+  await find(format).selectOption('latex');
+  assert.ok(await find(submit).isDisabled());
+  assert.match(await find(error).textContent(),/Выберите другой формат.*mathop/);
+  await click('.ff-output summary');
+  assert.equal(await find('.ff-output details textarea').inputValue(),'⨋x');
+  await find(format).selectOption('mathml');
+  await accept();
+  assert.ok(await find(submit).isEnabled());
+  await page.evaluate(()=>{
+    document.querySelector('.ff-dialog').close();
+    document.querySelector('.ff-trigger').click();
+  });
+  await focused(ui,format);
+  await click(cancel);
+  await page.evaluate(()=>testEditor.setDraft('x+3','latex'));
+  await click(trigger);
+  await find(format).selectOption('latex');
+  const final = await plan({hold:'close'});
+  await double(submit);
+  await wait(final,'close');
+  assert.ok(await find(submit).isDisabled());
+  assert.ok(await find(cancel).isDisabled());
+  await press('Escape');
+  assert.equal(await find(dialog).count(),1);
+  await release(final);
+  await closed();
+  assert.equal((await result(final)).output,'x+3');
+  assert.deepEqual(await page.evaluate(()=>navigator.clipboard.writes),[]);
+}
+
+await freshProfile(profile=>run(profile,host,{virtual:true,init:setupPicker}));
+console.log('Модель файлового диалога: привязки, повторы, задержки, отказы и проверка нового файла — успешно.');
