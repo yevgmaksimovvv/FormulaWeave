@@ -69,7 +69,7 @@ function checkbox(label, group, { selected, toggle }) {
   box.checked = checked > 0 && checked === available.length;
   box.indeterminate = checked > 0 && !box.checked;
   box.disabled = !available.length;
-  box.onchange = () => toggle(available, box.checked);
+  box.onchange = () => toggle(available.map(hit => hit.id), box.checked);
   return box;
 }
 

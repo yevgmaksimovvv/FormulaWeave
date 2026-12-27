@@ -129,7 +129,7 @@ function recoveryText(draft, appearance) {
   };
 }
 
-export function linkEditor(editor, { $, ask, current, fileVersion, onApply, pending, fail }) {
+export function linkEditor(editor, { $, ask, current, fileVersion, command, onApply, pending, fail, refresh }) {
   let binding = null, returnAction, serial = 0;
   const stale = 'Цель изменилась. Откройте формулу из документа заново.';
   function sync(draft) {
@@ -184,7 +184,7 @@ export function linkEditor(editor, { $, ask, current, fileVersion, onApply, pend
       const target = binding;
       if (!target || target.expired) throw Error(stale);
       verify(target, draft);
-      const { doc, hit, scope } = target;
+      const { bindingId, hit, scope } = target;
       if (!target.writable || JSON.stringify(draft.tree) === target.original) {
         $('rows').querySelector(`[data-id="${hit.objectId}"] .dw-edit`)?.focus();
         if (!target.writable) editor.notify('Изменения не внесены. ' + target.restriction, 'warning');
@@ -194,10 +194,15 @@ export function linkEditor(editor, { $, ask, current, fileVersion, onApply, pend
       let omml;
       try { omml = checkedOMML(output.tree); }
       catch (error) { return showSource(draft, error, true); }
-      const plan = doc.plan([{ target: hit, scope, omml }]);
+      let plan;
+      try { plan = command('prepare', { edits: [{ bindingId, scope, omml }] }); }
+      catch (error) {
+        if (pending()) refresh();
+        throw error;
+      }
       const fragment = scope === 'fragment';
       const compare = el('div', 'dw-comparison');
-      compare.append(...comparison(plan.changes[0]));
+      compare.append(...comparison(plan.change));
       const notes = [...draft.warnings, ...output.warnings, ...plan.warnings];
       if (pending()) notes.push('Применится только эта правка. Отметки в списке поиска будут сняты.');
       ask({
@@ -213,18 +218,25 @@ export function linkEditor(editor, { $, ask, current, fileVersion, onApply, pend
           binding = null;
           sync(latest);
         },
-        cancel() { editor.openPanel(); editor.focus(); },
+        cancel() {
+          if (current() === target.doc) {
+            command('cancel', { planId: plan.planId });
+            refresh();
+          }
+          editor.openPanel();
+          editor.focus();
+        },
       });
     } catch (error) { fail(error); }
   }
   function edit(hit, scope) {
     const doc = current();
     const context = 'docx-' + (++serial);
-    const restriction = scope === 'fragment' ? hit.fragmentRestriction : hit.formulaRestriction;
     try {
-      editor.setDraft(scope === 'fragment' ? hit.fragmentOmml : hit.omml, 'omml', { context });
+      const { bindingId, omml, restriction } = command('bind', { targetId: hit.id, scope });
+      editor.setDraft(omml, 'omml', { context });
       const draft = editor.getDraft();
-      binding = { doc, hit, context, scope, revision: doc.revision, writable: !restriction, restriction,
+      binding = { doc, bindingId, hit, context, scope, revision: doc.revision, writable: !restriction, restriction,
         initial: draft.revision, original: JSON.stringify(draft.tree) };
       if (!returnAction) returnAction = editor.addAction({
         id: 'dw-return', label: 'К документу', onClick: returnToDocument,

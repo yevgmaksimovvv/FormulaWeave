@@ -1,13 +1,14 @@
 import * as formulaCore from '../core/index.js';
-import { check, limits, packVerified, unpack } from './archive.js';
+import { check, limits } from './archive.js';
 import { prepare, transact, verifyPlan } from './edit.js';
 import { inventory } from './inventory.js';
-import { readPackage } from './package.js';
 import { search } from './search.js';
 import { isMath, parseXml } from './xml.js';
 
 export { demoDocx, formulaDocx } from './sample.js';
 export { prepareFormulaExport } from './matrix-export.js';
+export { openDocx } from './document.js';
+export { createDocxService, pageSize } from './service.js';
 export { limits } from './archive.js';
 
 function standalone(omml) {
@@ -33,72 +34,4 @@ export function applyOmml(omml, plan) {
   const { model, index } = standalone(omml);
   const updated = transact(model, index, patches);
   return updated.model.sources.get('').doc.text;
-}
-
-function exportParts(parts, updated, index) {
-  check(!index.readOnly, index.readOnly);
-  const combined = new Map(parts);
-  for (const [name, text] of updated) combined.set(name, new TextEncoder().encode(text));
-  const { bytes, checked } = packVerified(combined);
-  const reopened = inventory(readPackage(checked));
-  check(!reopened.readOnly && reopened.objects.length === index.objects.length &&
-    reopened.objects.every((item, i) => item.omml === index.objects[i].omml && item.number === index.objects[i].number),
-  'Не удалось повторно прочитать исправленную копию DOCX.');
-  return bytes;
-}
-
-export function openDocx(input, core = formulaCore) {
-  const parts = unpack(input);
-  let model = readPackage(parts);
-  let index = inventory(model);
-  const original = new Map(Array.from(model.sources, ([name, { doc }]) => [name, doc.text]));
-  const owner = {};
-  const updated = new Map();
-  const past = [];
-  const future = [];
-  let volume = 0;
-  let revision = 0;
-
-  function commit({ patches, volume }) {
-    const next = transact(model, index, patches);
-    model = next.model;
-    index = next.index;
-    for (const [part, { doc }] of model.sources) {
-      if (doc.text === original.get(part)) updated.delete(part);
-      else updated.set(part, doc.text);
-    }
-    revision++;
-    return { patches: next.inverse, volume };
-  }
-
-  return Object.freeze({
-    get sections() { return index.sections; },
-    get objects() { return index.objects; },
-    get revision() { return revision; },
-    get dirty() { return updated.size > 0; },
-    get canUndo() { return past.length > 0; },
-    get canRedo() { return future.length > 0; },
-    get readOnly() { return index.readOnly; },
-    warnings: Object.freeze(model.warnings),
-    search(query = {}) { return search(index, query, core, owner, revision); },
-    plan(edits) { return prepare(model, index, edits, core, owner, revision); },
-    apply(plan) {
-      const inverse = commit(verifyPlan(plan, owner, revision));
-      future.length = 0;
-      past.push(inverse);
-      volume += inverse.volume;
-      while (past.length > 100 || volume > 16 * 1024 * 1024) volume -= past.shift().volume;
-    },
-    undo() {
-      check(past.length, 'Нет правок для отмены.');
-      future.push(commit(past.at(-1)));
-      volume -= past.pop().volume;
-    },
-    redo() {
-      check(future.length, 'Нет отменённых правок.');
-      past.push(commit(future.at(-1)));
-      volume += future.pop().volume;
-    },
-    exportCopy() { return exportParts(parts, updated, index); },
-  });
 }

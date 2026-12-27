@@ -16,7 +16,7 @@ node tests/build/files.mjs
 | Статическая страница и переносимый ZIP | `app.js` | `dist/app.js` вместе с локальными стилями, шрифтами и лицензиями |
 | Надстройка и ярлык установленного редактора | `word/app.js` | `word/.cache/build/web/app.js` вместе с ресурсами и стилями панели Word |
 | Обмен через надстройку | `word/exchange-entry.js` | `word/.cache/build/word-exchange.js` встраивается в DLL |
-| Проверка будущего обработчика документов | `docx/processor-entry.js` | `word/.cache/build/docx-processor.mjs` экспортирует `openDocx` для проверки сборки |
+| Проверка будущего обработчика документов | `docx/processor-entry.js` | `word/.cache/build/docx-processor.mjs` экспортирует [службу команд](docx.md#команды-панели-docx) и совместимый вход `openDocx` |
 
 Откройте `dist/index.html` с диска или поместите **всю** папку на статический сервер, в том числе в подкаталог. Для ZIP используются те же файлы. Установленный ярлык открывает `web/index.html` с диска. В этом варианте есть код Word, но подключение включается только в основном окне WebView2 по адресу `https://formulaweave.invalid/index.html` с каналом хоста. Запуск через ярлык не обращается к Word.
 
