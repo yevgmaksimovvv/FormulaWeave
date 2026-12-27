@@ -57,7 +57,7 @@ function controls() {
   return {dialog, close, open, save, input, choose, supported, picker, select, output, feedback, cancel, submit};
 }
 
-export function installFormulaFiles(editor) {
+export function installFormulaFiles(editor, opened) {
   const trigger = button('Файл', 'ff-trigger');
   trigger.insertAdjacentHTML('afterbegin', fileIcon);
   trigger.setAttribute('aria-haspopup','dialog');
@@ -66,7 +66,10 @@ export function installFormulaFiles(editor) {
   const panel = document.getElementById('editorPanel');
   let active, preferred;
 
-  trigger.onclick = () => {
+  trigger.onclick = () => launch(false);
+  return () => launch(true);
+
+  function launch(chooseAgain) {
     if (editor.getPanel() !== 'editor' || document.querySelector('dialog[open]')) return;
     active?.dispose();
     const snapshot = editor.getDraft();
@@ -273,14 +276,37 @@ export function installFormulaFiles(editor) {
       redo.onclick = () => act(session.redo);
       refresh();
     }
-    function reveal() {
+    function reveal(asFragment = false) {
       ui.output.replaceChildren();
       record = consent = null;
       say();
       try {
         if (mode === 'open' && !selected) return;
-        equation = mode === 'open' ? openEquation(selected) : null;
-        if (equation) return showEquation(equation);
+        equation = !asFragment && mode === 'open' ? openEquation(selected) : null;
+        if (equation) {
+          // A plain cases fragment was already supported by the formula editor.
+          // Keep the import path available alongside precise editing.
+          let fragment = false;
+          if (!equation.issue && equation.environments.length &&
+              equation.environments.every(env => env.name === 'cases' && !env.starred)) {
+            try { fragment = !!previewFile(selected); } catch { /* Retain the exact source. */ }
+          }
+          if (!fragment || equation.targets.length) {
+            showEquation(equation);
+            if (fragment) {
+              const regular = button('Открыть исходник как формулу','ff-as-formula');
+              regular.onclick = () => {
+                if (pending || !equation || !live()) return;
+                if (equation.changed) return say('Сначала отмените правку копии или сохраните её.',true);
+                reveal(true);
+                ui.choose.focus();
+              };
+              ui.output.append(regular);
+            }
+            return;
+          }
+          equation = null;
+        }
         const data = mode === 'save' ? previewExport(snapshot, saving) : previewFile(selected, ui.select.value || undefined);
         const box = element('div', 'ff-expression');
         box.append(preview(data.tree));
@@ -395,6 +421,7 @@ export function installFormulaFiles(editor) {
           editor.setDraft(data.text, data.format, {context:null});
           if (active !== session) return;
           preferred = data.format;
+          opened?.(selected.name);
           dispose();
           editor.focus();
           const warned = data.warnings.length || !document.getElementById('warning').hidden;
@@ -427,9 +454,10 @@ export function installFormulaFiles(editor) {
       }
     };
 
-    setMode(snapshot.ready ? 'save' : 'open');
+    setMode(snapshot.ready && !chooseAgain ? 'save' : 'open');
     document.body.append(dialog);
     dialog.showModal();
-    (snapshot.ready ? ui.select : ui.choose).focus();
-  };
+    (mode === 'save' ? ui.select : ui.choose).focus();
+    if (chooseAgain) ui.choose.click();
+  }
 }

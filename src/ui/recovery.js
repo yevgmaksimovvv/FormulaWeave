@@ -54,6 +54,17 @@ export function installRecovery(editor, word) {
     }
   }
   const inFlight = () => word && document.getElementById('word-selection')?.disabled;
+  function recoverCopy(value) {
+    recovering = true;
+    try {
+      word?.invalidate();
+      editor.recover(value);
+      detach();
+      context = null;
+      manual.hidden = true;
+      manual.value = '';
+    } finally { recovering = false; }
+  }
   function outdated() {
     refresh();
     say('Черновик изменился. Проверьте обновлённый список.');
@@ -80,15 +91,11 @@ export function installRecovery(editor, word) {
         say('Ввод изменился. Выберите черновик заново.');
         return;
       }
-      recovering = true;
-      word?.invalidate();
-      editor.recover(result.value);
-      detach();
-      context = null;
+      recoverCopy(result.value);
       say(result.pending ? 'Восстановлен незавершённый снимок. Проверьте ввод.' : 'Открыта независимая копия.');
       box.open = false;
     } catch (error) { fail(error); }
-    finally { busy = recovering = false; }
+    finally { busy = false; }
   }
   function refresh() {
     consent = null;
@@ -236,4 +243,5 @@ export function installRecovery(editor, word) {
     else say('Выключено');
     resumeDeletes().catch(() => say('Очистка данных ещё не подтверждена.'));
   } catch (error) { block(error); }
+  return { snapshot, recoverCopy, blocked:() => busy || inFlight() };
 }

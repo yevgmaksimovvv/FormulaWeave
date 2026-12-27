@@ -95,3 +95,13 @@ test('Ручное исправление добавляет только под
     assert.equal(session.text,expected);
   }
 });
+
+test('У аргумента команды и правой части дроби разные границы',async()=>{
+  for (const fragment of ['\\frac f{x}', '\\frac{a}f(x)', 'x^f(x)']) {
+    const source = '\\begin{equation}'+fragment+'+g(x)\\end{equation}';
+    const session = await open(source);
+    assert.deepEqual(session.targets.map(t=>t.start), [source.indexOf('g(x)')+2],fragment);
+    assert.ok(session.change(session.targets[0],'z'));
+    assert.equal(session.text,source.replace('g(x)','g(z)'));
+  }
+});

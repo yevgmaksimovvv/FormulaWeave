@@ -32,6 +32,12 @@ function locate(original) {
     visit(snapshot.tree);
     for (const m of expression.matchAll(call)) {
       const pos = start+m.index, left = pos+m[1].length, value = m[3];
+      // A single letter before a brace can be the ungrouped numerator
+      // of \frac f{x}. Only commands take a braced function argument.
+      if (m[2] === '{' && m[0][0] !== '\\') continue;
+      let prior = m.index-1;
+      while (prior >= 0 && /\s/u.test(expression[prior])) prior--;
+      if (prior >= 0 && !/[({=<>+,;:*/|\-]/.test(expression[prior])) continue;
       if ((m[2] === '(') !== (m[4] === ')') || original.slice(pos,pos+m[0].length) !== m[0]) continue;
       ranges.set(Object.freeze({...context,kind:'argument',value,start:left,end:left+value.length}),{});
     }
