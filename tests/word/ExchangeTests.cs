@@ -16,32 +16,47 @@ namespace FormulaWeave.Tests
         {
             private uint sequence;
             internal bool ChangeOnRead;
-            internal Action BeforeWrite;
+            internal Action BeforeRead, BeforeWrite, AfterClear;
             public uint Sequence
             {
-                get { return ChangeOnRead ? sequence++ : sequence; }
+                get { Versions++; return ChangeOnRead ? sequence++ : sequence; }
                 set { sequence = value; }
             }
             internal string Payload = Input, Value;
-            internal int Reads, Writes;
-            internal bool Blocked, IgnoredWrite;
+            internal int Reads, Writes, Versions, Attempts, Probes;
+            internal bool Blocked, IgnoredWrite, Unconfirmed;
             internal MemoryClipboard() { Sequence = 15; }
-            public bool Read(out string payload, out uint sequence)
+            public bool HasBrowserData() { Probes++; return Payload != null; }
+            public DocsReadResult Read(uint expected, Func<bool> current, out string payload)
             {
+                payload = null;
+                if (BeforeRead != null) BeforeRead();
+                if (expected == 0 || Sequence != expected || !current()) return DocsReadResult.Stale;
+                if (Blocked || Payload == null) return DocsReadResult.Pass;
                 Reads++;
                 payload = Payload;
-                sequence = Sequence;
-                return !Blocked && Payload != null;
+                return DocsReadResult.Payload;
             }
-            public bool Write(uint sequence, string formula, Func<bool> current)
+            public DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current, out uint cleared)
             {
+                cleared = 0;
+                Attempts++;
                 if (BeforeWrite != null) BeforeWrite();
-                if (Blocked || !current() || sequence != Sequence) return false;
-                if (IgnoredWrite) return true;
+                verifyTarget();
+                if (Blocked || !current() || sequence != Sequence) return DocsWrite.Refused;
+                if (Unconfirmed)
+                {
+                    Payload = Value = null;
+                    Sequence++;
+                    cleared = Sequence;
+                    if (AfterClear != null) AfterClear();
+                    return DocsWrite.Unconfirmed;
+                }
+                if (IgnoredWrite) return DocsWrite.Written;
                 Writes++;
-                Value = formula;
+                Value = Encoding.Unicode.GetString(copy.UnicodeText, 0, copy.UnicodeText.Length - 2);
                 Sequence++;
-                return true;
+                return DocsWrite.Written;
             }
         }
 
@@ -151,7 +166,8 @@ namespace FormulaWeave.Tests
             var c = new ExchangeCase(true);
             var doc = c.App.ActiveDocument;
             c.Clipboard.ChangeOnRead = true;
-            Check(!c.Exchange.Begin(false) && !c.Exchange.Waiting, "clipboard changed while capturing selection");
+            Check(c.Exchange.Begin(false) && !c.Exchange.Waiting && c.Exchange.Advice != null &&
+                (string)c.Request["kind"] == "hello", "stale capture must suppress native copy too");
             c.Clipboard.ChangeOnRead = false;
             Check(c.Exchange.Begin(false) && c.Clipboard.Reads == 0 && c.Clipboard.Writes == 0, "copy pending only");
             Check(c.Request.Count == 4 && ((string)c.Request["omml"]).StartsWith("<m:oMath"), "only selected OMML");
