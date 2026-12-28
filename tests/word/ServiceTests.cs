@@ -350,6 +350,35 @@ namespace FormulaWeave.Tests
             early.Observe(() => { throw new Exception(); }, () => 0);
             Check(early.Blocks(() => 15) && early.Blocks(() => 15) && !early.Blocks(() => 16),
                 "unknown initial selection and busy clipboard");
+            foreach (bool initiallyReady in new[] { false, true })
+            {
+                var guarded = new EarlyCopy();
+                var owner = new ServiceCase(Selected());
+                Func<uint> version = () => owner.Clipboard.Sequence;
+                if (initiallyReady)
+                {
+                    owner.Connect();
+                    Check(!owner.Service.Begin(false, true, () => true), "native copy before event registration");
+                    Check(guarded.RejectPaste(owner.Service, version), "reject before fallible subscription");
+                    guarded.End(false, owner.Service);
+                    owner.Service.Dispose();
+                }
+                else
+                {
+                    guarded.Observe(() => true, version);
+                    owner.Service.Start();
+                    owner.Fail();
+                    Check(!owner.Service.Enabled, "synthetic failed startup");
+                    guarded.End(false, owner.Service);
+                }
+                Check(guarded.Pending && guarded.RejectPaste(null, version) && owner.Unchanged &&
+                    owner.Clipboard.Reads == 0, "technical failure does not release a previous copy");
+                owner.Clipboard.Sequence++;
+                Check(!guarded.RejectPaste(null, version) && !guarded.Pending, "fresh clipboard after outage");
+                guarded.Observe(() => true, version);
+                guarded.End(true, null);
+                Check(!guarded.RejectPaste(null, version), "explicit off releases guard");
+            }
             var uncertain = new ExchangeCase(true);
             var active = uncertain.App.ActiveWindow;
             uncertain.App.ActiveWindow = null;

@@ -56,6 +56,7 @@ namespace FormulaWeave.Word
         internal string Advice { get; private set; }
         internal bool Waiting { get { return !stopped && (!Ready || pending != null); } }
         internal bool Focused { get { return focus == null || focus(); } }
+        internal uint? ProtectedSequence { get { return guardedSequence; } }
         internal bool GuardingCopy { get { return guardedSequence.HasValue; } }
         internal int Generation { get { return generation; } }
 

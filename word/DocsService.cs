@@ -81,6 +81,7 @@ namespace FormulaWeave.Word
 
         internal bool Ready { get { return session.Ready; } }
         internal bool Waiting { get { return session.Waiting; } }
+        internal uint? ProtectedSequence { get { return session.ProtectedSequence; } }
         internal bool Focused { get { return session.Focused; } }
         internal string Status { get { return session.Status; } }
         internal string Advice { get { return session.Advice; } }

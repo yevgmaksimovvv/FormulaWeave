@@ -70,7 +70,20 @@ namespace FormulaWeave.Word
     internal sealed class EarlyCopy
     {
         private uint? previous;
-        internal void Reset() { previous = null; }
+        internal bool Pending { get { return previous.HasValue; } }
+        internal void End(bool explicitOff, DocsService service)
+        {
+            if (explicitOff) previous = null;
+            else if (service != null && service.ProtectedSequence.HasValue) previous = service.ProtectedSequence;
+        }
+
+        // Test both versions before any fallible event subscription or
+        // converter call. A technical disconnect does not release a guard.
+        internal bool RejectPaste(DocsService service, Func<uint> sequence)
+        {
+            End(false, service);
+            return Blocks(sequence);
+        }
         internal void Observe(Func<bool> whole, Func<uint> sequence)
         {
             bool protect;
@@ -299,7 +312,7 @@ namespace FormulaWeave.Word
         private void EndDocs(string reason)
         {
             if (startup != null) startup.Disable();
-            earlyCopy.Reset();
+            earlyCopy.End(reason == Off, exchange);
             wordFocus.Dispose();
             var service = exchange;
             exchange = null;
@@ -366,7 +379,8 @@ namespace FormulaWeave.Word
         {
             cancelDefault = false;
             var service = exchange;
-            if (!AutoEnabled(control) || dispatcher == null || dispatcher.InvokeRequired ||
+            if ((!AutoEnabled(control) && !(paste && earlyCopy.Pending)) ||
+                dispatcher == null || dispatcher.InvokeRequired ||
                 control == null || !Marshal.IsComObject(control)) return;
             try
             {
@@ -381,12 +395,13 @@ namespace FormulaWeave.Word
                     return;
                 }
                 var clipboard = new DocsClipboard(dispatcher.Handle);
-                if (paste && earlyCopy.Blocks(() => clipboard.Sequence))
+                if (paste && earlyCopy.RejectPaste(service, () => clipboard.Sequence))
                 {
                     cancelDefault = true;
                     Report("Новая копия не подтверждена. Скопируйте формулу заново.");
                     return;
                 }
+                if (!AutoEnabled(control)) return;
                 if (service == null || !service.Ready)
                 {
                     if (!paste)
@@ -401,7 +416,12 @@ namespace FormulaWeave.Word
                     {
                         HostTrace.Record("deactivation-unavailable", error);
                         service.CancelCommand();
-                        Report("Не удалось проверить смену окна. Используются команды Word.");
+                        cancelDefault = paste && earlyCopy.RejectPaste(service, () => clipboard.Sequence);
+                        if (!paste)
+                            earlyCopy.Observe(() => new WordSession(application, null, WordShortcut.Foreground).WholeSelection(),
+                                () => clipboard.Sequence);
+                        Report(cancelDefault ? "Новая копия не подтверждена." :
+                            "Не удалось проверить смену окна. Используются команды Word.");
                         return;
                     }
                     if (service != exchange || !focused()) { cancelDefault = true; return; }
@@ -412,6 +432,7 @@ namespace FormulaWeave.Word
             }
             catch (Exception error)
             {
+                if (paste) cancelDefault = true;
                 HostTrace.Record("docs-command", error);
                 if (exchange == service) EndDocs(Failed);
             }
