@@ -1,4 +1,4 @@
-import { checkTree, fraction, fence, row, symbol } from '../core/tree.js';
+import { blank, checkTree, fraction, fence, row, symbol } from '../core/tree.js';
 import { pairs, closing } from '../core/notation.js';
 
 // Only split an unambiguous sum. Products and indexed bases travel intact.
@@ -7,7 +7,7 @@ function split(node) {
   const terms = [];
   let negative = false, start = 0, operand = false;
   for (const [i,item] of items.entries()) {
-    if (item.type === 'row') return [];
+    if (item.type === 'row' || blank(item)) return [];
     if (item.type !== 'symbol' || item.kind !== 'operator') {
       operand = true;
     } else if (['+', '−', '-'].includes(item.value)) {

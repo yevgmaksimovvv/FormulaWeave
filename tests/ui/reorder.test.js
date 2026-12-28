@@ -45,3 +45,9 @@ test('Отказ сохраняет исходное дерево',()=>{
   broken.children[2].right=']';
   assert.throws(()=>rearrange(broken,{from:'',wrap:'fraction'}),/скобк/i);
 });
+
+test('Пробел не может сам остаться в индексе или заменить множитель',()=>{
+  const text = 'x_{\\,-a}+b';
+  assert.throws(()=>rearrange(tree(text),{from:'children/0/sub',term:1,to:'',at:2}));
+  assert.throws(()=>rearrange(tree('a\\cdot\\,-b+c'),{from:'',term:1,to:'',at:3}));
+});

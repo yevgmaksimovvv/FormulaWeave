@@ -10,6 +10,7 @@ import { describe } from './description.js';
 import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachLatexAssist } from './latex-assist.js';
+import { attachWorkspace } from './workspace.js';
 import { attachControls } from './controls.js';
 
 const $ = id=>document.getElementById(id);
@@ -233,6 +234,7 @@ export function createEditor(mountField=mountMathField) {
     hintState=nextHint;
     description=kind==='invalid'?error:describe(tree);
     field.describe(description);
+    workspace.refresh();
     resize();
     if(warning && (!hintOnly || boundaries) && revealWarning) requestAnimationFrame(showWarning);
   }
@@ -280,6 +282,7 @@ export function createEditor(mountField=mountMathField) {
   });
 
   const focusTabs=setupPalette(insert);
+  const workspace=attachWorkspace({field,source,session,insert,flush:binding.flush,notify:shell.notify});
   $('paletteSearch').onpointerdown=event=>{
     if(event.pointerType==='mouse') event.preventDefault();
   };
@@ -326,7 +329,7 @@ export function createEditor(mountField=mountMathField) {
       insert(latex,template);
     });
   };
-  attachControls({field,source,assist,focus,focusTabs,command,notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
+  attachControls({field,source,workspace,assist,focus,focusTabs,command,notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
   source.addEventListener('focus',showWarning);
   element.addEventListener('focus',()=>requestAnimationFrame(showWarning));
   // A native dialog can return focus to the textarea but collapse its range

@@ -61,8 +61,12 @@ export async function reorder(browser,browserPage) {
       // Wait until Chromium leaves the cancelled drag and both endpoints
       // are visible before starting a new gesture.
       await page.waitForFunction(()=>window.moves.at(-1)?.[0]==='dragend');
-      await to.scrollIntoViewIfNeeded();
-      await from.scrollIntoViewIfNeeded();
+      await id('reorderGroups').evaluate(group=>{
+        const src=group.querySelector('[data-from="numerator"][data-term="1"]').getBoundingClientRect();
+        const dst=group.querySelector('[data-to="denominator"][data-at="1"]').getBoundingClientRect();
+        const frame=group.getBoundingClientRect();
+        group.scrollTop+=(src.top+dst.bottom-frame.top-frame.bottom)/2;
+      });
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       async function centre(node) {
         return node.evaluate(el=>{

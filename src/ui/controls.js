@@ -1,7 +1,7 @@
 import { icon } from './icons.js';
 const $=id=>document.getElementById(id);
 
-export function attachControls({field:port,source,assist,focus,focusTabs,command,notify,getPanel,updateOverflow}) {
+export function attachControls({field:port,source,workspace,assist,focus,focusTabs,command,notify,getPanel,updateOverflow}) {
   const field=port.element;
   for(const name of ['undo','redo','clear','copy']) {
     $(name).addEventListener('pointerdown',event=>{
@@ -70,6 +70,8 @@ export function attachControls({field:port,source,assist,focus,focusTabs,command
     else if(event.altKey&&!ctrl && key==='Digit3') handle(focusTabs);
     else if(event.altKey&&!ctrl && key==='Digit4') handle(()=>$('structure').click());
     else if(event.altKey&&!ctrl && key==='Digit5') handle(()=>$('paletteSearch').click());
+    else if(event.altKey&&!ctrl&&!event.shiftKey && key==='Digit6') handle(()=>workspace.focus(focusTabs));
+    else if(event.altKey&&!ctrl&&!event.shiftKey && key==='Digit7') handle(workspace.settings);
     else if(event.altKey&&!ctrl&&!event.shiftKey && key==='Digit8') handle(()=>command('reorder'));
     else if(key==='Escape' && document.body.classList.contains('expanded')) handle(()=>$('expand').click());
     else if(key==='Escape' && active!==field) handle(focus);
