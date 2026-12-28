@@ -53,6 +53,7 @@ async function flow({page,find,press,source,message}, report) {
     return r.top>=0 && r.bottom<=innerHeight+1 && r.left>=0 && r.right<=innerWidth+1;
   });
   report.alert = await alert.innerText();
+  await page.waitForFunction(msg=>document.querySelector('#editorAlert').textContent===msg,report.alert);
   assert.ok(await find(word?'#word-insert':'#copy').isDisabled());
   if(evidence) await page.screenshot({path:join(evidence,report.mode+'-alert.png')});
   await press('Alt+4');
@@ -62,6 +63,7 @@ async function flow({page,find,press,source,message}, report) {
   await press('4');
   assert.ok(await find('#warning').isHidden());
   await check(4);
+  assert.equal(await find('#editorAlert').textContent(),'');
   report.zoom = await find('#editor').evaluate(el=>{
     const css=getComputedStyle(el);
     return parseFloat(css.fontSize)/parseFloat(css.getPropertyValue('--size'));
