@@ -180,6 +180,19 @@ export function createDocxService(core) {
       'Документ изменился. Повторите поиск и проверьте замену.');
     const version = { documentId, revision: doc.revision };
     switch (type) {
+      case 'diagnose':
+        return { ...version, ...doc.diagnose() };
+      case 'locate': {
+        const { objectId, kind } = command.query ?? {};
+        check(typeof objectId === 'string' && (kind === 'formula' || kind === 'field'), staleTarget);
+        const [hit] = doc.search({ objectId, kind });
+        check(hit && hit.objectId === objectId && hit.story === 'main', staleTarget);
+        const item = occurrence(hit, '', true);
+        // A report location is read-only and carries neither a field payload
+        // nor the surrounding sentence. It cannot be used as an edit ticket.
+        return { ...version, hit: { ...item, context:'', text:'', matched:'',
+          omml: hit.kind === 'formula' && !hit.readOnly ? item.omml : null } };
+      }
       case 'search':
         cancel();
         found = null;

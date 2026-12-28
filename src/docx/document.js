@@ -4,6 +4,7 @@ import { prepare, takeCandidate, transact, verifyPlan } from './edit.js';
 import { inventory } from './inventory.js';
 import { readPackage } from './package.js';
 import { search } from './search.js';
+import { diagnose } from './number-diagnostics.js';
 
 function exportParts(parts, updated, index) {
   check(!index.readOnly, index.readOnly);
@@ -49,6 +50,7 @@ export function openDocx(input, core = formulaCore) {
 
   return Object.freeze({
     get sections() { return index.sections; },
+    diagnose() { return diagnose(index); },
     get objects() { return index.objects; },
     get revision() { return revision; },
     get dirty() { return updated.size > 0; },

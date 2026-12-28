@@ -88,6 +88,16 @@ export function createPanel(editor) {
       </div>
       <details id="dw-skips" hidden><summary></summary><ul></ul></details>
       <p class="dw-warning" id="dw-reason" hidden></p>
+      <div class="dw-diagnostics">
+        <button type="button" id="dw-diagnose" aria-expanded="false" aria-controls="dw-report">Проверить номера и ссылки</button>
+        <section id="dw-report" aria-label="Проверка номеров и ссылок" hidden>
+          <p id="dw-report-summary" role="status" tabindex="-1"></p>
+          <p>Проверка не меняет документ. Исключения действуют до следующей правки или открытия файла.</p>
+          <button type="button" id="dw-restore-findings" hidden>Восстановить исключения</button>
+          <div id="dw-findings"></div>
+          <div id="dw-report-pages"></div>
+        </section>
+      </div>
       <div class="dw-body">
         <form id="dw-filters" aria-label="Поиск и замена">
           <div class="dw-heading">
