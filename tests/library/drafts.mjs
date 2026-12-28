@@ -392,3 +392,40 @@ await freshProfile(async profile => {
   }, {virtual:true,init:installHost});
 });
 console.log('Active Word histories isolated, closed version restored without write authority and deleted OK');
+
+await freshProfile(async profile => {
+  const ready = ui => ui.find('.fw-history[data-ready=yes]').waitFor();
+  // Same isolated origin, old single-slot writer, no Word channel yet.
+  await runHost(profile, async ui => {
+    await ui.set('u+45');
+    await ui.click('.fw-history summary');
+    await ready(ui);
+    await ui.find('.fw-history-toggle').check();
+    await ready(ui);
+    await ui.click('.fw-history-save');
+    await ready(ui);
+    assert.ok((await ui.find('.fw-history-row').innerText()).includes('u+45'));
+  }, {virtual:true});
+  await runHost(profile, async ui => {
+    const archive = async () => {
+      await ui.click('.fw-history summary');
+      await ready(ui);
+      assert.equal(await ui.find('.fw-history-toggle').isChecked(),false);
+      assert.equal(await ui.find('.fw-history-row').count(),0);
+      await ui.click('.fw-history-archive');
+      await ready(ui);
+    };
+    await archive();
+    await ui.click('.fw-history-open');
+    await ui.page.waitForFunction(() => window.testEditor.getDraft().source === 'u+45');
+    assert.equal(await ui.page.evaluate(() => window.testEditor.getDraft().context),null);
+    assert.equal(await ui.find('#word-insert').isDisabled(),true);
+    await archive();
+    await ui.click('.fw-history-delete');
+    await ready(ui);
+    await ui.click('.fw-history-archive');
+    await ready(ui);
+    assert.equal(await ui.find('.fw-history-row').count(),0);
+  }, {virtual:true,init:installHost});
+});
+console.log('Previous single-slot Word history opens as a detached copy without enabling new history OK');

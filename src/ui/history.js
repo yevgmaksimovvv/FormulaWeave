@@ -106,7 +106,8 @@ export function installHistory(editor, recovery, choose, pageId = null) {
         run(async () => {
           const items = next.items.filter((_, i) => i !== index);
           if (archived) {
-            await whileClosed(next.pageId, () => writeHistory(next, items, false));
+            if (next.pageId === null) await writeHistory(next, items);
+            else await whileClosed(next.pageId, () => writeHistory(next, items, false));
             render(active, 'Запись закрытого окна удалена.');
           } else await change(next, items, 'Запись удалена.');
           summary.focus();
@@ -124,11 +125,18 @@ export function installHistory(editor, recovery, choose, pageId = null) {
     const token = generation, active = state;
     run(async () => {
       const snapshots = await closedHistory(pageId);
+      // Earlier Word builds used the single history:1 slot in the
+      // private editor origin. Never adopt its opt-in or write authority.
+      const legacy = await readHistory();
       if (token !== generation || !box.open || state !== active) return;
       render(active);
       list.append(element('p', '', snapshots.length ?
         'Закрытые окна · открывается независимая копия' : 'Нет записей закрытых окон.'));
       for (const snapshot of snapshots) rows(snapshot, true);
+      if (legacy.items.length) {
+        list.append(element('p', '', 'Предыдущая версия надстройки · общая история'));
+        rows(legacy, true);
+      }
     });
   };
   function restore(item, open, before, archived) {
@@ -150,7 +158,7 @@ export function installHistory(editor, recovery, choose, pageId = null) {
       say('Открыта независимая копия.');
       box.open = false;
     }
-    run(() => archived ? whileClosed(before.pageId, apply) : apply());
+    run(() => archived && before.pageId !== null ? whileClosed(before.pageId, apply) : apply());
   }
   save.onclick = () => {
     if (pending || suspended || !state?.enabled) return;
