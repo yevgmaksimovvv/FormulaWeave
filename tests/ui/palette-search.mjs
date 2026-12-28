@@ -130,6 +130,15 @@ export async function paletteSearch(browser,browserPage,audit) {
     assert.equal(await source(),'\\frac{x\\approx');
     await press('Control+z');
     assert.equal(await source(),'\\frac{x');
+    await page.locator('.ff-trigger').click();
+    await page.locator('.ff-macros').click();
+    const area=page.locator('.ff-project'), project='\\newcommand{\\R}{x}\n\\R^n';
+    await area.fill(project);
+    await press('Alt+5');
+    assert.ok(await page.locator('.ff-dialog[open]').isVisible());
+    assert.equal(await area.inputValue(),project);
+    assert.ok(await id('dialog').isHidden());
+    await press('Escape');
     await finish();
   }
 }

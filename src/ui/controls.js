@@ -47,7 +47,7 @@ export function attachControls({field:port,source,focus,focusTabs,command,notify
   },true);
 
   document.addEventListener('keydown',event=>{
-    if($('dialog').open || getPanel()!=='editor' || event.isComposing) return;
+    if(document.querySelector('dialog[open]') || getPanel()!=='editor' || event.isComposing) return;
     const ctrl=event.ctrlKey||event.metaKey;
     const key=event.code;
     const active=document.activeElement;
