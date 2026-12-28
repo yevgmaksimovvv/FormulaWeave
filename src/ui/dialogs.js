@@ -6,7 +6,7 @@ const examples=[
   ['Площадь круга','S=\\pi r^2','<mi>S</mi><mo>=</mo><mi>π</mi><msup><mi>r</mi><mn>2</mn></msup>'],
   ['Интеграл','\\int_0^1 x^2\\,dx=\\frac13','<msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup><msup><mi>x</mi><mn>2</mn></msup><mi>d</mi><mi>x</mi><mo>=</mo><mfrac><mn>1</mn><mn>3</mn></mfrac>']
 ];
-export function setupDialogs(load,description) {
+export function setupDialogs(load,description,settings) {
   const dialog=$('dialog'), body=$('dialogBody');
   let reviewObserver;
   function open(title,html) {
@@ -33,7 +33,8 @@ export function setupDialogs(load,description) {
     });
     body.querySelector('button').focus();
   };
-  $('shortcuts').onclick=()=>open('Сочетания клавиш',`<dl class="key-list">
+  $('shortcuts').onclick=()=>{
+    open('Сочетания клавиш',`<dl class="key-list">
     <dt>К формуле</dt><dd><kbd>Alt + 1</kbd></dd>
     <dt>К быстрому вводу</dt><dd><kbd>Alt + 2</kbd></dd>
     <dt>К инструментам</dt><dd><kbd>Alt + 3</kbd></dd>
@@ -49,7 +50,16 @@ export function setupDialogs(load,description) {
     <dt>Отменить действие</dt><dd><kbd>Ctrl + Z</kbd></dd>
     <dt>Повторить действие</dt><dd><kbd>Ctrl + Y</kbd></dd>
     <dt>Закрыть окно</dt><dd><kbd>Esc</kbd></dd>
-  </dl>`);
+  </dl>
+  <h3>Быстрый ввод LaTeX</h3>
+  <label><input id="latexEnabled" type="checkbox"> Подсказки, переходы и подсветка скобок</label>
+  <p>Введите \\fr и нажмите Enter. Tab ведёт к следующему аргументу, Shift + Tab возвращает к предыдущему. Esc отклоняет подсказку.</p>
+  <p id="latexHelp">По одному сокращению на строку, например <code>sq = \\sqrt{}</code>. Наберите <code>\\sq</code> и нажмите Enter. Для аргумента оставьте пустые скобки {}.</p>
+  <label for="latexSnippets">Личные сокращения</label>
+  <textarea id="latexSnippets" aria-describedby="latexHelp" spellcheck="false" rows="3" maxlength="4096"></textarea>
+  <button id="latexSave">Сохранить</button>`);
+    settings();
+  };
   $('word-guide').onclick=()=>open('Надстройка для Word',`
     <p>Ярлык в меню «Пуск» открывает редактор в браузере. Чтобы работать прямо в документе, откройте его в Word и выберите <b>FormulaWeave → Открыть редактор</b>.</p>
     <p>Для надстройки нужны Windows 11 x64, настольный Word x64, .NET Framework 4.8 или новее и Microsoft Edge WebView2 Runtime.</p>

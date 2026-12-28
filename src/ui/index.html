@@ -92,9 +92,14 @@
           <div id="status" role="status"></div>
         </div>
         <div class="source-line">
-          <textarea id="source" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="warning" placeholder="Например, \frac{x+1}{2}"></textarea>
+          <div class="latex-line">
+            <div id="latexPair" aria-hidden="true" hidden></div>
+            <textarea id="source" aria-autocomplete="list" aria-controls="latexHints" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="warning" placeholder="Например, \frac{x+1}{2}"></textarea>
+          </div>
           <kbd aria-hidden="true" class="key-tip">Alt + 2</kbd>
         </div>
+        <div id="latexHints" role="listbox" aria-label="Команды LaTeX" hidden></div>
+        <div id="latexKeys">↑ ↓ Выбор · Enter Вставить · Esc Закрыть · Настройки в меню «Клавиши»</div>
         <div id="readings" role="group" aria-labelledby="readingsTitle" hidden>
           <div id="readingsTitle">Как читать / в режиме «Авто»? Выбор действует и для следующего ввода.</div>
           <button id="readFraction">Дробная черта<span aria-hidden="true"></span></button>

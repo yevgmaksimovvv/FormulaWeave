@@ -269,7 +269,7 @@ kbd {font:500 12px/1.2 Golos, sans-serif;color:#505a73;display:inline-block;padd
   padding:13px 15px;
 }
 .source-line:focus-within {border-color:var(--focus);box-shadow:0 0 0 3px #5347da18;background:white}
-textarea {resize:none;font:17px/1.5 Consolas,monospace;letter-spacing:-.22px;overflow-wrap:anywhere;width:100%;padding:0;min-width:0;border-radius:6px}
+textarea,#latexPair {resize:none;font:17px/1.5 Consolas,monospace;letter-spacing:-.22px;overflow-wrap:anywhere;width:100%;padding:0;min-width:0;border-radius:6px}
 #source {field-sizing:content;min-height:1.5em;max-height:174px;outline:0;overflow-y:auto;caret-color:var(--accent)}
 #source::placeholder {color:var(--muted);opacity:1;letter-spacing:0}
 #warning {color:var(--warn);font-size:14px;margin-top:8px;scroll-margin-block:14px}
@@ -341,7 +341,7 @@ dialog header {gap:8px;margin-bottom:16px}
   .source-head {gap:10px}
   #status {font-size:12px}
   .source-line {padding:12px;margin-top:10px}
-  textarea {font-size:16px}
+  textarea,#latexPair {font-size:16px}
 }
 @media (max-width:540px) {
   :root {--edge:12px;--size:46px}
@@ -395,7 +395,7 @@ dialog header {gap:8px;margin-bottom:16px}
   .source-head {gap:9px}
   .source-line {padding:10px}
   .format select {height:32px}
-  textarea {font-size:15px}
+  textarea,#latexPair {font-size:15px}
   dialog {padding:16px 18px 20px;font-size:14px}
   .choice {font-size:13px}
   h2 {font-size:19px}
@@ -717,4 +717,20 @@ dialog header {gap:8px;margin-bottom:16px}
 }
 @media(forced-colors:active) {
   #paletteResults [aria-selected=true] {outline-color:Highlight}
+}
+
+.latex-line {position:relative;flex:1;min-width:0}
+#source {display:block;position:relative}
+#latexPair {position:absolute;inset:0;white-space:pre-wrap;overflow:hidden;color:transparent;pointer-events:none;user-select:none;forced-color-adjust:none}
+#latexPair mark {background:#d9d4ff;color:transparent;border-radius:3px}
+#latexHints {margin-top:7px;max-height:min(132px,25dvh);overflow-y:auto;border:1px solid var(--line);border-radius:8px}
+#latexHints [role=option] {padding:6px 10px;font-size:14px;cursor:pointer;overflow-wrap:anywhere}
+#latexHints [aria-selected=true] {background:var(--tint);color:var(--accent-strong);box-shadow:inset 3px 0 var(--accent)}
+#latexHints [role=option]:hover {text-decoration:underline}
+#latexHints[hidden] + #latexKeys {display:none}
+#latexKeys {margin-top:4px;color:var(--muted);font-size:13px}
+#latexSave {background:var(--tint);color:var(--accent-strong)}
+@media (forced-colors:active) {
+  #latexPair mark {background:Mark}
+  #latexHints [aria-selected=true] {outline:2px solid Highlight;outline-offset:-2px}
 }
