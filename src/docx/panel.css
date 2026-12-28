@@ -340,3 +340,12 @@
 #dw-style button {margin-top:8px;max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:13px;color:var(--accent-strong);background:var(--tint)}
 #dw-style input {padding:3px;cursor:pointer}
 .dw-color {text-align:center}
+
+.dw-diagnostics {padding:8px var(--pad);border-bottom:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+.dw-diagnostics button {max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:14px;color:var(--accent-strong)}
+#dw-report p {margin:6px 0;line-height:1.5}
+#dw-report-summary {font-weight:550}
+#dw-findings article {border-top:1px solid var(--line);margin-top:10px;padding:12px 0 4px}
+#dw-findings .dw-source,#dw-findings .dw-target {background:var(--tint);margin:3px 6px 3px 0}
+#dw-located {padding:12px;margin:6px 0;border:1px solid var(--accent);border-radius:8px}
+#dw-report-pages {display:flex;align-items:center;flex-wrap:wrap;gap:8px}

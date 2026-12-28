@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { unzipSync } from 'fflate';
+import { openDocx } from '../../src/docx/index.js';
+import { formula, p, run, sample } from './fixtures.js';
+
+const text = s => '<w:r><w:t xml:space="preserve">' + s + '</w:t></w:r>';
+const math = formula(run('x'));
+const name = id => 'FWEqu' + id.toString(16).padStart(32, 'a');
+const marker = type => '<w:r><w:fldChar w:fldCharType="' + type + '"/></w:r>';
+
+function field(id, bookmark, instruction, result) {
+  const body = marker('begin') +
+    '<w:r><w:instrText xml:space="preserve"> ' + instruction + ' </w:instrText></w:r>' +
+    marker('separate') + text(result) + marker('end');
+  const start = '<w:bookmarkStart w:id="' + id + '" w:name="' + bookmark + '"/>';
+  const end = '<w:bookmarkEnd w:id="' + id + '"/>';
+  return text(' (') + (bookmark ? start + body + end : body) + text(')');
+}
+
+const eq = (id, value, bookmark = name(id)) =>
+  p(math + field(id, bookmark, 'SEQ FormulaWeave', value));
+const ref = (id, value) => p(text('См.') +
+  field(99, 'FWRef' + 'b'.repeat(32), 'REF ' + name(id) + ' \\h', value));
+
+function inspect(body) {
+  const bytes = sample(body);
+  const original = bytes.slice();
+  const doc = openDocx(bytes);
+  const objects = structuredClone(doc.objects);
+  const report = doc.diagnose();
+  assert.ok(report.summary);
+  assert.deepEqual(doc.diagnose(), report);
+  assert.deepEqual(doc.objects, objects);
+  assert.deepEqual([doc.revision, doc.dirty, doc.canUndo, doc.canRedo], [0, false, false, false]);
+  const ids = new Set();
+  for (const finding of report.findings) {
+    assert.ok(finding.id && finding.label && finding.reason);
+    assert.ok(!ids.has(finding.id));
+    ids.add(finding.id);
+    for (const destination of [finding.source, ...finding.targets]) {
+      const item = objects.find(o => o.objectId === destination.objectId);
+      assert.ok(item && destination.location);
+      assert.equal(destination.kind, item.kind);
+    }
+  }
+  const copy = doc.exportCopy();
+  assert.deepEqual(bytes, original);
+  assert.deepEqual(unzipSync(copy), unzipSync(original));
+  assert.deepEqual(openDocx(copy).diagnose(), report);
+  return report.findings;
+}
+
+test('REF follows its bookmark even when the cached display is stale', () => {
+  const equations = eq(1, 1) + eq(2, 2);
+  assert.deepEqual(inspect(equations + ref(2, 2)), []);
+  const stale = inspect(equations + ref(2, 1)).find(f => f.code === 'stale');
+  assert.equal(stale.source.objectId, 'o5');
+  assert.ok(stale.targets.some(t => t.objectId === 'o3' || t.objectId === 'o4'));
+});
+
+test('removing the equation bookmark leaves a broken REF despite matching digits', () => {
+  const findings = inspect(eq(1, 1, '') + ref(1, 1));
+  assert.ok(findings.some(f => f.code === 'broken' && f.source.objectId === 'o3'));
+  assert.ok(findings.some(f => f.code === 'missing'));
+});
+
+test('a repeated number and a gap survive export without renumbering', () => {
+  const findings = inspect(eq(1, 1) + eq(2, 3) + eq(3, 3));
+  assert.ok(findings.some(f => f.code === 'gap'));
+  assert.ok(findings.some(f => f.code === 'duplicate' && f.targets.length));
+  assert.deepEqual(inspect(eq(1, 1) + eq(2, 3) + eq(3, 2)).map(f => f.code), ['order']);
+  const duplicate = inspect(eq(1, 1) + eq(2, 2, name(1)) + ref(1, 1));
+  assert.equal(duplicate.find(f => f.code === 'ambiguous').targets.length, 2);
+});
+
+test('manual numbers are for review and unrelated fields remain intact', () => {
+  const foreign = p('<w:fldSimple w:instr="SEQ Figure">' + text(88) + '</w:fldSimple>') +
+    p('<w:fldSimple w:instr="REF Other">' + text(88) + '</w:fldSimple>');
+  const findings = inspect(p(math + text(' (17)')) + foreign);
+  assert.deepEqual(findings.map(f => f.code), ['manual']);
+  assert.equal(findings[0].source.objectId, 'o1');
+});
+
+test('chapter sequence restarts at 2.1 after 1.1 and 1.2', () => {
+  const heading = title => p('<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>' + text(title));
+  function numbered(id, chapter, index) {
+    const code = 'SEQ FormulaWeaveH1R \\r ' + index + " \\# \"'" + chapter + ".'0\"";
+    return p(math + field(id, name(id), code, chapter + '.' + index));
+  }
+  const body = heading('1 Введение') + numbered(1, 1, 1) + numbered(2, 1, 2) +
+    heading('2 Итоги') + numbered(3, 2, 1) + ref(3, '2.1');
+  assert.deepEqual(inspect(body), []);
+  assert.ok(inspect(heading('Первая') + numbered(1, 2, 1)).some(f => f.code === 'chapter'));
+});

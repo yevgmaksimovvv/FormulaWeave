@@ -297,6 +297,68 @@ async function structure() {
   await done('Фрагмент по структуре в колонтитуле Strict');
 }
 
+async function numberReport() {
+  const { page, dw, name, click, upload, download, done } = await start();
+  const body = [1, 3, 3].map((number, i) => {
+    const key = 'FWEqu' + String(i + 1).padStart(32, '0');
+    return p(formula(run('x')) + '<w:r><w:t xml:space="preserve"> (</w:t></w:r>' +
+      '<w:bookmarkStart w:id="' + i + '" w:name="' + key + '"/>' +
+      '<w:fldSimple w:instr=" SEQ FormulaWeave "><w:r><w:t>' + number + '</w:t></w:r></w:fldSimple>' +
+      '<w:bookmarkEnd w:id="' + i + '"/><w:r><w:t>)</w:t></w:r>');
+  }).join('');
+  await upload(sample(body));
+  await dw('document').waitFor();
+  await idle(page);
+  await name('find').fill('x');
+  await name('replace').fill('r');
+  await idle(page);
+  const selected = dw('rows').locator('.dw-check input').first();
+  await selected.check();
+  await idle(page);
+  assert.equal(await dw('apply').isEnabled(), true);
+  await click('diagnose');
+  const gaps = dw('findings').locator('[data-code="gap"]');
+  const duplicates = dw('findings').locator('[data-code="duplicate"]');
+  assert.equal(await gaps.count(), 1);
+  const count = await duplicates.count();
+  assert.ok(count > 0);
+  const visited = new Set();
+  for (const selector of ['.dw-source', '.dw-target']) {
+    const jump = duplicates.first().locator(selector).first();
+    const id = await jump.getAttribute('data-id');
+    assert.ok(id);
+    await jump.click();
+    await idle(page);
+    assert.equal(await dw('located').getAttribute('data-id'), id);
+    assert.equal(await dw('located').isVisible(), true);
+    visited.add(id);
+  }
+  assert.equal(visited.size, 2);
+  await gaps.locator('.dw-exclude').click();
+  assert.equal(await gaps.count(), 0);
+  await duplicates.first().locator('.dw-exclude').click();
+  assert.equal(await duplicates.count(), count - 1);
+  await click('diagnose');
+  await click('diagnose');
+  assert.equal(await gaps.count(), 0);
+  await click('restore-findings');
+  assert.equal(await gaps.count(), 1);
+  assert.equal(await duplicates.count(), count);
+  await gaps.locator('.dw-exclude').click();
+  assert.equal(await dw('undo').isEnabled(), false);
+  assert.equal(await selected.isChecked(), true);
+  assert.equal(await dw('apply').innerText(), 'Применить 1 замену');
+  await click('apply');
+  assert.equal(await dw('report').isVisible(), false);
+  await click('diagnose');
+  assert.equal(await gaps.count(), 1);
+  assert.equal(await dw('restore-findings').isVisible(), false);
+  const { bytes } = await download();
+  assert.equal(openDocx(bytes).search({ symbol: 'r' }).length, 1);
+  assert.equal((xmlText(bytes).match(/SEQ FormulaWeave/g) ?? []).length, 3);
+  await done('Проверка номеров, переходы и исключения с сохранением плана замены');
+}
+
 async function selection() {
   const { page, dw, name, click, upload, download, snapshot, done } = await start(930, 730);
   const math = formula(fraction(run('1'), run('x+x')));
@@ -1043,6 +1105,7 @@ try {
   await batch();
   await individual();
   await structure();
+  await numberReport();
   await selection();
   await switchFile();
   await failures();
