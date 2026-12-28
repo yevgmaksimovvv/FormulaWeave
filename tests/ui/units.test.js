@@ -36,6 +36,13 @@ test('Пробел после дроби сохраняет границу зн�
   session.setDraft('1/2 m','ascii');
   session.applyUnit('1/2 m',3,5,' m');
   assert.deepEqual(session.current.draft.tree,row([parseFormula('1/2','ascii').tree,text(' m')]));
+  session.setDraft('1/2m','ascii');
+  session.applyUnit('1/2m',3,4,' m');
+  assert.equal(session.current.draft.tree.type,'fraction');
+  assert.deepEqual(session.current.draft.tree.denominator,row([symbol('2'),text(' m')]));
+  session.setDraft('1/2\nm','ascii');
+  session.applyUnit('1/2\nm',3,5,'m');
+  assert.deepEqual(session.current.draft.tree,row([parseFormula('1/2','ascii').tree,text('m')]));
   session.setDraft('pim','ascii');
   assert.throws(()=>session.applyUnit('pim',2,3,'m'));
   assert.equal(session.current.draft.source,'pim');
@@ -50,4 +57,14 @@ test('После оформления и следующей правки пре�
   session.edit(session.current.draft.source+'+1');
   assert.match(session.current.draft.warnings.join(' '),/комментари/i);
   assert.equal(session.current.saved.source,'x+m%note');
+});
+
+test('Вставка в границу команды не отнимает аргумент у её соседа',()=>{
+  for (const [source,position] of [['\\mathbf{x}',7],['\\frac{a}{b}',8],['x^2',1]]) {
+    const session=createSession();
+    session.setDraft(source,'latex');
+    const before=session.current;
+    assert.throws(()=>session.applyUnit(source,position,position,'m'));
+    assert.equal(session.current,before);
+  }
 });

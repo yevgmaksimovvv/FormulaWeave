@@ -74,10 +74,31 @@ export function unitEdit({draft,view,losses},source,start,end,value) {
   // Preserve structural whitespace outside quoted unit text. In a keyboard
   // expression the gap in 1/2 m ends the denominator before the unit.
   const selected=source.slice(start,end);
-  const gap = format!=='latex' && (/^[ \t]/.test(selected) || /^[ \t]/.test(value)) ? ' ' : '';
-  const tail = format!=='latex' && /[ \t]$/.test(selected) ? ' ' : '';
+  const gap = format!=='latex' && /^[ \t\r\n]/.test(selected || value) ? ' ' : '';
+  const tail = format!=='latex' && /[ \t\r\n]$/.test(selected) ? ' ' : '';
   const insert=piece=>source.slice(0,start)+gap+piece+tail+source.slice(end);
-  const expected=substitute(parseFormula(insert(marker),format).tree,unit);
+  const probe=parseFormula(insert(marker),format).tree;
+  if (draft.tree) {
+    // When the marker takes the place of an existing command argument,
+    // removal or substitution must reconstruct the original tree exactly.
+    let restored;
+    if (selected.trim()) {
+      restored=substitute(structuredClone(probe),parseFormula(selected,format).tree);
+    } else {
+      function withoutMarker(node) {
+        if (!node || typeof node!=='object') return node;
+        if (Array.isArray(node)) return node.map(withoutMarker);
+        if (node.type==='row') {
+          return row(node.children.filter(child=>child.type!=='symbol' || child.value!==marker).map(withoutMarker));
+        }
+        for(const key of Object.keys(node)) node[key]=withoutMarker(node[key]);
+        return node;
+      }
+      restored=withoutMarker(structuredClone(probe));
+    }
+    if (JSON.stringify(restored)!==JSON.stringify(draft.tree)) throw Error(boundary);
+  }
+  const expected=substitute(probe,unit);
   const piece=serializeFormula(unit,format);
   const next=makeDraft(insert(piece.text),format,{context:draft.context,
     warnings:unique(losses,draft.warnings,shown.warnings,piece.warnings)});
