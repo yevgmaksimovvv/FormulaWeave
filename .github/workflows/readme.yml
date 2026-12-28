@@ -26,6 +26,7 @@ jobs:
       - uses: ./.github/actions/chromium
       - run: node tests/docs/example.mjs
       - run: node tests/docs/readme.mjs
+      - run: node tests/docs/guide.mjs --emit-examples
       - name: Check anonymous GitHub rendering without credentials
         if: github.repository == 'yevgmaksimovvv/FormulaWeave' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
