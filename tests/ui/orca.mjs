@@ -95,6 +95,25 @@ try {
   await keys('Shift+ArrowLeft','8');
   assert.equal(await formula(),'\\frac{x}{y8}');
   console.log('Orca structure speech order, keyboard focus, replacement, undo, redo and second edit OK');
+  await keys('Alt+2','Alt+1');
+  const beforeWarning=(await log()).length;
+  await keys('Backspace','Backspace');
+  const warning=page.locator('#warning[role=alert]');
+  await warning.filter({hasText:'Заполните знаменатель дроби'}).waitFor({timeout:5000});
+  assert.ok(await page.locator('#copy').isDisabled());
+  let announced=false;
+  for(let tries=0; tries<30; tries++) {
+    announced=(await log()).slice(beforeWarning).split('\n').some(line=>
+      /SPEECH DISPATCHER: Speaking/i.test(line) && /Заполните.*знаменател/iu.test(line));
+    if(announced) break;
+    await pause(500);
+  }
+  assert.ok(announced,'Orca did not dispatch the missing denominator warning');
+  await keys('4');
+  assert.equal(await formula(),'\\frac{x}{4}');
+  assert.ok(await warning.isHidden());
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'editor');
+  console.log('Orca dispatched the missing denominator warning after switching input mode OK');
   assert.deepEqual(errors,[]);
   assert.ok(relevant.length,'No Orca option in the virtual accessibility session');
   assert.ok(spoken.length,'Orca did not report presenting the selected option');
