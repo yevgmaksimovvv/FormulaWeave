@@ -8,6 +8,8 @@ on:
       - 'src/ui/palette.js'
       - 'src/ui/dialogs.js'
       - 'src/ui/description.js'
+      - 'src/ui/editor.js'
+      - 'src/ui/recovery.js'
       - 'tests/ui/a11y-flow.mjs'
   push:
     branches: [main]

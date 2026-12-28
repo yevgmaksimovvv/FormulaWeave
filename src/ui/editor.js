@@ -128,6 +128,39 @@ export function createEditor(mountField=mountMathField) {
   window.addEventListener('resize',resize);
   document.fonts.ready.then(resize);
 
+  // Keep the live region mounted. Showing a previously hidden alert and
+  // changing its text in one render can lose the announcement in AT-SPI.
+  const alertText=document.createElement('span');
+  alertText.id='editorAlert';
+  alertText.className='sr-only';
+  alertText.setAttribute('role','alert');
+  alertText.setAttribute('aria-atomic','true');
+  alertText.setAttribute('aria-live','assertive');
+  alertText.setAttribute('aria-relevant','additions text');
+  $('warning').after(alertText);
+  let alertTimer, pendingAlert='';
+  function deliverWarning() {
+    clearTimeout(alertTimer);
+    if(!pendingAlert || alertText.textContent===pendingAlert) return;
+    alertTimer=setTimeout(()=>{
+      if(shell.getPanel()==='editor' && !document.querySelector('dialog[open]') &&
+          !$('warning').hidden && $('warning').textContent===pendingAlert) {
+        const content=document.createElement('span');
+        content.textContent=pendingAlert;
+        alertText.replaceChildren(content);
+      }
+    },350);
+  }
+  function announceWarning(message) {
+    if(message===pendingAlert) return;
+    pendingAlert=message;
+    alertText.textContent='';
+    deliverWarning();
+  }
+  // An alert delayed behind a modal or a different panel stays pending.
+  document.addEventListener('close',deliverWarning,true);
+  shell.onPanelChange(deliverWarning);
+  new MutationObserver(deliverWarning).observe($('editorPanel'),{attributes:true,attributeFilter:['hidden']});
   function updateWarningFocus() {
     const box=$('warning');
     if(box.clientHeight>0 && box.scrollHeight>box.clientHeight) box.tabIndex=0;
@@ -209,7 +242,10 @@ export function createEditor(mountField=mountMathField) {
     if(box.getAttribute('role')!==role) box.setAttribute('role',role);
     toggle(box,'hidden',!warning);
     if(box.textContent!==warning) box.scrollTop=0;
+    const live=role==='alert'?'off':'polite';
+    if(box.getAttribute('aria-live')!==live) box.setAttribute('aria-live',live);
     text(box,warning);
+    announceWarning(role==='alert'?warning:'');
     toggle(box,'className',statusKind);
     if(!warning) box.removeAttribute('tabindex');
     const status=$('status');
@@ -235,7 +271,8 @@ export function createEditor(mountField=mountMathField) {
       '<kbd>←</kbd><kbd>→</kbd> Курсор <kbd class="next">↑</kbd><kbd class="secondary">↓</kbd><span class="secondary">Между строками</span>';
     hintState=nextHint;
     description=kind==='invalid'?error:describe(tree);
-    field.describe(description);
+    // The focused shadow textbox cannot reference the outer warning by ID.
+    field.describe(description, !ready && role==='alert' && !description.includes(warning) ? warning : '');
     workspace.refresh();
     resize();
     if(warning && (!hintOnly || boundaries) && revealWarning) requestAnimationFrame(showWarning);

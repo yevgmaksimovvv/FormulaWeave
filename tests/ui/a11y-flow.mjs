@@ -53,6 +53,12 @@ async function flow({page,find,press,source,message}, report) {
     return r.top>=0 && r.bottom<=innerHeight+1 && r.left>=0 && r.right<=innerWidth+1;
   });
   report.alert = await alert.innerText();
+  const reading=async()=>{
+    const {nodes}=await cdp.send('Accessibility.getFullAXTree');
+    return nodes.find(n=>n.role?.value==='textbox' && n.name?.value==='Формула')?.description?.value ?? '';
+  };
+  assert.ok((await reading()).includes(report.alert));
+  await page.waitForFunction(msg=>document.querySelector('#editorAlert').textContent===msg,report.alert);
   assert.ok(await find(word?'#word-insert':'#copy').isDisabled());
   if(evidence) await page.screenshot({path:join(evidence,report.mode+'-alert.png')});
   await press('Alt+4');
@@ -61,7 +67,18 @@ async function flow({page,find,press,source,message}, report) {
   assert.equal(await focus(),'editor');
   await press('4');
   assert.ok(await find('#warning').isHidden());
+  await press('Backspace','Alt+4');
+  await page.waitForTimeout(500);
+  assert.equal(await find('#editorAlert').textContent(),'');
+  await press('Escape');
+  await page.waitForFunction(msg=>document.querySelector('#editorAlert').textContent===msg,report.alert);
+  await press('4');
+  assert.ok(await find('#warning').isHidden());
+  await press('Backspace','4');
+  await page.waitForTimeout(500);
   await check(4);
+  assert.ok(!(await reading()).includes(report.alert));
+  assert.equal(await find('#editorAlert').textContent(),'');
   report.zoom = await find('#editor').evaluate(el=>{
     const css=getComputedStyle(el);
     return parseFloat(css.fontSize)/parseFloat(css.getPropertyValue('--size'));
