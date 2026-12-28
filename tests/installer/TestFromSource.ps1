@@ -5,12 +5,14 @@ param(
     [switch] $Candidate,
     [switch] $CheckPortable,
     [switch] $CheckCombined,
+    [switch] $CompareEditors,
     [string] $CacheDir,
     [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $ExpectedRevision
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($CompareEditors -and !$CheckCombined) { throw 'Comparison requires the full candidate check.' }
 if ($CheckCombined -and (!$Candidate -or !$CheckPortable -or !$IsWindows -or
     $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:GITHUB_ACTIONS -cne 'true')) {
     throw 'Combined checks require the candidate and portable checks on GitHub-hosted Windows.'
@@ -96,6 +98,11 @@ if ($CheckCombined) {
     & (Join-Path $PSScriptRoot 'ModelCandidate.ps1') -Package $package -ExchangeSha256 $verified.exchangeSha256
     & node (Join-Path $PSScriptRoot 'offline.mjs') $unpacked
     if ($LASTEXITCODE -ne 0) { throw 'Combined offline check failed.' }
+    if ($CompareEditors) {
+        $measure = Join-Path $env:RUNNER_TEMP "paired-web-$token.json"
+        & node (Join-Path $root 'bench\paired-web.mjs') $unpacked $measure
+        if ($LASTEXITCODE -ne 0) { throw 'Check the failed paired editor trials.' }
+    }
     & (Join-Path $root 'installer\CheckCandidate.ps1') -Folder $target -ExpectedRevision $head -ReceiptSha256 $pin[0].Hash
 }
 
