@@ -16,6 +16,9 @@ namespace FormulaWeave.Word
         [DispId(43)]
         [return: MarshalAs(UnmanagedType.BStr)]
         string DocsStatus([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(47)]
+        [return: MarshalAs(UnmanagedType.BStr)]
+        string DocsDiagnostics([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(46)]
         [return: MarshalAs(UnmanagedType.BStr)]
         string DocsResult([MarshalAs(UnmanagedType.IDispatch)] object control);
@@ -36,10 +39,15 @@ namespace FormulaWeave.Word
         private string notice = Off;
 
         public void DocsLoad(object ui) { ribbon = ui; }
-        public string DocsStatus(object control)
+        public string DocsStatus(object control) { return DocsEnabled(control) ? notice : Off; }
+
+        public string DocsDiagnostics(object control)
         {
-            return "Для обмена с Docs включите режим. Для обычной работы Word выключите его. " +
-                "Перед вставкой в Docs проверьте результат копирования. Состояние службы — " + notice;
+            bool enabled = DocsEnabled(control);
+            string mode = enabled ? "Обмен включён. Перед вставкой проверьте результат копирования." :
+                "Обмен выключен. Копирование и вставка работают как обычно в Word.";
+            string state = !enabled && notice == DocsExchange.Connected ? "Преобразователь подготовлен." : notice;
+            return mode + (state == Off ? "" : " Диагностика — " + state);
         }
 
         public string DocsResult(object control)

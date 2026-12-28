@@ -186,7 +186,7 @@ namespace FormulaWeave.Word
                 @"                    <toggleButton id=""FormulaWeaveDocs"" label=""Обмен с Docs""" + "\r\n" +
                 @"                      getPressed=""DocsEnabled"" onAction=""ToggleDocs"" imageMso=""Copy""" + "\r\n" +
                 @"                      screentip=""Копировать одну формулу между Word и Google Документами""" + "\r\n" +
-                @"                      getSupertip=""DocsStatus"" />" + "\r\n" +
+                @"                      getSupertip=""DocsDiagnostics"" />" + "\r\n" +
                 @"                    <labelControl id=""FormulaWeaveDocsState"" getLabel=""DocsResult"" />" + "\r\n" +
                 @"                  </group>" + "\r\n" +
                 @"                </tab></tabs></ribbon>" + "\r\n" +
