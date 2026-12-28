@@ -18,6 +18,8 @@ export function expression(view, label) {
   } catch {
     box.append(el('span', 'dw-unavailable', 'Просмотр недоступен'));
   }
+  const color = view.color ?? view.style?.before;
+  if (color) box.append(el('div', 'dw-color', label + ' · ' + color));
   return box;
 }
 
@@ -61,7 +63,7 @@ export function groupMatches(hits) {
 }
 
 function checkbox(label, group, { selected, toggle }) {
-  const available = group.filter(hit => hit.canReplace);
+  const available = group.filter(hit => hit.style ? !hit.style.reason : hit.canReplace);
   const checked = available.filter(hit => selected.has(hit.id)).length;
   const box = el('input');
   box.type = 'checkbox';
@@ -91,7 +93,7 @@ function detailsFor(group, opts) {
       row.append(box, label);
       details.append(row);
     }
-    if (!opts.review && entry.canReplaceFragment) {
+    if (!entry.style && !opts.review && entry.canReplaceFragment) {
       const button = el('button', 'dw-fragment', group.length > 1 ? `Править фрагмент ${i + 1}` : 'Править фрагмент');
       button.onclick = () => opts.edit(entry, 'fragment');
       details.append(button);
@@ -116,7 +118,7 @@ export function resultRow(group, change, opts) {
   action.innerHTML = glyph('edit');
   action.title = 'Открыть в редакторе';
   action.setAttribute('aria-label', action.title + '. ' + heading);
-  action.hidden = !hit.omml;
+  action.hidden = !!hit.style || !!change?.after.color || !hit.omml;
   action.onclick = () => opts.edit(hit, 'formula');
   row.append(pick, location);
   if (change) row.append(...comparison(change));
@@ -126,7 +128,15 @@ export function resultRow(group, change, opts) {
   }
   row.append(action);
   const restrictions = [...new Set(group.map(h => h.readOnly).filter(Boolean))];
-  if (!hit.readOnly && hit.formulaRestriction) restrictions.push(hit.formulaRestriction);
-  if (restrictions.length) row.append(el('p', 'dw-restriction', restrictions.join(' ')));
+  if (hit.style?.reason && !restrictions.includes(hit.style.reason)) restrictions.push(hit.style.reason);
+  if (!hit.style && !hit.readOnly && hit.formulaRestriction) restrictions.push(hit.formulaRestriction);
+  if (restrictions.length) {
+    const reason = el('p', 'dw-restriction', restrictions.join(' '));
+    if (opts.batch && hit.style?.reason) {
+      reason.id = 'dw-reason-' + hit.id;
+      pick.querySelector('input').setAttribute('aria-describedby', reason.id);
+    }
+    row.append(reason);
+  }
   return row;
 }

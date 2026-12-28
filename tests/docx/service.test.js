@@ -318,3 +318,29 @@ test('редактор получает копию защищённой форм
   assert.throws(() => send('prepare', { edits }), /поле/);
   assert.deepEqual(unzipSync(send('export').bytes), unzipSync(bytes));
 });
+
+test('Оформление сохраняет смысловые различия внутри формулы и вид операции при повторе', () => {
+  const rgb = color => '<m:r><w:rPr><w:color w:val="' + color + '"/></w:rPr><m:t>x</m:t></m:r>';
+  const green = rgb('008800');
+  const red = rgb('AA2233');
+  const bytes = sample([green + red, red + run('x'), green, red].map(value => p(formula(value))).join(''));
+  const { send } = client(bytes, core);
+  const color = '#123456';
+  const { searchId, available } = send('search', { query: { style: color } });
+  assert.equal(available, 2);
+  const { groups } = send('page', { searchId });
+  for (const [hit] of groups.slice(0, 2)) {
+    assert.match(hit.style.reason, /Разные цвета/);
+    assert.throws(() => send('prepare', { edits: [{ targetId: hit.id, scope:'style', color }] }));
+  }
+  const { targetIds } = send('all', { searchId });
+  assert.deepEqual(targetIds, groups.slice(2).map(([row]) => row.id));
+  const edits = targetIds.map(targetId => ({ targetId, scope: 'style', color }));
+  const { planId } = send('prepare', { edits });
+  assert.equal(send('confirm', { planId }).results.styled, true);
+  send('undo');
+  send('search', { query: { symbol:'x' } });
+  const result = send('redo');
+  assert.equal(result.results.styled, true);
+  assert.equal(result.results.applied, 2);
+});

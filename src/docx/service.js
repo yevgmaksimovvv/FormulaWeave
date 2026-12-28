@@ -13,6 +13,8 @@ function uniqueId() {
   return crypto.getRandomValues(new Uint32Array(4)).join('-');
 }
 
+const selectable = hit => hit.style ? !hit.style.reason : hit.canReplace;
+
 function results(hits, review = null) {
   const searchId = uniqueId();
   const targets = new Map(), groups = new Map();
@@ -22,11 +24,11 @@ function results(hits, review = null) {
     targets.set(id, hit);
     if (!groups.has(hit.objectId)) groups.set(hit.objectId, []);
     groups.get(hit.objectId).push(id);
-    if (hit.canReplace) available++;
+    if (selectable(hit)) available++;
   }
   return {
     targets, groups: [...groups.values()], review,
-    summary: { searchId, available, matchCount: hits.length, groupCount: groups.size, applied: review?.total ?? 0 },
+    summary: { searchId, ...(review?.styled ? { styled: true } : {}), available, matchCount: hits.length, groupCount: groups.size, applied: review?.total ?? 0 },
   };
 }
 
@@ -37,7 +39,7 @@ function occurrence(hit, id, first) {
   const entry = { id, objectId, role, roles, shape, matched, readOnly, canReplace, canReplaceFragment };
   const { part, story, place, paragraph, note, table, row, column, sectionId, section, context,
     kind, field, number, ordinal, omml, text, formulaRestriction } = hit;
-  return { ...entry, part, story, place, paragraph, note, table, row, column, sectionId, section, context,
+  return { ...entry, ...(hit.style ? { style: hit.style } : {}), part, story, place, paragraph, note, table, row, column, sectionId, section, context,
     kind, field, number, ordinal, formulaRestriction, ...(first ? { omml, text } : {}) };
 }
 
@@ -82,6 +84,7 @@ export function createDocxService(core) {
 
   function bind({ targetId, scope }) {
     const hit = target(targetId);
+    check(!hit.style, 'Для замены откройте формулу вне режима оформления.');
     check(scope === 'formula' || scope === 'fragment', staleTarget);
     const omml = scope === 'formula' ? hit.omml : hit.fragmentOmml;
     const restriction = scope === 'formula' ? hit.formulaRestriction : hit.fragmentRestriction;
@@ -101,7 +104,18 @@ export function createDocxService(core) {
     let editorBinding;
     const count = edits.length;
     for (let i = 0; i < count; i++) {
-      const { targetId, bindingId, scope, text, omml } = edits[i];
+      const { targetId, bindingId, scope, text, omml, color } = edits[i];
+      if (scope === 'style') {
+        const hit = target(targetId);
+        check(hit.style && bindingId === undefined && text === undefined && omml === undefined,
+          'Оформление нельзя совмещать с заменой.');
+        check(!hit.style.reason, hit.style.reason);
+        check(typeof color === 'string' && color.toUpperCase() === hit.style.after.toUpperCase(),
+          'Цвет изменился. Повторите поиск.');
+        changes.push({ target: hit, scope, color });
+        continue;
+      }
+      check(color === undefined, 'Оформление нельзя совмещать с заменой.');
       if (bindingId !== undefined) {
         check(count === 1, 'Через редактор можно внести только одну правку за раз.');
         check(binding && bindingId === binding.id && scope === binding.scope && targetId === undefined, staleTarget);
@@ -111,7 +125,9 @@ export function createDocxService(core) {
       } else {
         check((scope === undefined || scope === 'symbol') && omml === undefined,
           'По совпадению можно заменить только символ. Для правки формулы откройте её в редакторе.');
-        changes.push({ target: target(targetId), text });
+        const hit = target(targetId);
+        check(!hit.style, 'Оформление нельзя совмещать с заменой.');
+        changes.push({ target: hit, text });
       }
     }
     const plan = doc.plan(changes);
@@ -174,7 +190,7 @@ export function createDocxService(core) {
         check(found && found.summary.searchId === command.searchId, staleTarget);
         if (type === 'page') return { ...version, searchId: command.searchId, ...page(command) };
         check(found.summary.available <= limits.edits, 'Выберите до 5000 совпадений.');
-        return { ...version, targetIds: [...found.targets].filter(([, hit]) => hit.canReplace).map(([id]) => id) };
+        return { ...version, targetIds: [...found.targets].filter(([, hit]) => selectable(hit)).map(([id]) => id) };
       case 'bind':
         return { ...version, ...bind(command) };
       case 'prepare':

@@ -1,5 +1,6 @@
 import { check, limits } from './archive.js';
 import { asOmml, fragmentRange, isProperty, structuralRestriction } from './math.js';
+import { styleInfo } from './style.js';
 
 const targets = new WeakMap();
 const symbolPattern = /^[\p{L}\p{Nd}\p{Sm}+\-*/=]$/u;
@@ -163,6 +164,12 @@ export function search(index, query, core, owner, revision) {
   for (const key of ['symbol', 'fragment', 'text']) {
     check(q[key] == null || (typeof q[key] === 'string' && q[key].length <= 8192), 'Слишком длинный запрос.');
   }
+  if (q.style !== undefined) {
+    check(typeof q.style === 'string' && /^#[0-9a-f]{6}$/i.test(q.style), 'Укажите цвет в формате #RRGGBB.');
+    check(!q.symbol && !q.fragment && !q.role && !q.shape && (!q.kind || q.kind === 'formula'),
+      'Для оформления выберите целые формулы.');
+    q.kind = 'formula';
+  }
   if (q.symbol) verifySymbol(q.symbol);
   const matches = pattern(q, core);
   const results = [];
@@ -175,13 +182,20 @@ export function search(index, query, core, owner, revision) {
       if (q.text && !matched.includes(q.text)) continue;
       check(results.length < limits.objects * 2, 'Слишком много совпадений. Уточните раздел или запрос.');
       const readOnly = item.readOnly || reason || '';
+      let style;
+      if (q.style) {
+        const info = styleInfo(record, q.style);
+        style = Object.freeze({ ...info, reason: readOnly || info.reason });
+      }
       let partRestriction;
       const at = symbol?.start ?? (unit ? doc.span(unit.node).start : 0);
       const hit = Object.freeze({
         ...item, id: item.id + '.' + at, readOnly, matched, role: unit?.role ?? null,
         roles: Object.freeze(unit?.roles ?? []), shape: unit?.shape ?? null,
+        ...(style ? { style } : {}),
         canReplace: !readOnly && !!symbol,
         get formulaRestriction() {
+          if (style) return readOnly || 'Для замены откройте формулу вне режима оформления.';
           return readOnly || (wholeRestriction ??= structuralRestriction(math.units[0], formula, core));
         },
         get fragmentRestriction() {
@@ -191,7 +205,8 @@ export function search(index, query, core, owner, revision) {
         get canReplaceFormula() { return !this.formulaRestriction; },
         get fragmentOmml() { return fragment ? asOmml(unit) : null; },
       });
-      targets.set(hit, { owner, revision, symbol, fragment, formula });
+      const whole = unit?.type === 'formula' && !matches;
+      targets.set(hit, { owner, revision, symbol, fragment, formula, whole });
       results.push(hit);
     }
   }
