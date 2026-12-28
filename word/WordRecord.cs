@@ -55,7 +55,7 @@ namespace FormulaWeave.Word
             if (!Owned) throw new UserError(Attempted ? Unknown : Bridge.Changed);
         }
 
-        internal void BeforeWrite(Func<bool> current = null)
+        internal void BeforeWrite(Func<bool> current)
         {
             RequireOwned();
             // Даже чтение имени и уровня записи может пропустить отмену.

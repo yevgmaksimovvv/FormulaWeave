@@ -174,6 +174,16 @@ namespace FormulaWeave.Tests
                 };
                 var selection = send(read(false));
                 Check((string)selection["kind"] == "caret", "visible startup");
+                int nameReads = 0;
+                app.UndoRecord.OnNameRead = delegate {
+                    // Execute checks ownership first, BeforeWrite checks it again.
+                    if (++nameReads == 2) panel.ResetTools();
+                };
+                Check(!(bool)send(write(selection))["ok"] && nameReads >= 2 &&
+                    first.Writes == 0 && first.Undos == 0 && app.UndoRecord.Ends == 1,
+                    "editor reset during the final CustomRecordName read");
+                app.UndoRecord.OnNameRead = null;
+                selection = send(read(true));
                 Check((bool)send(write(selection))["ok"] && first.Writes == 1, "active insertion");
                 selection = send(read(true));
                 Check((string)selection["kind"] == "equation", "explicit active read");

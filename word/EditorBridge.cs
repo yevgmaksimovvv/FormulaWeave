@@ -64,7 +64,7 @@ namespace FormulaWeave.Word
 
         private bool Ready()
         {
-            return !closed && busy && invocation == generation && active();
+            return !closed && busy && invocation == generation && active() && invocation == generation;
         }
 
         private bool Current()

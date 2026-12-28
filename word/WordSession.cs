@@ -316,7 +316,7 @@ namespace FormulaWeave.Word
                 group.Execute(delegate {
                     if (!ReadyToInsert(target, (object)range, structure))
                         throw new UserError(Bridge.Changed);
-                    group.BeforeWrite(current);
+                    group.BeforeWrite(current ?? editorActive);
                     range.InsertXML(package);
                     group.RequireOwned();
                     if (!Active(target)) throw new UserError(WordRecord.Unknown);
