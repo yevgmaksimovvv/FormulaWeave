@@ -11,13 +11,14 @@ if (process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true' ||
 const kit = resolve(process.argv[2]);
 const entry = pathToFileURL(resolve(kit, 'index.html')).href;
 const report = {
-  scope: 'Automation only, extracted ZIP, offline Chromium, two fresh contexts, no Word',
+  scope: 'Automation only, extracted ZIP, offline Chromium, three fresh contexts, no Word',
   ms: {}, actionsBeforeFraction: [], errors: [],
 };
 let stage = 'browser';
 const now = () => performance.now();
 const elapsed = start => Math.round(now() - start);
-const browser = await chromium.launch({ headless: true, args: ['--disable-background-networking'] });
+const browser = await chromium.launch({ headless: true, args: ['--disable-background-networking',
+  '--disable-sync','--disable-component-update','--host-resolver-rules=MAP * ~NOTFOUND'] });
 report.chromium = browser.version();
 
 async function open(label) {
@@ -35,6 +36,14 @@ async function open(label) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }, true);
+  });
+  await ctx.routeWebSocket(/^wss?:/u, socket => {
+    report.errors.push('unexpected WebSocket');
+    return socket.close();
+  });
+  ctx.on('request', request => {
+    if (request.method() !== 'GET' || !request.url().startsWith(pathToFileURL(kit + sep).href) &&
+        !request.url().startsWith('blob:')) report.errors.push('request outside the kit');
   });
   await ctx.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -132,7 +141,30 @@ try {
   assert.equal(value, '\\frac{\\sqrt{x+1}}{y-5}');
   await source.fill(value.replace('y-5', 'y-6'));
   await fraction(fresh, '6');
+  stage = 'commit second edit to a copy';
+  const saveEdited = now();
+  await fresh.click('#dw-return');
+  await fresh.click('#dw-confirm');
+  const [updated] = await Promise.all([
+    fresh.waitForEvent('download'), fresh.click('#dw-save'),
+  ]);
+  const parts = [];
+  for await (const chunk of await updated.createReadStream()) parts.push(chunk);
+  const bytes = Buffer.concat(parts);
+  assert.ok(bytes.length && !bytes.equals(buffer));
+  report.ms.saveSecondEdit = elapsed(saveEdited);
   await fresh.context().close();
+  const last = await open('finalNavigationToReady');
+  stage = 'verify saved second edit';
+  await docx(last);
+  await last.locator('#dw-file').setInputFiles({
+    name: 'edited.docx', buffer:bytes,
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  await last.locator('#dw-document').waitFor();
+  await last.locator('.dw-edit').click();
+  await fraction(last, '6');
+  await last.context().close();
   assert.deepEqual(report.errors, []);
   stage = 'passed';
 } finally {
