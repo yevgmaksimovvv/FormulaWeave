@@ -22,7 +22,9 @@ export async function paletteSearch(browser,browserPage,audit) {
       const key=await option.getAttribute('id');
       assert.ok(key);
       assert.equal(await query.getAttribute('aria-activedescendant'),key);
-      return option.getAttribute('aria-label');
+      const label=await option.locator('.palette-name').evaluate(el=>el.firstChild.textContent);
+      assert.ok((await option.getAttribute('aria-label')).includes(label));
+      return label;
     }
     async function checkFormula(expected) {
       assert.equal(await focused(),'editor');
@@ -42,7 +44,7 @@ export async function paletteSearch(browser,browserPage,audit) {
     const ax=(role,name)=>nodes.find(n=>!n.ignored && n.role?.value===role && (!name||n.name?.value===name));
     assert.ok(ax('combobox')?.name.value);
     assert.ok(ax('listbox'));
-    assert.ok(ax('option','Принадлежит')?.properties.some(p=>p.name==='selected' && p.value.value));
+    assert.ok(ax('option','∈ Принадлежит \\in')?.properties.some(p=>p.name==='selected' && p.value.value));
     await audit(page,'palette-search-'+width);
     await press('Enter');
     await checkFormula('\\frac{x}{y\\in 2}');
@@ -92,8 +94,23 @@ export async function paletteSearch(browser,browserPage,audit) {
     await click('clear');
     await click('paletteSearch');
     await query.fill('≈');
-    await list.getByRole('option',{name:'Приблизительно равно',exact:true}).click();
+    await list.getByRole('option',{name:/Приблизительно равно/}).click();
     await checkFormula('\\approx');
+    await click('clear');
+    await id('format').selectOption('latex');
+    await id('source').fill('a+b');
+    await id('source').evaluate(el=>el.setSelectionRange(0,1));
+    await open('корень');
+    await press('Enter');
+    assert.equal(await source(),'\\sqrt{a}+b');
+    await press('Control+z');
+    assert.equal(await source(),'a+b');
+    await id('source').fill('\\frac{x');
+    await open('≈');
+    await press('Enter');
+    assert.equal(await source(),'\\frac{x\\approx');
+    await press('Control+z');
+    assert.equal(await source(),'\\frac{x');
     await finish();
   }
 }

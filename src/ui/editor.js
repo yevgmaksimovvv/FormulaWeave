@@ -253,9 +253,30 @@ export function createEditor(mountField=mountMathField) {
   $('paletteSearch').onclick=()=>{
     if(session.composing) return;
     const current=binding.checkpoint();
-    if(document.activeElement!==source) focus();
+    const inSource=document.activeElement===source;
+    const {value,selectionStart:start,selectionEnd:end}=source;
+    const {view,draft}=session.current;
+    if(!inSource) focus();
     dialogs.search(({latex,template})=>{
-      if(!current()) return shell.notify('Формула изменилась. Выберите место вставки ещё раз.','warning');
+      if(!current() || view!==session.current.view || source.value!==value) {
+        return shell.notify('Формула изменилась. Выберите место вставки ещё раз.','warning');
+      }
+      if(inSource) {
+        source.focus();
+        source.setSelectionRange(start,end);
+        if(view!=='latex' && !(view==='auto' && (!value || draft.format==='latex' || /^[A-Za-z0-9+ =-]*$/.test(value)))) {
+          return shell.notify('Вставьте знак в визуальное поле или выберите формат LaTeX. Ввод сохранён.','warning');
+        }
+        let piece=latex.replace(/#\?/g,'').replace(/#0/g,()=>value.slice(start,end));
+        if (/\\[A-Za-z]+$/.test(piece) && /[A-Za-z]/.test(value[end]??'')) piece+=' ';
+        if (/\\[A-Za-z]*$/.test(value.slice(0,start)) && /^[A-Za-z]/.test(piece)) piece=' '+piece;
+        source.setRangeText(piece,start,end,'end');
+        commitSource();
+        return;
+      }
+      if(field.disabled || draft.kind==='invalid' || (draft.source && field.empty)) {
+        return shell.notify('Исправьте запись в строке ввода. Текущий текст сохранён.','warning');
+      }
       insert(latex,template);
     });
   };

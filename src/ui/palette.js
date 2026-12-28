@@ -100,13 +100,16 @@ export function setupSearch(choose) {
       const option=document.createElement('div');
       option.id='paletteOption'+i;
       option.setAttribute('role','option');
-      option.setAttribute('aria-label',item.name);
+      option.setAttribute('aria-label',[
+        item.template ? '' : item.glyph, item.name, item.tex.length ? '\\'+item.tex[0] : '',
+      ].filter(Boolean).join(' '));
       option.setAttribute('aria-selected','false');
       const preview=document.createElement('span');
       preview.setAttribute('aria-hidden','true');
       if(item.template) preview.innerHTML=templateIcon(item.template);
       else preview.textContent=item.glyph;
       const label=document.createElement('span');
+      label.className='palette-name';
       label.textContent=item.name;
       if(item.tex.length) {
         const code=document.createElement('code');
