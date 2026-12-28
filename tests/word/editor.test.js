@@ -609,6 +609,11 @@ test('Переход по трём уравнениям сохраняет пр�
   select('a');
   await controller.ready;
   const click=name=>editor.buttons.get('word-'+name).click();
+  assert.ok(editor.buttons.get('word-next').hidden);
+  await click('next');
+  assert.equal(webview.sent.length,1);
+  webview.deliver({action:'navigation.available'});
+  assert.equal(editor.buttons.get('word-next').hidden,false);
   const next=async (action,value,extra)=>{
     const operation=click(action);
     const sent=webview.sent.at(-1);
@@ -640,4 +645,24 @@ test('Переход по трём уравнениям сохраняет пр�
   assert.equal(editor.getDraft().source,'z');
   assert.ok(apply.disabled);
   assert.ok(webview.sent.every(item=>!['insert','replace'].includes(item.action)));
+});
+
+test('Быстрый вход с открытой библиотекой переводит в редактор и запрашивает актуальную цель',async t=>{
+  const editor=new Editor();
+  let active='editor';
+  editor.getPanel=()=>active;
+  editor.openPanel=name=>{active=name;};
+  const {webview,controller}=open(editor);
+  t.after(()=>controller.dispose());
+  webview.select('equation',{omml:omml('a'),equationId:'a'.repeat(32)});
+  await controller.ready;
+  active='library';
+  webview.deliver({action:'navigation.available'});
+  assert.equal(editor.focused,false);
+  webview.deliver({action:'editor.quick'});
+  assert.equal(active,'editor');
+  assert.equal(editor.focused,true);
+  webview.select('equation',{omml:omml('b'),equationId:'b'.repeat(32)});
+  await settleSelection();
+  assert.equal(editor.getDraft().source,omml('b'));
 });

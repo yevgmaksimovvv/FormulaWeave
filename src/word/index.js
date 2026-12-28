@@ -34,6 +34,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
   // Never identify a range by its visible formula or window label.
   let baseline = null;
   let pendingMove = null;
+  let navigation = false;
 
   function remember(result, context) {
     baseline = { revision: editor.getDraft().revision, context,
@@ -42,10 +43,17 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
 
   function changed({ data }) {
     if (closed || data?.id != null) return;
-    if (data?.action === 'editor.quick' && Object.keys(data).length === 1) {
-      if (!busy && !uncertain && (!editor.getPanel || editor.getPanel() === 'editor')) {
+    if (data?.action === 'navigation.available' && Object.keys(data).length === 1) {
+      navigation = true;
+      render();
+      return;
+    }
+    if (navigation && data?.action === 'editor.quick' && Object.keys(data).length === 1) {
+      if (!writing && !uncertain && !apply.ownerDocument?.querySelector('dialog[open]')) {
+        if (editor.getPanel && editor.getPanel() !== 'editor') editor.openPanel('editor');
+        if (editor.getPanel && editor.getPanel() !== 'editor') return;
         editor.focus();
-        changed({data:{action:'selection.changed'}});
+        if (!busy) changed({data:{action:'selection.changed'}});
       }
       return;
     }
@@ -102,10 +110,10 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     if (approval && approval.draft !== draft.revision) approval = null;
     if (pendingMove && (draft.revision !== pendingMove.revision ||
         target?.revision !== pendingMove.target || pendingMove.visit !== visit)) pendingMove = null;
-    const available = !!target?.equationId;
+    const available = navigation && !!target?.equationId;
     for (const button of [before, after, leaveWord]) {
       button.disabled = busy || !available;
-      button.hidden = !available && !busy;
+      button.hidden = !navigation || !available && !busy;
     }
     before.textContent = pendingMove?.action === 'previous' ? 'Подтвердить переход' : '← Назад';
     after.textContent = pendingMove?.action === 'next' ? 'Подтвердить переход' : 'Далее →';
@@ -156,7 +164,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
   }
 
   function move(action) {
-    if (closed || busy || !target?.equationId || (editor.getPanel && editor.getPanel() !== 'editor')) return;
+    if (closed || !navigation || busy || !target?.equationId || (editor.getPanel && editor.getPanel() !== 'editor')) return;
     const {draft, isCurrent} = capture();
     if (!isCurrent()) return;
     const dirty = !baseline || draft.revision !== baseline.revision || draft.context !== baseline.context;
@@ -173,9 +181,10 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
   }
 
   function escape(event) {
-    if (closed || busy || !target?.equationId || event.key !== 'Escape' || event.defaultPrevented ||
+    if (closed || !navigation || busy || !target?.equationId || event.key !== 'Escape' || event.defaultPrevented ||
         event.isComposing || event.altKey || event.ctrlKey || event.shiftKey || event.metaKey ||
-        editor.getPanel?.() !== 'editor' || document.querySelector('dialog[open],[aria-expanded="true"]')) return;
+        editor.getPanel?.() !== 'editor' || apply.ownerDocument.querySelector('dialog[open]') ||
+        event.target?.closest?.('[aria-expanded="true"],[role="menu"],[role="listbox"]')) return;
     event.preventDefault();
     void move('return');
   }

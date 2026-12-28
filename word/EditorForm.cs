@@ -134,6 +134,8 @@ namespace FormulaWeave.Word
         internal bool Failed { get; private set; }
         private bool started;
         private readonly OfflineSite site;
+        private readonly bool docked;
+        private bool pageLoaded, quickPending;
         private bool navigated;
         private ulong initialNavigation;
 
@@ -142,6 +144,7 @@ namespace FormulaWeave.Word
             Dock = DockStyle.Fill;
             this.active = active;
             this.fixedTarget = fixedTarget;
+            docked = expectedDocument != null;
             // Bind before the asynchronous WebView startup. Another Word
             // window may become active while its controller is starting.
             this.application = application;
@@ -154,6 +157,7 @@ namespace FormulaWeave.Word
                 UserDataFolder = WebViewRuntime.BrowserData
             };
             Controls.Add(view);
+            view.Leave += delegate { quickPending = false; };
             VisibleChanged += delegate { if (!Visible) ResetTools(); };
         }
 
@@ -172,16 +176,23 @@ namespace FormulaWeave.Word
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
-        // Only a direct request in this foreground Word frame may focus
-        // an already loaded field. Never queue a focus change for startup.
+        // Focus the control only on the explicit request. A late page
+        // load may initialise the field only if we still own that focus.
         internal void QuickEdit()
         {
-            if (!active() || IsDisposed || view.IsDisposed || !Visible) return;
-            var core = view.CoreWebView2;
-            if (core == null || !CurrentPage(core)) return;
+            if (!docked || !active() || IsDisposed || view.IsDisposed || !Visible) return;
             int hwnd = (int)((dynamic)wordWindow).Hwnd;
             if (hwnd == 0 || !active() || GetForegroundWindow() != new IntPtr(hwnd)) return;
-            if (view.Focus() && PanelFocused() && CurrentPage(core))
+            if (!view.Focus()) return;
+            quickPending = true;
+            if (pageLoaded) DeliverQuick(view.CoreWebView2);
+        }
+
+        private void DeliverQuick(CoreWebView2 core)
+        {
+            if (!quickPending) return;
+            quickPending = false;
+            if (core != null && active() && PanelFocused() && CurrentPage(core))
                 core.PostWebMessageAsJson("{\"action\":\"editor.quick\"}");
         }
 
@@ -208,6 +219,7 @@ namespace FormulaWeave.Word
 
         internal void ResetTools()
         {
+            quickPending = false;
             invalidation++;
             if (bridge == null) return;
             bridge.ResetTools();
@@ -274,7 +286,19 @@ namespace FormulaWeave.Word
                 bridge = dispatcher;
                 Text = bridge.Caption;
                 core.ProcessFailed += delegate { Fail(); };
-                core.NavigationCompleted += (s, e) => { if (e.NavigationId == initialNavigation && !e.IsSuccess) Fail(); };
+                core.NavigationCompleted += (s, e) => {
+                    if (e.NavigationId != initialNavigation) return;
+                    if (!e.IsSuccess) { Fail(); return; }
+                    if (!docked || bridge != dispatcher || IsDisposed || Disposing || Failed) return;
+                    try
+                    {
+                        if (core.Source != OfflineSite.Entry) return;
+                        pageLoaded = true;
+                        core.PostWebMessageAsJson("{\"action\":\"navigation.available\"}");
+                        DeliverQuick(core);
+                    }
+                    catch (Exception error) { HostTrace.Record("quick-ready", error); }
+                };
                 core.WebMessageReceived += Message;
                 core.Navigate(OfflineSite.Entry);
                 HostTrace.Record("navigation-started");
