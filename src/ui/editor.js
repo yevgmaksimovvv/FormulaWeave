@@ -267,7 +267,7 @@ export function createEditor(mountField=mountMathField) {
   function command(name) {
     if(session.composing) return false;
     if(name==='copy') return transfer.copy();
-    if(name==='matrix') return showMatrix({session,binding,dialogs,update,focus});
+    if(name==='matrix') return showMatrix({session,binding,dialogs,update,focus,field});
     if(name==='reorder') return showReorder({session,binding,dialogs,update,focus});
     binding.flush();
     if(!session.run(name)) return false;

@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { createSession } from '../../src/session/index.js';
+import { parseFormula } from '../../src/core/index.js';
 import assert from 'node:assert/strict';
 import { fraction, limits, row, style, symbol, text } from '../../src/core/tree.js';
 import { editMatrix, matrixList } from '../../src/session/matrix.js';
@@ -48,4 +50,20 @@ test('общий предел ячеек учитывает соседнюю м�
   assert.throws(() => edit(full,'column','after'));
   assert.deepEqual(full,before);
   assert.deepEqual(edit(full,'column','next').tree.numerator,grid([row([]),symbol('a'),symbol('b')]));
+});
+
+test('Пустая последняя строка сохраняется при применении и отмене на 4096 ячейках',()=>{
+  const input='\\begin{matrix}'+'x\\\\'.repeat(4094)+'{}\\\\y\\end{matrix}';
+  const session=createSession();
+  session.setDraft(input,'latex');
+  const moved=edit(session.current.draft.tree,'row','previous',4095,0);
+  session.setTree(moved.tree,{},true);
+  const draft=session.current.draft;
+  assert.equal(draft.format,'latex');
+  assert.ok(draft.source.endsWith('y\\\\{}\\end{matrix}'));
+  assert.deepEqual(parseFormula(draft.source,'latex').tree,moved.tree);
+  assert.ok(session.undo());
+  assert.equal(session.current.draft.source,input);
+  assert.ok(session.redo());
+  assert.equal(session.current.draft.source,draft.source);
 });

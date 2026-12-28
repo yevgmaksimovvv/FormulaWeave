@@ -292,6 +292,19 @@ async function matrixEdits(browser,browserPage) {
       document.documentElement.scrollWidth<=innerWidth+1));
   }
   await id('format').selectOption('latex');
+  await fill(latex([['1','2','3'],['4','5','6']])+'+z');
+  await open();
+  await cell(1,0).click();
+  await action('column','after').click();
+  await cursor(1,1);
+  await click('applyMatrix');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'editor');
+  await press('x');
+  assert.deepEqual(tree(await source()),tree(latex([['1','','2','3'],['4','x','5','6']])+'+z'));
+  await open();
+  await cursor(1,1);
+  await press('Escape');
+  await id('dialog').waitFor({state:'hidden'});
   const pair=latex([['x']])+'+'+latex([['a','b'],['c','d']]);
   await fill(pair);
   await open();

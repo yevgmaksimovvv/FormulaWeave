@@ -6,7 +6,7 @@ const $ = id=>document.getElementById(id);
 const coordinates = (r,c)=>'Строка '+(r+1)+', столбец '+(c+1);
 const size = rows=>rows.length+' × '+rows[0].length;
 
-export function showMatrix({session,binding,dialogs,update,focus}) {
+export function showMatrix({session,binding,dialogs,update,focus,field}) {
   const current=binding.checkpoint();
   const {draft,view}=session.current;
   const base=draft.appearance?.base ?? draft;
@@ -16,6 +16,8 @@ export function showMatrix({session,binding,dialogs,update,focus}) {
   try {
     if(!base.ready) throw Error('Сначала завершите ввод формулы.');
     matrices=matrixList(tree);
+    const cursor=field.matrixCursor?.(matrices);
+    if (cursor && matrices[cursor.index]?.rows[cursor.row]?.[cursor.column]) ({index,row,column}=cursor);
     if(!matrices.length) throw Error('В формуле нет матриц.');
   } catch(error) {
     host.textContent=error.message;
@@ -163,6 +165,9 @@ export function showMatrix({session,binding,dialogs,update,focus}) {
     $('dialog').close();
     update();
     focus();
+    if (!field.disabled && !field.matrixCursor?.(matrices,{index,row,column})) {
+      $('source').focus();
+    }
   };
   draw();
 }
