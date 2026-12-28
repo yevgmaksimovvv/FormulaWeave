@@ -226,6 +226,7 @@ namespace FormulaWeave.Word
             public int Writes { get; set; }
             public string Value { get; set; }
             public string Name { get; set; }
+            public string FullName { get { return "test/" + Name; } }
             public string Prefix { get; set; }
             public string Number { get; set; }
             public string Code { get; set; }

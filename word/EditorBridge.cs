@@ -39,6 +39,53 @@ namespace FormulaWeave.Word
         private bool busy, closed;
         private long generation, invocation;
         private bool listening;
+        // Never exported, logged or used as a persistent storage key.
+        private string fullName;
+        private bool pathKnown, addressNotice;
+
+        private bool SameLocation()
+        {
+            if (addressNotice) return false;
+            string next;
+            try { next = (string)((dynamic)document).FullName; }
+            catch (Exception) { next = null; }
+            if (closed || invocation != generation) return false;
+            if (String.IsNullOrEmpty(next)) next = null;
+            if (!pathKnown && next != null)
+            {
+                pathKnown = true;
+                fullName = next;
+                return true;
+            }
+            if (pathKnown && String.Equals(fullName, next, StringComparison.Ordinal))
+                return next != null;
+
+            // Even a transient failure to verify the path consumes all
+            // outstanding authority. A later successful probe must re-read.
+            pathKnown = true;
+            fullName = next;
+            ResetTools();
+            mark = Guid.NewGuid().ToString("N").Substring(0, 10).ToUpperInvariant();
+            editor.ChangeAddress(mark);
+            addressNotice = true;
+            Describe();
+            return false;
+        }
+
+        // Retain the notice if WebView cannot accept it yet. Delivery never
+        // replays a command. Both channels must obtain a fresh snapshot.
+        internal bool NotifyAddress(Action notify)
+        {
+            if (!addressNotice || closed || busy) return false;
+            busy = true;
+            try
+            {
+                notify();
+                addressNotice = false;
+                return true;
+            }
+            finally { busy = false; }
+        }
         private Tuple<int, int, int, int, int, bool> observed;
 
         // Only coordinates and cheap document metadata. A tick never reads
@@ -54,7 +101,7 @@ namespace FormulaWeave.Word
 
         internal void PollSelection(Action notify)
         {
-            if (!fixedTarget || !listening || closed || busy) return;
+            if (!fixedTarget || !listening || closed || busy || addressNotice) return;
             busy = true;
             invocation = ++generation;
             try
@@ -102,7 +149,8 @@ namespace FormulaWeave.Word
 
         private bool Ready()
         {
-            return !closed && busy && invocation == generation && active() && invocation == generation;
+            return !closed && busy && invocation == generation && active() && invocation == generation &&
+                (!fixedTarget || (SameLocation() && !closed && invocation == generation));
         }
 
         private bool Current()
@@ -173,6 +221,8 @@ namespace FormulaWeave.Word
         public void Dispose()
         {
             closed = true;
+            addressNotice = false;
+            fullName = null;
             ResetTools();
         }
     }

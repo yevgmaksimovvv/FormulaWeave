@@ -45,7 +45,52 @@ export function enabled() {
 export function enable(on) { localStorage.setItem(off, on ? '0' : '1'); }
 export const directoryEvent = e => e.key === null || e.key.startsWith(root);
 
-export async function probe() {
+const pageLock = page => 'fw.draft-page.' + page;
+
+// Each Word page claims a fresh UUID before it can create a marker.
+// The browser releases the lock when the owning context disappears.
+function claim(page) {
+  return new Promise((resolve, reject) => {
+    if (!validId.test(page)) throw Error('Нет идентификатора окна.');
+    navigator.locks.request(pageLock(page), {ifAvailable:true}, lock => {
+      if (!lock) throw Error('Идентификатор окна занят.');
+      resolve();
+      return new Promise(() => {});
+    }).catch(reject);
+  });
+}
+
+export function draftStore(page) {
+  const ready = page === null ? Promise.resolve() : claim(page);
+  ready.catch(() => {});
+
+  async function visible() {
+    await ready;
+    const all = keys();
+    if (page === null) return all;
+    const {held} = await navigator.locks.query();
+    const active = new Set(held.map(lock => lock.name));
+    if (!active.has(pageLock(page))) throw Error('Окно закрыто.');
+    return all.filter(k => {
+      const owner = parts(k)[4];
+      return owner === page || !active.has(pageLock(owner));
+    });
+  }
+
+  return {
+    async probe() {
+      await ready;
+      await probe();
+      return records(await visible()).length;
+    },
+    async records() { return records(await visible()); },
+    async resumeDeletes() { await resumeDeletes(await visible()); },
+    writer:kind => writer(kind, page),
+    ready,
+  };
+}
+
+async function probe() {
   if (!navigator.locks || !crypto.subtle) throw Error('Хранилище недоступно.');
   const k = 'fw.probe.' + id();
   localStorage.setItem(k, '1');
@@ -56,16 +101,17 @@ export async function probe() {
   });
 }
 
-export function records() {
+function records(visible) {
   const result = [];
-  for (const k of keys()) {
+  for (const k of visible) {
     const marker = localStorage.getItem(k);
     if (marker === '-' || marker === null) continue;
     const [, kind, time, doc] = parts(k);
     const label = names[kind] + ' · ' + new Date(+time).toLocaleString() + ' · ' + doc.slice(0, 6);
     const raw = localStorage.getItem(journal(k));
     const same = () => localStorage.getItem(k) === marker && localStorage.getItem(journal(k)) === raw;
-    result.push({ k, time:+time, label, damaged:marker !== '1', same });
+    result.push({ k, time:+time, label, damaged:marker !== '1', same,
+      read:() => read(k), erase:() => erase(k, same) });
   }
   return result.sort((a, b) => b.time - a.time);
 }
@@ -93,7 +139,7 @@ function decode(k, raw, slot) {
   return { value, pending:true };
 }
 
-export function read(k) {
+function read(k) {
   return locked(k, async (scope, win) => {
     live(k);
     const slot = await scope.draft(win);
@@ -117,7 +163,7 @@ async function finishDelete(k) {
   });
 }
 
-export async function erase(k, same) {
+async function erase(k, same) {
   parts(k);
   if (localStorage.getItem(k) === null || (same && !same())) throw stale();
   localStorage.setItem(k, '-');
@@ -125,9 +171,9 @@ export async function erase(k, same) {
   await finishDelete(k);
 }
 
-export async function resumeDeletes() {
+async function resumeDeletes(visible) {
   let failure;
-  for (const k of keys().filter(k => localStorage.getItem(k) === '-')) {
+  for (const k of visible.filter(k => localStorage.getItem(k) === '-')) {
     try {
       localStorage.removeItem(journal(k));
       await finishDelete(k);
@@ -136,9 +182,9 @@ export async function resumeDeletes() {
   if (failure) throw failure;
 }
 
-export function writer(kind) {
+function writer(kind, page) {
   if (!Object.hasOwn(names, kind)) throw new InvalidRecord();
-  const k = root + [kind, Date.now(), id(), id()].join('.');
+  const k = root + [kind, Date.now(), id(), page ?? id()].join('.');
   const key = journal(k);
   let base = null, flight = null, previous = null;
   let latest = null, running = null, started = false, stopped = false;
@@ -204,5 +250,5 @@ export function writer(kind) {
     return running ??= drain();
   }
 
-  return Object.freeze({ k, save, stop() { stopped = true; }, get removed() { return started && localStorage.getItem(k) !== '1'; }, get started() { return started; } });
+  return Object.freeze({ k, save, erase:() => erase(k), stop() { stopped = true; }, get removed() { return started && localStorage.getItem(k) !== '1'; }, get started() { return started; } });
 }

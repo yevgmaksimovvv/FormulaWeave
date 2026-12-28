@@ -313,3 +313,82 @@ await freshProfile(async profile => {
   });
 });
 console.log('Mid-edit quota failure and interrupted deletion recovered after restart OK');
+
+await freshProfile(async profile => {
+  const options = {virtual:true, init:installHost};
+  await runHost(profile, async (a, open) => {
+    const ready = panel + '[data-ready=yes]';
+    const saved = ui => ui.find(panel + ' summary').filter({hasText:'Сохранено локально'}).waitFor();
+    await a.find(ready).waitFor();
+    await a.set('x+1');
+    await saved(a);
+    const b = await open();
+    await b.find(ready).waitFor();
+    await show(b.page);
+    await b.set('y+2');
+    await saved(b);
+    await count(b.page, 1);
+    await show(a.page);
+    await count(a.page, 1);
+    await b.click('.fw-draft-delete');
+    await count(b.page, 0);
+    assert.equal(await a.source(), 'x+1');
+    await b.find(panel + ' input[type=checkbox]').uncheck();
+    await a.find(panel + ' summary').filter({hasText:'Выключено'}).waitFor();
+    await a.set('x+3');
+    await a.page.close();
+    await b.click(panel + ' summary');
+    await b.page.waitForFunction(() => !document.querySelector('.fw-recovery').open);
+    await show(b.page);
+    await count(b.page, 1);
+    await b.click('.fw-draft-open');
+    await b.find('.fw-draft-open').filter({hasText:'Заменить текущий ввод'}).click();
+    await b.page.waitForFunction(() => document.querySelector('#source').value === 'x+1');
+    assert.equal(await b.page.evaluate(() => window.testEditor.getDraft().context), null);
+  }, options);
+});
+console.log('Active Word drafts isolated, shared opt-out and manual recovery after close OK');
+
+await freshProfile(async profile => {
+  await runHost(profile, async (a, open) => {
+    const b = await open();
+    const ready = ui => ui.find('.fw-history[data-ready=yes]').waitFor();
+    const rows = ui => ui.find('.fw-history-row');
+    const archive = async ui => {
+      await ui.click('.fw-history-archive');
+      await ready(ui);
+    };
+    for (const [ui, text] of [[a,'x+1'],[b,'y+2']]) {
+      await ui.set(text);
+      await ui.click('.fw-history summary');
+      await ready(ui);
+      assert.equal(await ui.find('.fw-history-toggle').isChecked(), false);
+      await ui.find('.fw-history-toggle').check();
+      await ready(ui);
+      await ui.click('.fw-history-save');
+      await ready(ui);
+      await archive(ui);
+      assert.equal(await rows(ui).count(), 1);
+      assert.ok((await rows(ui).innerText()).includes(text));
+    }
+    await archive(a);
+    assert.equal(await rows(a).count(), 1);
+    await a.page.close();
+    await archive(b);
+    assert.equal(await rows(b).count(), 2);
+    const old = rows(b).filter({hasText:'x+1'});
+    await old.locator('.fw-history-open').click();
+    await old.locator('.fw-history-open').filter({hasText:'Заменить текущий ввод'}).click();
+    await b.page.waitForFunction(() => window.testEditor.getDraft().source === 'x+1');
+    assert.equal(await b.page.evaluate(() => window.testEditor.getDraft().context), null);
+    await b.click('.fw-history summary');
+    await ready(b);
+    await archive(b);
+    await old.locator('.fw-history-delete').click();
+    await ready(b);
+    await archive(b);
+    assert.equal(await rows(b).count(),1);
+    assert.ok((await rows(b).innerText()).includes('y+2'));
+  }, {virtual:true,init:installHost});
+});
+console.log('Active Word histories isolated, closed version restored without write authority and deleted OK');

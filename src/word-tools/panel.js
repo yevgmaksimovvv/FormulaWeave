@@ -21,7 +21,7 @@ export function installWordTools(editor, word) {
   const active = () => !closed && !panel.hidden && editor.getPanel() === panel.id && !document.hidden;
   let closed = false, shown = false, busy = '', checking = false, revision = 0, mode = 'search';
   let scan = null, file = '', uncertain = false;
-  const transport = createToolsTransport({ webview, active, onInvalidate: () => { if (shown) invalidate(false); } });
+  const transport = createToolsTransport({ webview, active, onInvalidate: moved => { if (shown || moved) invalidate(false); } });
   const tools = createWordTools(transport.request, docx);
   const handlers = { go, commit, preparing, fail };
   const search = setupSearch(view, tools, handlers);

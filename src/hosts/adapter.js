@@ -56,7 +56,9 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
   }
 
   function receive({ data }) {
-    if (invalidated?.(data)) return invalidate();
+    const reason = invalidated?.(data);
+    if (reason === 'address') address = null;
+    if (reason) return invalidate();
     const current = pending;
     if (!current || !current.sent || data?.id !== current.id) return;
     const reply = readReply(data, current);

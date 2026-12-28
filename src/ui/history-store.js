@@ -2,7 +2,13 @@ import { access, Conflict, InvalidRecord } from '../storage/database.js';
 import { detached } from '../storage/drafts.js';
 import { digest } from '../library/snapshot.js';
 
-const key = 'history:1';
+const prefix = 'history:word:1:';
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
+function historyKey(pageId) {
+  if (pageId === null) return 'history:1';
+  if (typeof pageId !== 'string' || !uuid.test(pageId)) throw new InvalidRecord();
+  return prefix + pageId;
+}
 export const limit = 10;
 const maxSource = 65536;
 const stale = () => new Conflict('История изменилась в другом окне. Обновите список.');
@@ -24,27 +30,28 @@ function entry({kind, time, value, name} = {}) {
   return {kind, time, name};
 }
 
-async function encode({revision, enabled, items}) {
+async function encode(key, {revision, enabled, items}) {
   const data = {revision, enabled, items:items.map(entry)};
   return JSON.stringify({...data, checksum:await digest({key, data})});
 }
 
 // Every change replaces exactly the snapshot that was read. A clear leaves
 // a new revision, even if the empty list looks identical to an earlier one.
-export async function readHistory() {
+export async function readHistory(pageId = null) {
+  const key = historyKey(pageId);
   const [raw] = await access([key]);
-  if (raw === undefined) return {raw, enabled:false, items:[]};
+  if (raw === undefined) return {pageId, raw, enabled:false, items:[]};
   try {
     if (raw.length > 4_000_000) throw new InvalidRecord();
     const data = JSON.parse(raw);
     if (typeof data?.revision !== 'string' || data.revision.length !== 36 ||
         typeof data.enabled !== 'boolean' || !Array.isArray(data.items) ||
         data.items.length > limit || data.items.some(item => !item)) throw new InvalidRecord();
-    if (await encode(data) !== raw) throw new InvalidRecord();
-    return {raw, enabled:data.enabled, items:data.items};
+    if (await encode(key, data) !== raw) throw new InvalidRecord();
+    return {pageId, raw, enabled:data.enabled, items:data.items};
   } catch (error) {
     if (error instanceof InvalidRecord || error instanceof SyntaxError) {
-      return {raw, damaged:true, enabled:false, items:[]};
+      return {pageId, raw, damaged:true, enabled:false, items:[]};
     }
     throw error;
   }
@@ -52,16 +59,49 @@ export async function readHistory() {
 
 export async function writeHistory(before, items, enabled = before.enabled) {
   if (before.damaged && (items.length || enabled)) throw new InvalidRecord();
-  const next = {enabled, items:items.slice(0, limit)};
-  const raw = await encode({...next, revision:crypto.randomUUID()});
+  const key = historyKey(before.pageId);
+  const next = {pageId:before.pageId, enabled, items:items.slice(0, limit)};
+  const raw = before.pageId !== null && !enabled && !next.items.length ? undefined :
+    await encode(key, {...next, revision:crypto.randomUUID()});
   await access([key], ([actual], table) => {
     if (actual !== before.raw) throw stale();
-    table.put(raw, key);
+    if (raw === undefined) table.delete(key);
+    else table.put(raw, key);
   });
   return {...next, raw};
 }
 
 export async function currentHistory(before) {
+  const key = historyKey(before.pageId);
   const [actual] = await access([key]);
   if (actual !== before.raw) throw stale();
+}
+
+
+// Each panel owns a fresh UUID for its entire life. A held lease excludes
+// its slot even from the explicit archive view. Never wait for a live panel.
+export function whileClosed(pageId, action, skip = false) {
+  if (pageId === null) throw new InvalidRecord();
+  historyKey(pageId);
+  return navigator.locks.request('fw.draft-page.' + pageId, {ifAvailable:true}, lock => {
+    if (lock) return action();
+    if (!skip) throw stale();
+  });
+}
+
+export async function closedHistory(pageId) {
+  if (pageId === null) throw new InvalidRecord();
+  historyKey(pageId);
+  let keys;
+  await access([prefix], (_, table) => {
+    keys = table.getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+  });
+  const snapshots = [];
+  for (const key of keys.result) {
+    const id = key.slice(prefix.length);
+    if (!uuid.test(id) || id === pageId) continue;
+    const snapshot = await whileClosed(id, () => readHistory(id), true);
+    if (snapshot?.items.length) snapshots.push(snapshot);
+  }
+  return snapshots.sort((a,b) => b.items[0].time - a.items[0].time);
 }

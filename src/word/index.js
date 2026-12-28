@@ -30,6 +30,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
   let queued = false;
   let writing = false;
   let uncertain = false;
+  let moved = false;
   // Only a successful import or checked write establishes a clean baseline.
   // Never identify a range by its visible formula or window label.
   let baseline = null;
@@ -42,13 +43,19 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
   function changed({ data }) {
     if (closed || data?.id != null) return;
     const automatic = data?.action === 'selection.changed' && Object.keys(data).length === 1;
-    if (!automatic && data?.action !== 'tools.invalidated') return;
+    const addressChanged = data?.action === 'address.changed' && Object.keys(data).length === 1;
+    if (!automatic && !addressChanged && data?.action !== 'tools.invalidated') return;
+    if (addressChanged) {
+      baseline = null;
+      moved = true;
+    }
     generation++;
     target = approval = null;
-    queued = automatic && !uncertain;
+    queued = automatic && !uncertain && !moved;
     render();
     if (!editor.getPanel || editor.getPanel() === 'editor') {
       if (uncertain) editor.notify('Сначала проверьте результат записи в Word и нажмите «Получить из Word».', 'warning');
+      else if (moved) editor.notify('Адрес документа изменился. Черновик оставлен. Нажмите «Получить из Word» для нового адреса.', 'warning');
       else editor.notify('');
     }
     // A pending write must complete its readback, never be resubmitted.
@@ -158,7 +165,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
         return;
       }
 
-      if (!initial) uncertain = false;
+      if (!initial) uncertain = moved = false;
       const context = 'word.' + result.revision;
       const link = { kind: result.kind, following, revision: result.revision, bindingMark: result.bindingMark, context, warnings: [] };
       const clean = baseline ? before.revision === baseline.revision && before.context === baseline.context :

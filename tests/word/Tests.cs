@@ -207,6 +207,84 @@ namespace FormulaWeave.Tests
             }
         }
 
+        private static void FixedAddresses()
+        {
+            var app = new FakeWord();
+            var doc = app.ActiveDocument;
+            var first = app.ActiveWindow;
+            var other = new FakeDocument { FullName = @"C:\B\same.docx" };
+            var second = new FakeWindow(other);
+            var third = new FakeWindow(doc);
+            var a = new object();
+            var b = new object();
+            var c = new object();
+            int seq = 0, notices = 0;
+            Action notice = () => notices++;
+            Func<EditorBridge, object, object, Dictionary<string, object>> send = (pane, owner, body) =>
+                (Dictionary<string, object>)Json.DeserializeObject(pane.Dispatch(owner, OfflineSite.Entry,
+                    OfflineSite.Entry, Json.Serialize(body)));
+            Func<object> read = () => new { version = 1, action = "selection",
+                id = "formulaweave.word." + ++seq, refresh = true };
+            Func<Dictionary<string, object>, object> write = selected => new {
+                version = 1, id = "formulaweave.word." + ++seq, action = "insert",
+                documentId = selected["documentId"], windowId = selected["windowId"],
+                token = selected["token"], omml = Fraction("x")
+            };
+            Action<FakeWindow> activate = view => {
+                app.ActiveDocument = view.Document;
+                app.ActiveWindow = view;
+                view.Document.Window = view;
+            };
+            using (var left = new EditorBridge(app, a, doc, first, () => true, fixedTarget:true))
+            using (var right = new EditorBridge(app, b, other, second, () => true, fixedTarget:true))
+            using (var twin = new EditorBridge(app, c, doc, third, () => true, fixedTarget:true))
+            {
+                activate(first);
+                var old = send(left, a, read());
+                activate(second);
+                var another = send(right, b, read());
+                Check(!Equals(old["documentId"], another["documentId"]) &&
+                    !(bool)send(left, a, read())["ok"] &&
+                    !(bool)send(right, b, write(old))["ok"], "same file name cannot redirect a command");
+
+                activate(third);
+                var sibling = send(twin, c, read());
+                Check(!Equals(sibling["windowId"], old["windowId"]) &&
+                    !(bool)send(twin, c, write(old))["ok"], "two views cannot exchange tokens");
+                sibling = send(twin, c, read());
+
+                activate(first);
+                old = send(left, a, read());
+                doc.FullName = @"C:\C\same.docx";
+                Check(!(bool)send(left, a, write(old))["ok"], "Save As before next tick");
+                Check(left.NotifyAddress(notice) && !left.NotifyAddress(notice) && notices == 1,
+                    "single address notice after command");
+                var fresh = send(left, a, read());
+                Check((bool)fresh["ok"] && !Equals(old["documentId"], fresh["documentId"]) &&
+                    !Equals(old["windowId"], fresh["windowId"]) &&
+                    !Json.Serialize(fresh).Contains("same.docx") && !left.Caption.Contains(@"C:\"),
+                    "rotate address without exporting path");
+                Check(!(bool)send(left, a, write(old))["ok"], "revoked address stays revoked");
+
+                activate(third);
+                twin.PollSelection(delegate { throw new Exception("ordinary change for Save As"); });
+                Check(twin.NotifyAddress(notice) && notices == 2 &&
+                    !(bool)send(twin, c, write(sibling))["ok"], "second view detects Save As on poll");
+                fresh = send(twin, c, read());
+                app.UndoRecord.OnStart = delegate { doc.FullName = @"C:\D\same.docx"; };
+                Check(!(bool)send(twin, c, write(fresh))["ok"] &&
+                    twin.NotifyAddress(notice) && notices == 3, "Save As during custom record");
+                app.UndoRecord.OnStart = null;
+
+                activate(second);
+                right.Dispose();
+                Check(right.Dispatch(b, OfflineSite.Entry, OfflineSite.Entry,
+                    Json.Serialize(write(another))) == null, "late command after close");
+                Check(doc.Writes == 0 && other.Writes == 0 && doc.Undos == 0 && other.Undos == 0,
+                    "no stale write or compensating undo");
+            }
+        }
+
         private static void VisibleSession()
         {
             var app = new FakeWord();
@@ -660,6 +738,7 @@ namespace FormulaWeave.Tests
                 Session();
                 VisibleSession();
                 ObserveWithoutWriting();
+                FixedAddresses();
                 Protocol();
                 VerifyHistoryBoundary();
                 VerifyWrites();

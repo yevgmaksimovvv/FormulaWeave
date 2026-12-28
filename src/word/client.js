@@ -136,7 +136,8 @@ function readWord(body, write) {
 export function createWordClient({ webview = wordWebView(), timeoutMs, onState } = {}) {
   const adapter = createDocumentAdapter({
     host: 'word', channel: webview, timeoutMs, onState, encodeWrite, decode: readWord,
-    invalidated: data => data?.action === 'tools.invalidated' && data.id == null,
+    invalidated: data => data?.action === 'address.changed' && Object.keys(data).length === 1 ? 'address' :
+      data?.action === 'tools.invalidated' && data.id == null,
     messages: {
       refresh, unavailable, unknown, invalid: 'Word вернул некорректное выделение. ' + refresh,
       busy: 'Дождитесь ответа Word.', closed: 'Подключение к Word закрыто.',

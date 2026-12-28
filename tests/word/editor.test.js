@@ -601,3 +601,36 @@ test('Возврат из библиотеки перечитывает цель
   assert.equal(view.getDraft().source,omml('b'));
   assert.ok(apply.disabled);
 });
+
+test('Сохранить как отзывает адрес и задержанный ответ без потери черновика', async t => {
+  const {webview, editor, controller, apply, read} = open();
+  t.after(() => controller.dispose());
+  webview.select('equation', {omml:omml('x'), equationId:'1'.repeat(32)});
+  await controller.ready;
+  editor.edit('q');
+  const draft = editor.getDraft();
+  const pending = read.click();
+  webview.deliver({action:'address.changed'});
+  webview.select('equation',{omml:omml('y')});
+  await pending;
+  webview.deliver({action:'selection.changed'});
+  await apply.click();
+  assert.equal(webview.sent.length,2);
+  assert.ok(apply.disabled);
+  assert.deepEqual(editor.getDraft(),draft);
+  assert.match(editor.notices.at(-1).message,/Адрес документа изменился/);
+  const next = read.click();
+  assert.equal(webview.sent.at(-1).refresh,true);
+  assert.equal(webview.sent.at(-1).documentId,undefined);
+  webview.select('equation',{omml:omml('z'),windowId:'w2',documentId:'d2'});
+  await next;
+  assert.equal(editor.getDraft().source,omml('z'));
+  editor.edit('v');
+  const write = apply.click();
+  assert.equal(webview.sent.at(-1).documentId,'d2');
+  webview.deliver({action:'address.changed'});
+  await write;
+  assert.match(editor.notices.at(-1).message,/историю отмены/);
+  assert.equal(editor.getDraft().source,'v');
+  assert.ok(apply.disabled);
+});

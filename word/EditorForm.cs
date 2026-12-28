@@ -171,6 +171,17 @@ namespace FormulaWeave.Word
 
         private long invalidation;
 
+        private bool NotifyAddress(EditorBridge dispatcher, CoreWebView2 core)
+        {
+            if (bridge != dispatcher || !CurrentPage(core)) return false;
+            bool posted = dispatcher.NotifyAddress(delegate {
+                core.PostWebMessageAsJson("{\"action\":\"address.changed\"}");
+            });
+            if (posted && bridge == dispatcher && Text != dispatcher.Caption)
+                Text = dispatcher.Caption;
+            return posted;
+        }
+
         internal void PollSelection()
         {
             var dispatcher = bridge;
@@ -181,6 +192,7 @@ namespace FormulaWeave.Word
                 if (bridge == dispatcher && CurrentPage(core))
                     core.PostWebMessageAsJson("{\"action\":\"selection.changed\"}");
             });
+            NotifyAddress(dispatcher, core);
         }
 
         internal void ResetTools()
@@ -309,6 +321,9 @@ namespace FormulaWeave.Word
                 long before = invalidation;
                 var dispatcher = bridge;
                 string result = dispatcher.Dispatch(sender, e.Source, core.Source, e.WebMessageAsJson);
+                // Suppress a reply tied to the revoked address. The notice
+                // cancels pending requests, including an uncertain write.
+                if (fixedTarget && NotifyAddress(dispatcher, core)) return;
                 if (result != null && bridge == dispatcher && before == invalidation && CurrentPage(core))
                 {
                     core.PostWebMessageAsJson(result);
