@@ -2,32 +2,39 @@ import assert from 'node:assert/strict';
 import { openDocx } from '../../src/docx/index.js';
 import { formula, p, run, sample } from './fixtures.js';
 
-function documentBytes(moved) {
+export function documentBytes(moved) {
   const title = p('<w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Расчёт</w:t></w:r>');
   const math = x => formula(run(x));
   const numbered = n => p(math(n === 1 ? 'x' : n === 13 ? 'y' : 'z') +
-    '<w:fldSimple w:instr=" SEQ Formula "><w:r><w:t>' + n + '</w:t></w:r></w:fldSimple>');
+    '<w:r><w:t>(</w:t></w:r><w:fldSimple w:instr=" SEQ Formula "><w:r><w:t>' + n +
+    '</w:t></w:r></w:fldSimple><w:r><w:t>)</w:t></w:r>');
   return sample(title + numbered(moved ? 13 : 1) +
     '<w:tbl><w:tr><w:tc>' + numbered(2) + '</w:tc></w:tr></w:tbl>' +
     title + Array.from({ length: 10 }, (_, i) => numbered(i + 3)).join('') + numbered(moved ? 1 : 13) +
-    p('<w:ins>' + math('q') + '</w:ins>') +
-    p('<w:r><w:drawing/><w:object><w:pict/></w:object></w:r>'), { related: [
+    p(formula('<m:phant><m:e>' + run('q') + '</m:e></m:phant>')) +
+    p('<w:r><w:drawing/></w:r><w:r><w:object><o:OLEObject xmlns:o="urn:schemas-microsoft-com:office:office"' +
+      ' ProgID="Equation.3"/></w:object></w:r>'), { related: [
       ['header', 'hdr', p(math('h'))],
       ['footnotes', 'footnotes', '<w:footnote w:id="7">' + p(math('f')) + '</w:footnote>'],
     ] });
 }
 
-// Word supplies only main-story formula rows and totals for other objects.
-function wordRows(bytes) {
+// native.mjs checks this projection against BatchSource on the very same document.xml.
+export function wordInventory(bytes) {
   const doc = openDocx(bytes);
-  const rows = doc.objects.filter(o => o.story === 'main' && o.kind === 'formula').map(o => ({
-    id: 'm' + o.ordinal, ordinal: o.ordinal, number: o.number, omml: o.omml, paragraph: o.paragraph,
-    section: o.section, sectionId: 's' + doc.sections.find(s => s.id === o.sectionId).paragraph,
-    table: o.table || 0, row: o.row || 0, column: o.column || 0, place: o.place,
-    readOnly: o.readOnly, slots: [], display: false,
-  }));
-  rows.push({ ...rows.at(-1), id: 'm15', ordinal: 15, paragraph: 18, omml: null, readOnly: 'Скрытый фрагмент.' });
-  return rows;
+  const main = doc.objects.filter(o => o.story === 'main');
+  const count = kind => main.filter(o => o.kind === kind).length;
+  const items = main.filter(o => o.kind === 'formula').map(o => {
+    const omitted = o.shapes.includes('phantom');
+    return {
+      id: 'm' + o.ordinal, ordinal: o.ordinal, number: o.number, omml: omitted ? null : o.omml, paragraph: o.paragraph,
+      section: o.section, sectionId: 's' + doc.sections.find(s => s.id === o.sectionId).paragraph,
+      table: o.table || 0, row: o.row || 0, column: o.column || 0, place: o.place,
+      readOnly: omitted ? 'В выбранной области есть поле, ссылка, скрытый текст или другой служебный элемент Word.' : o.readOnly,
+      slots: [], display: false,
+    };
+  });
+  return { items, fields: count('field'), pictures: count('picture'), embedded: count('ole') };
 }
 
 async function check(get, idle, load, word) {
@@ -36,7 +43,7 @@ async function check(get, idle, load, word) {
   const nav = get('nav');
   const skips = get('skips');
   const chapter = get('filters').locator('[name=sectionId]');
-  const total = word ? 14 : 16;
+  const total = word ? 13 : 16;
   async function position(n, letter) {
     assert.equal(await nav.locator('.dw-current').innerText(), n + ' из ' + total);
     assert.equal(await current.count(), 1);
@@ -57,7 +64,7 @@ async function check(get, idle, load, word) {
   assert.equal(await rows.count(), 2);
   await chapter.selectOption({ index: 2 });
   await idle();
-  assert.equal(await rows.count(), 12);
+  assert.equal(await rows.count(), word ? 11 : 12);
   assert.match(await rows.last().locator('.dw-access').innerText(), /только просмотр/i);
   await click(get('reset'));
   await load(true);
@@ -70,7 +77,7 @@ async function check(get, idle, load, word) {
   await position(13, 'x');
   if (word) {
     assert.match(await get('scope').innerText(), /основной текст.*[Кк]олонтитулы.*сноски/);
-    assert.match(await skips.locator('[data-kind=formula]').textContent(), /Скрытый фрагмент/);
+    assert.match(await skips.locator('[data-kind=formula]').textContent(), /Формула № 14.*Абзац 16.*служебный элемент/);
   } else {
     assert.match(await rows.nth(2).innerText(), /Верхний колонтитул/);
     assert.match(await rows.nth(3).innerText(), /Сноска 7/);
@@ -78,6 +85,7 @@ async function check(get, idle, load, word) {
   for (const [kind, pattern] of [['field', /13/], ['picture', /кандидат.*не подтверждена/i], ['ole', /OLE/]]) {
     const item = skips.locator('[data-kind=' + kind + ']');
     assert.match(await item.textContent(), pattern);
+    assert.match(await item.textContent(), kind === 'field' ? /· 13\./ : /· 1\./);
     if (word) assert.equal(await item.locator('button,a').count(), 0);
   }
   const extra = get(word ? 'extra' : 'advanced');
@@ -120,7 +128,7 @@ export async function checkWord(open) {
   const { ctx, p, get, nav, requests, ready } = await open(1050, 760);
   try {
     await check(get, async () => {}, async moved => {
-      await p.evaluate(rows => window.chrome.webview.setInventory(rows), wordRows(documentBytes(moved)));
+      await p.evaluate(rows => window.chrome.webview.setInventory(rows), wordInventory(documentBytes(moved)));
       await (moved ? get('refresh') : nav).click();
       await ready();
     }, true);

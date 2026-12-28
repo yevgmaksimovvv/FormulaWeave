@@ -1,12 +1,37 @@
 // Real protocol on both sides. The test executable binds a synthetic
 // document, never a Word instance. No network or clipboard is used.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { createToolsTransport } from '../../src/word-tools/transport.js';
 import { createWordTools } from '../../src/word-tools/index.js';
 import * as docx from '../../src/docx/index.js';
+
+import { xmlText } from '../docx/fixtures.js';
+import { documentBytes, wordInventory } from '../docx/navigator.mjs';
+
+// Standalone OMML may have extra namespace declarations in Word. These fixtures
+// contain only single visible letters and one omitted phantom.
+function comparable(scan) {
+  return { ...scan, items: scan.items.map(({ omml, ...row }) => ({ ...row,
+    text: omml === null ? null : docx.searchOmml(omml)[0].matched,
+  })) };
+}
+for (const moved of [false, true]) {
+  const bytes = documentBytes(moved);
+  const input = '<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">' +
+    '<pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' + xmlText(bytes) +
+    '</pkg:xmlData></pkg:part></pkg:package>';
+  const result = spawnSync(process.argv[2], ['--inventory'], { input, encoding: 'utf8', windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  const native = comparable(JSON.parse(result.stdout));
+  assert.deepEqual(native, comparable(wordInventory(bytes)));
+  assert.deepEqual([native.fields, native.pictures, native.embedded], [13, 1, 1]);
+  const first = native.items.filter(row => row.number === '1');
+  assert.deepEqual(first.map(row => [row.id, row.paragraph, row.text]), [[moved ? 'm13' : 'm1', moved ? 15 : 2, 'x']]);
+}
+console.log('OK. BatchSource и DOCX до и после перестановки абзацев.');
 
 const child = spawn(process.argv[2], ['--bridge'], { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
 const done = once(child, 'close');

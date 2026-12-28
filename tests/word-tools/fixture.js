@@ -48,13 +48,13 @@ export function simulateWord({ data, delayEditor }) {
   const send = msg => queueMicrotask(() => channel.dispatchEvent(new MessageEvent('message', { data: msg })));
   const backup = () => structuredClone({ items, refs });
   function record() { history.push(backup()); redo.length = 0; }
-  function numbered() { return items.filter(row => row.number); }
+  function numbered() { return channel.inventoryCounts ? [] : items.filter(row => row.number); }
   function inventory() {
     const selected = items.find(row => row.id === channel.cursor);
     const targets = numbered().map((row, i) => ({ target: row.id, number: row.number, expected: String(i + 1) }));
     return {
       name: channel.name, token: token = 'scan.' + ++stamp, items: structuredClone(items),
-      fields: targets.length + refs.length, pictures: channel.mixed ? 1 : 0, embedded: channel.mixed ? 1 : 0,
+      ...(channel.inventoryCounts ?? { fields: targets.length + refs.length, pictures: 0, embedded: 0 }),
       numbering: {
         selected: selected?.id ?? null,
         placement: selected == null ? null : selected.display ? 'below' : 'inline',
@@ -129,6 +129,7 @@ export function simulateWord({ data, delayEditor }) {
     }
     token = plan = null;
     if (action === 'tools.goto') {
+      if (!items.some(row => row.id === request.target && row.omml)) fail();
       channel.cursor = request.target;
       return { target: channel.cursor };
     }
@@ -177,7 +178,11 @@ export function simulateWord({ data, delayEditor }) {
         { ...items[1], id: 'm9', ordinal: 9, paragraph: 15, number: null, slots: [], omml: null, readOnly: 'Скрытый фрагмент.' });
     },
     old() { items[0].number = '9'; },
-    setInventory(rows) { items = rows; channel.mixed = true; },
+    setInventory({ items: rows, fields, pictures, embedded }) {
+      items = rows;
+      channel.inventoryCounts = { fields, pictures, embedded };
+      channel.cursor = token = plan = null;
+    },
     pages() { items = structuredClone(data.pages); },
     stress() {
       items = Array.from({ length: 14 }, (_, i) => ({
