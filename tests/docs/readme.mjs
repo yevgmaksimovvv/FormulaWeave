@@ -23,6 +23,25 @@ for (const [,image,caption,href] of links) {
 }
 console.log('README checked',links.length,'links and images');
 
+const guide = await readFile('docs/guide.md','utf8');
+const steps = [...guide.matchAll(/(!?)\[([^\]\n]+)\]\(([^)\n]+)\)/g)];
+assert.equal(steps.filter(([_,image])=>image).length,7);
+for (const [,image,caption,href] of steps) {
+  const [file,anchor] = href.split('#');
+  assert.match(file, /^(?:[a-z0-9-]+\.md|images\/[a-z0-9-]+\.png|\.\.\/tests\/docs\/guide\.mjs)?$/);
+  const bytes = await readFile('docs/'+(file||'guide.md'));
+  if (image) {
+    assert.ok(caption.length>24);
+    assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  }
+  if (anchor) {
+    const headers=[...bytes.toString().matchAll(/^#{1,6} (.+)$/gm)].map(([,h])=>
+      h.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu,'').replace(/ /g,'-'));
+    assert.ok(headers.includes(anchor),href);
+  }
+}
+console.log('Guide navigation and seven captions OK');
+
 if (process.argv.includes('--public')) {
   const revision = process.env.README_REVISION;
   assert.ok(revision === 'main' || /^[0-9a-f]{40}$/.test(revision));
