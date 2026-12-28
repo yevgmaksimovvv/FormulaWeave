@@ -93,6 +93,7 @@ namespace FormulaWeave.Word
         private object connection;
         private EditorForm editor;
         private Control dispatcher;
+        private Control attached;
 
         public void OnConnection(object application, int mode, object addIn, ref Array custom)
         {
@@ -103,6 +104,18 @@ namespace FormulaWeave.Word
                 throw new InvalidOperationException("Для подключения требуется основной поток Word.");
             var control = new Control();
             if (control.Handle == IntPtr.Zero) throw new InvalidOperationException();
+            // Shutdown мог поставить Release в очередь старого подключения.
+            if (attached != null)
+            {
+                if (attached.InvokeRequired)
+                {
+                    control.Dispose();
+                    throw new InvalidOperationException("Предыдущее подключение Word ещё активно.");
+                }
+                dispatcher = null;
+                Release(attached);
+            }
+            attached = control;
             this.application = application;
             connection = addIn;
             dispatcher = control;
@@ -111,6 +124,7 @@ namespace FormulaWeave.Word
             // executing arbitrary scripts, reading selections or writing documents.
             try { ((dynamic)addIn).Object = this; }
             catch (Exception) { connection = null; }
+            if (dispatcher == control) PrepareDocs(control);
         }
 
         public void OnDisconnection(int mode, ref Array custom) { Shutdown(); }
@@ -134,9 +148,12 @@ namespace FormulaWeave.Word
 
         private void Release(Control control)
         {
+            if (attached != control) return;
+            attached = null;
             HostTrace.Record("release");
             ribbon = null;
             EndDocs(Off);
+            startup = null;
             if (editor != null && !editor.IsDisposed) editor.Dispose();
             editor = null;
             application = null;
@@ -169,8 +186,8 @@ namespace FormulaWeave.Word
                 @"                    <toggleButton id=""FormulaWeaveDocs"" label=""Обмен с Docs""" + "\r\n" +
                 @"                      getPressed=""DocsEnabled"" onAction=""ToggleDocs"" imageMso=""Copy""" + "\r\n" +
                 @"                      screentip=""Копировать одну формулу между Word и Google Документами""" + "\r\n" +
-                @"                      supertip=""Выделите целую формулу и нажмите Ctrl+C. Перед вставкой в Docs дождитесь надписи «Скопировано для Google Docs». Для обычной работы Word выключите режим."" />" + "\r\n" +
-                @"                    <labelControl id=""FormulaWeaveDocsState"" getLabel=""DocsStatus"" />" + "\r\n" +
+                @"                      getSupertip=""DocsDiagnostics"" />" + "\r\n" +
+                @"                    <labelControl id=""FormulaWeaveDocsState"" getLabel=""DocsResult"" />" + "\r\n" +
                 @"                  </group>" + "\r\n" +
                 @"                </tab></tabs></ribbon>" + "\r\n" +
                 @"            </customUI>";

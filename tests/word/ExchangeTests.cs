@@ -131,8 +131,13 @@ namespace FormulaWeave.Tests
             Check(ribbon.Element(ui + "commands").Elements().Select(item => (string)item.Attribute("idMso"))
                 .SequenceEqual(new[] { "Copy", "Paste" }), "only Copy/Paste");
             foreach (var callback in ribbon.DescendantsAndSelf().Attributes().Where(a =>
-                new[] { "onAction", "onLoad", "getPressed", "getLabel" }.Contains(a.Name.LocalName)))
+                new[] { "onAction", "onLoad", "getPressed", "getLabel", "getSupertip" }.Contains(a.Name.LocalName)))
                 Check(typeof(IRibbonCommands).GetMethod(callback.Value) != null, "ribbon method");
+            Check(addin.DocsStatus(null) == "Обмен выключен" && addin.DocsResult(null) == "" &&
+                !addin.DocsDiagnostics(null).Contains("Готов к Ctrl"), "disabled status and diagnostics");
+            Check((string)ribbon.Descendants(ui + "toggleButton").Single().Attribute("getSupertip") == "DocsDiagnostics" &&
+                (string)ribbon.Descendants(ui + "labelControl").Single().Attribute("getLabel") == "DocsResult",
+                "startup diagnostics separate from operation results");
             bool cancel = true;
             addin.DocsCopy(null, ref cancel);
             Check(!cancel && !addin.DocsEnabled(null), "default Copy");
