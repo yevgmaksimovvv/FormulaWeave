@@ -131,7 +131,7 @@ namespace FormulaWeave.Word
         private bool navigated;
         private ulong initialNavigation;
 
-        internal EditorSurface(object application, object window, Func<bool> active, bool fixedTarget)
+        internal EditorSurface(object application, object window, Func<bool> active, bool fixedTarget, object expectedDocument = null)
         {
             Dock = DockStyle.Fill;
             this.active = active;
@@ -140,7 +140,7 @@ namespace FormulaWeave.Word
             // window may become active while its controller is starting.
             this.application = application;
             wordWindow = window;
-            document = ((dynamic)window).Document;
+            document = expectedDocument ?? (object)((dynamic)window).Document;
             site = new OfflineSite(Path.Combine(WebViewRuntime.PrepareLoader(), "web"));
             view = new WebView2 { Dock = DockStyle.Fill };
             view.CreationProperties = new CoreWebView2CreationProperties
@@ -151,10 +151,10 @@ namespace FormulaWeave.Word
             VisibleChanged += delegate { if (!Visible) ResetTools(); };
         }
 
-        internal bool Matches(object app, object window)
+        internal bool Matches(object app, object window, object expectedDocument)
         {
             return Object.ReferenceEquals(application, app) && Object.ReferenceEquals(wordWindow, window) &&
-                Object.ReferenceEquals(document, (object)((dynamic)window).Document);
+                Object.ReferenceEquals(document, expectedDocument);
         }
 
         private bool CurrentPage(CoreWebView2 core)

@@ -279,7 +279,7 @@ namespace FormulaWeave.Word
                         ((dynamic)task).Visible = true;
                         if (!Current()) { surface.InvalidateTarget(); return; }
                         visible = active = true;
-                        surface.Start(app, view, Eligible);
+                        surface.Start(app, view, doc, Eligible);
                         return;
                     }
                     catch (Exception error)

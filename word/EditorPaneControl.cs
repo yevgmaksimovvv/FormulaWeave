@@ -18,25 +18,32 @@ namespace FormulaWeave.Word
             AutoScaleMode = AutoScaleMode.Dpi;
         }
 
-        internal void Start(object application, object window, Func<bool> active)
+        internal void Start(object application, object window, object document, Func<bool> active)
         {
-            if (IsDisposed || Disposing || changing || active == null)
+            if (IsDisposed || Disposing || changing || active == null || document == null)
                 throw new InvalidOperationException();
+            // The route has already verified the document. No COM calls
+            // during reuse, and no teardown of a healthy draft on a mismatch.
+            var old = surface;
+            if (old != null && !old.IsDisposed && !old.Failed)
+            {
+                if (!old.Matches(application, window, document))
+                {
+                    current = null;
+                    old.ResetTools();
+                    throw new InvalidOperationException();
+                }
+                current = active;
+                return;
+            }
             changing = true;
             try
             {
-                var old = surface;
-                if (old != null && !old.IsDisposed && !old.Failed && old.Matches(application, window)
-                    && old == surface)
-                {
-                    current = active;
-                    return;
-                }
                 Revoke();
                 if (IsDisposed || Disposing) throw new ObjectDisposedException("EditorPaneControl");
                 EditorSurface next = null;
                 next = new EditorSurface(application, window,
-                    () => surface == next && current != null && current(), true);
+                    () => surface == next && current != null && current(), true, document);
                 if (IsDisposed || Disposing)
                 {
                     next.Dispose();
