@@ -126,7 +126,22 @@ async function pairMember(browser,build,profile,round) {
       assert.equal(data.count,profile==='large'?'Мои формулы · 200':'');
       assert.deepEqual(faults,[]);
       attempt.loaded=data.fontAtKey==='loaded';
-      attempt.ms={focus:data.ready,key:data.key,queue:data.queue,visible:data.visible,
+      const activation=await page.evaluate(async () => {
+        const nav=document.querySelector('[aria-controls="library"]');
+        const items=document.querySelectorAll('.fw-item').length;
+        const dormant=document.querySelectorAll('.fw-item .fw-preview').length;
+        const start=performance.now();
+        nav.click();
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const result={items,dormant,shown:document.querySelectorAll('.fw-item .fw-preview').length,
+          firstOpen:performance.now()-start};
+        document.querySelector('[aria-controls="editorPanel"]').click();
+        return result;
+      });
+      assert.equal(activation.items,profile==='large'?12:0);
+      assert.equal(activation.shown,activation.items);
+      if(build==='after') assert.equal(activation.dormant,0);
+      attempt.ms={firstOpen:activation.firstOpen,focus:data.ready,key:data.key,queue:data.queue,visible:data.visible,
         afterKey:data.visible-data.key,library:data.library,fontStart:data.fontStart ?? (request-data.origin)};
       assert.ok(Object.values(attempt.ms).every(Number.isFinite), JSON.stringify(attempt));
     }

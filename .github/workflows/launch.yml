@@ -6,6 +6,7 @@ on:
       - '.github/workflows/launch.yml'
       - 'bench/launch.mjs'
       - 'src/start.js'
+      - 'src/library/index.js'
   push:
     branches: [main]
     paths: *inputs

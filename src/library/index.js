@@ -79,6 +79,17 @@ export function installLibrary(editor) {
   // preview cache. Never retain all 200 parsed drafts or their source data.
   const firstPage = new WeakMap();
   const insertItems = new WeakMap();
+  // Loading and validating the snapshot never depends on panel visibility.
+  // Build the hidden first page's MathML only when the reader opens it.
+  let pendingPreviews = [];
+  editor.onPanelChange(id => {
+    if (id !== 'library' || !pendingPreviews.length) return;
+    const pending = pendingPreviews;
+    pendingPreviews = [];
+    for (const { marker, item } of pending) {
+      if (ui.list.contains(marker)) marker.replaceWith(preview(firstPage.get(item) ?? format.read(item).draft.tree));
+    }
+  });
   const store = createStore((item, index) => {
     const {draft} = format.read(item);
     if (index < pageSize) firstPage.set(item, draft.tree);
@@ -151,6 +162,7 @@ export function installLibrary(editor) {
           note('Введите формулу в редакторе, нажмите «В библиотеку» и дайте ей название.'), open);
       }
     }
+    const pending = [];
     const rows = found.slice(page * pageSize, (page + 1) * pageSize).map(item => {
       const row = element('li', 'fw-item');
       const name = element('h2', '', item.name);
@@ -167,9 +179,12 @@ export function installLibrary(editor) {
       more.setAttribute('aria-haspopup', 'dialog');
       more.onclick = () => actions(item);
       more.disabled = locked;
-      row.append(name, preview(firstPage.get(item) ?? format.read(item).draft.tree), insert, more);
+      const marker = panel.hidden ? document.createComment('preview') : null;
+      if (marker) pending.push({ marker, item });
+      row.append(name, marker ?? preview(firstPage.get(item) ?? format.read(item).draft.tree), insert, more);
       return row;
     });
+    pendingPreviews = pending;
     ui.list.replaceChildren(...rows);
     if (replacingFocus && !panel.hidden && !dialog.open && document.activeElement === document.body) {
       nextFocus.focus();
