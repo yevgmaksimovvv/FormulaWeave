@@ -1,6 +1,7 @@
 // Run only on an ephemeral GitHub-hosted Linux VM under a fresh Xvfb display.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {resolve,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
@@ -45,6 +46,19 @@ try {
   assert.equal(first,'\\frac{x}{y2}');
   const log=()=>readFile(env.FW_READER_LOG,'utf8').catch(()=>'');
   await page.bringToFront();
+  // CDP input alone does not establish a window's active status for AT-SPI.
+  // Limit X11 actions to this exact title on the isolated Xvfb server.
+  assert.match(env.DISPLAY,/^:\d+(?:\.0)?$/);
+  const x = (...args)=>execFileSync('xdotool',args,{encoding:'utf8',timeout:8000}).trim();
+  const owned=x('search','--onlyvisible','--name','FormulaWeave').split('\n');
+  assert.equal(owned.length,1);
+  assert.match(owned[0],/^\d+$/);
+  const activate=async()=>{
+    x('windowactivate','--sync',owned[0]);
+    assert.equal(x('getactivewindow'),owned[0]);
+    await page.waitForFunction(()=>document.hasFocus() && document.visibilityState==='visible');
+  };
+  await activate();
   await pause(5000);
   const offset=(await log()).length;
   console.log('Orca startup trace size',offset);
@@ -95,16 +109,19 @@ try {
   await keys('Shift+ArrowLeft','8');
   assert.equal(await formula(),'\\frac{x}{y8}');
   console.log('Orca structure speech order, keyboard focus, replacement, undo, redo and second edit OK');
+  let automatic=0;
   for (let attempt=0;attempt<3;attempt++) {
     // Each attempt begins after the previous live message has cleared.
     await page.waitForFunction(()=>!document.querySelector('#editorAlert').textContent);
     await pause(2300);
-    await keys('Alt+2');
+    await activate();
+    x('key','--delay','80','alt+2');
     if(attempt!==0) await pause(500);
-    await keys('Alt+1');
+    x('key','--delay','80','alt+1');
     if(attempt!==0) await pause(850);
     const beforeWarning=(await log()).length;
-    await keys(...(attempt===0 ? ['Backspace','Backspace'] : ['Backspace']));
+    assert.equal(x('getactivewindow'),owned[0]);
+    x('key','--delay','80',...(attempt===0 ? ['BackSpace','BackSpace'] : ['BackSpace']));
     const warning=page.locator('#warning[role=alert]');
     await warning.filter({hasText:'Заполните знаменатель дроби'}).waitFor({timeout:5000});
     assert.ok(await page.locator('#copy').isDisabled());
@@ -128,18 +145,38 @@ try {
           (line.match(/ - ([A-Z ]{2,24}):/)?.[1]??'event');
         return [type,...(line.match(vocabulary)??[])];
       }).filter(parts=>parts.length>1));
+      console.log('Reader live event decisions',excerpt.filter(l=>/live region|liveregion|alert:|redundant|interrupt|queue.*message/i.test(l))
+        .slice(-32).map(l=>l.replace(/^.*? - /,'').replace(/[^a-zA-Z _():-].*$/,'').slice(0,104)));
       console.log('Alert event counts',excerpt.filter(l=>/Заполните/i.test(l)).length,
         excerpt.filter(l=>/SPEECH DISPATCHER: Speaking/i.test(l)).length,
         await page.locator('#editorAlert').textContent());
     }
-    assert.ok(announced,'Orca did not dispatch the missing denominator warning on attempt '+(attempt+1));
+    if (announced) automatic++;
+    console.log('Automatic alert after input switch',attempt+1,announced);
+    const requested=(await log()).length;
+    await keys('Alt+4');
+    await page.locator('#structureDescription').waitFor();
+    assert.match(await page.locator('#structureDescription').textContent(),/Заполните знаменатель дроби/iu);
+    let readOnRequest=false;
+    for(let i=0;i<30;i++) {
+      const speech=(await log()).slice(requested).split('\n')
+        .map(line=>line.match(/SPEECH DISPATCHER: Speaking '(.*)' as (?:string|ssml)/i)?.[1])
+        .filter(Boolean).map(s=>s.replace(/<[^>]*>/g,' ')).join(' ');
+      if (/Заполните\s+знаменатель\s+дроби/iu.test(speech)) { readOnRequest=true; break; }
+      await pause(500);
+    }
+    assert.ok(readOnRequest,'Orca missed the explicit error description');
+    await keys('Escape');
+    await page.locator('#dialog').waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'editor');
     const digit=String(4+attempt);
     await keys(digit);
     assert.equal(await formula(),'\\frac{x}{'+digit+'}');
     assert.ok(await warning.isHidden());
     assert.equal(await page.evaluate(()=>document.activeElement.id),'editor');
-    console.log('Orca dispatched the missing denominator warning after switching input mode OK',attempt+1);
+    console.log('Orca read the missing denominator warning on request OK',attempt+1);
   }
+  assert.equal(automatic,3,'Automatic speech dispatch count');
   assert.deepEqual(errors,[]);
   assert.ok(relevant.length,'No Orca option in the virtual accessibility session');
   assert.ok(spoken.length,'Orca did not report presenting the selected option');
