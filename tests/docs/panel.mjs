@@ -97,6 +97,15 @@ try {
   assert.equal(await el('preview').locator('mfrac').count(),1);
   assert.match(await el('preview').locator('mfrac').textContent(),/α/);
   assert.equal(await source.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),'b');
+  await source.fill('$x$');
+  await source.evaluate(e=>e.setSelectionRange(1,2));
+  await click('fraction');
+  assert.equal(await source.inputValue(), '$\\frac{x}{b}$');
+  assert.equal(await el('preview').locator('mfrac').count(),1);
+  await source.selectText();
+  await click('fraction');
+  assert.equal(await source.inputValue(), '$\\frac{x}{b}$');
+  assert.match(await el('warning').innerText(),/разделител/);
   await source.fill('');
   await page.keyboard.type('x/y');
   await el('preview').locator('mfrac').waitFor({state:'attached'});

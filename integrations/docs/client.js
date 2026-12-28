@@ -61,7 +61,13 @@ byId('fraction').onclick = () => {
   // A slash is a literal operator in LaTeX. Use the fraction command for
   // a new formula and for selections that contain LaTeX commands. Keep a
   // surrounding linear expression in its current dialect.
-  const latex = !source.value.trim() || source.value.includes('\\');
+  const { draft } = session.current;
+  if (['mathml', 'omml'].includes(draft.format) || /\$|\\[()[\]]/.test(selected)) {
+    warning.textContent = 'Для шаблона выделите математическую запись без внешних разделителей и XML.';
+    return;
+  }
+  const latex = !source.value.trim() || draft.format === 'latex' ||
+    (!draft.ready && /^[$\\]/.test(source.value.trim()));
   const template = latex ? '\\frac{' + (selected || 'a') + '}{b}' : '(' + (selected || 'a') + ')/(b)';
   if (source.value.length - (end - start) + template.length > source.maxLength) {
     warning.textContent = 'Для шаблона не хватает места. Сократите запись.';
