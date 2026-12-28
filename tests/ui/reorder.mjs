@@ -5,7 +5,7 @@ const tree=(text,format='latex')=>parseFormula(text,format).tree;
 
 export async function reorder(browser,browserPage) {
   for(const mouse of [false,true]) {
-    const {id,fill,press,click,value,source,setTarget,writes,paste,shot,finish}=
+    const {page,id,fill,press,click,value,source,setTarget,writes,paste,shot,finish}=
       await browserPage(browser,1280,950,1,false,null,mouse?'move-mouse':'move-keys');
     const pick=(path,n)=>id('reorder').locator('[data-from="'+path+'"][data-term="'+n+'"]');
     const apply=id('applyReorder');
@@ -58,7 +58,27 @@ export async function reorder(browser,browserPage) {
       await from.dragTo(pick('numerator',0));
       assert.equal(await from.getAttribute('aria-pressed'),'false');
       assert.ok(await apply.isDisabled());
-      await from.dragTo(to);
+      // Wait until Chromium leaves the cancelled drag and both endpoints
+      // are visible before starting a new gesture.
+      await page.waitForFunction(()=>window.moves.at(-1)?.[0]==='dragend');
+      await to.scrollIntoViewIfNeeded();
+      await from.scrollIntoViewIfNeeded();
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      async function centre(node) {
+        return node.evaluate(el=>{
+          const rect=el.getBoundingClientRect();
+          const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+          return {x,y,visible:document.elementFromPoint(x,y)===el};
+        });
+      }
+      const start=await centre(from),end=await centre(to);
+      assert.ok(start.visible && end.visible,JSON.stringify([start,end]));
+      await page.mouse.move(start.x,start.y,{steps:5});
+      await page.mouse.down();
+      await page.mouse.move(start.x+8,start.y,{steps:3});
+      await page.mouse.move(end.x,end.y,{steps:15});
+      await page.mouse.move(end.x+1,end.y);
+      await page.mouse.up();
       assert.ok(await to.evaluate(el=>el.hasAttribute('data-point')),
         await id('reorder').evaluate(el=>JSON.stringify([window.moves.slice(-16),el.querySelector('#reorderMessage').textContent])));
     } else {
