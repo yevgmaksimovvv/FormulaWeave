@@ -333,7 +333,11 @@ namespace FormulaWeave.Word
             write(delegate {
                 object current = equation.Check(document);
                 character = CheckedCharacter(CurrentSpan(current));
-            }, () => ((dynamic)character).Text = text);
+            }, () => ((dynamic)character).Text = text, delegate {
+                // Check the resolved character again without a second OMath
+                // traversal after the final ownership check.
+                character = CheckedCharacter(range);
+            });
             // A Word Range can collapse after a setter. Resolve the same
             // structural path again, including its newly displayed width.
             dynamic changed = CurrentSpan((object)((dynamic)document).OMaths[slot.Ordinal]);

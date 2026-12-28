@@ -8,6 +8,64 @@ namespace FormulaWeave.Word
     {
         private static void TestContext()
         {
+            foreach (bool duringActive in new[] { false, true })
+            {
+                var app = new SimApp();
+                var doc = app.ActiveDocument;
+                var client = new Client(app);
+                var plan = Prepare(client);
+                bool reset = false;
+                Action cancel = delegate {
+                    client.OnActive = null;
+                    reset = true;
+                    client.Tools.Reset();
+                };
+                doc.Record.OnNameRead = delegate {
+                    // Invalidation immediately precedes the final ownership check.
+                    if (client.Invalidated == 0) return;
+                    doc.Record.OnNameRead = null;
+                    if (duringActive) client.OnActive = cancel;
+                    else cancel();
+                };
+                client.Post("apply", new { plan = plan }, false);
+                Assert(reset && doc.Writes == 0 && doc.Undos == 0 && doc.Record.Ends == 1,
+                    "Сброс перед пакетной записью при проверке " +
+                    (duringActive ? "активности панели." : "имени группы отмены."));
+            }
+
+            foreach (int interrupt in new[] { 1, 2 })
+            {
+                var app = new SimApp();
+                var doc = app.ActiveDocument;
+                var client = new Client(app);
+                var plan = Prepare(client);
+                int nameChecks = 0;
+                doc.Record.OnNameRead = delegate {
+                    if (client.Invalidated == 0 || ++nameChecks != interrupt) return;
+                    doc.Record.OnNameRead = null;
+                    doc.Value = "U";
+                };
+                client.Post("apply", new { plan = plan }, false);
+                Assert(doc.Value == "U" && doc.Writes == 0 && doc.Undos == 0 && doc.Record.Ends == 1,
+                    "Смена буквы во время проверки имени группы.");
+            }
+
+            {
+                var app = new SimApp();
+                var doc = app.ActiveDocument;
+                var client = new Client(app);
+                var plan = Prepare(client);
+                bool replaced = false;
+                doc.OnStructure = delegate {
+                    if (client.Invalidated == 0) return;
+                    replaced = true;
+                    doc.Record.CustomRecordName = "FormulaWeave — другая группа";
+                };
+                client.Post("apply", new { plan = plan }, false);
+                Assert(replaced && doc.Writes == 0 && doc.Undos == 0 && doc.Record.Ends == 0,
+                    "Потеря группы при обходе структуры перед пакетной записью.");
+            }
+
             foreach (int failure in new[] { 0, 3 })
             {
                 var app = new SimApp();

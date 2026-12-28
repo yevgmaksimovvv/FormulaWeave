@@ -174,6 +174,46 @@ namespace FormulaWeave.Tests
                 };
                 var selection = send(read(false));
                 Check((string)selection["kind"] == "caret", "visible startup");
+                int nameReads = 0;
+                app.UndoRecord.OnNameRead = delegate {
+                    // Execute checks ownership first, BeforeWrite checks it again.
+                    if (++nameReads == 2) panel.ResetTools();
+                };
+                Check(!(bool)send(write(selection))["ok"] && nameReads >= 2 &&
+                    first.Writes == 0 && first.Undos == 0 && app.UndoRecord.Ends == 1,
+                    "editor reset during the final CustomRecordName read");
+                app.UndoRecord.OnNameRead = null;
+                selection = send(read(true));
+                int beforeMove = app.ActiveWindow.Selection.Range.Start;
+                nameReads = 0;
+                app.UndoRecord.OnNameRead = delegate {
+                    if (++nameReads == 2) first.Range(beforeMove == 4 ? 3 : 4, beforeMove == 4 ? 3 : 4).Select();
+                };
+                Check(!(bool)send(write(selection))["ok"] && nameReads >= 2 &&
+                    first.Writes == 0 && first.Undos == 0 && app.UndoRecord.Ends == 2,
+                    "move within the same document while reading final CustomRecordName");
+                app.UndoRecord.OnNameRead = null;
+                foreach (int interrupt in new[] { 2, 3 })
+                {
+                    first.Range(0, 4).Select();
+                    selection = send(read(true));
+                    nameReads = 0;
+                    app.UndoRecord.OnNameRead = delegate {
+                        if (++nameReads == interrupt) first.Text = "Lead | Tail\r";
+                    };
+                    var replace = new {
+                        version = 1, id = "formulaweave.word." + ++n, action = "replace", replaceText = true,
+                        windowId = selection["windowId"], documentId = selection["documentId"],
+                        token = selection["token"], omml = Fraction("x")
+                    };
+                    Check(!(bool)send(replace)["ok"] && nameReads >= interrupt &&
+                        first.Text == "Lead | Tail\r" && first.Writes == 0 && first.Undos == 0,
+                        "same-length replacement during final CustomRecordName");
+                    app.UndoRecord.OnNameRead = null;
+                    first.Text = "Head | Tail\r";
+                }
+                first.Range(beforeMove, beforeMove).Select();
+                selection = send(read(true));
                 Check((bool)send(write(selection))["ok"] && first.Writes == 1, "active insertion");
                 selection = send(read(true));
                 Check((string)selection["kind"] == "equation", "explicit active read");

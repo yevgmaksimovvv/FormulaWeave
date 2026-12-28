@@ -54,14 +54,19 @@ namespace FormulaWeave.Word
             Consume();
         }
 
+        private bool CurrentInvocation()
+        {
+            return invocation == generation && active() && invocation == generation;
+        }
+
         private void CheckWindow()
         {
             dynamic app = application;
-            BatchRules.Require(invocation == generation && active() && (int)app.Documents.Count > 0 &&
+            BatchRules.Require(CurrentInvocation() && (int)app.Documents.Count > 0 &&
                 Object.ReferenceEquals((object)app.ActiveWindow, window) &&
                 Object.ReferenceEquals((object)app.ActiveDocument, document) &&
                 Object.ReferenceEquals((object)((dynamic)window).Document, document) &&
-                invocation == generation && active(), BatchRules.WrongWindow);
+                CurrentInvocation(), BatchRules.WrongWindow);
         }
 
         private string ReadXml(object range)
@@ -112,19 +117,30 @@ namespace FormulaWeave.Word
                 CheckWindow();
                 BatchState.Writable(document, window);
                 group.RequireOwned();
-                BatchRules.Require(invocation == generation && active(), BatchRules.Stale);
+                BatchRules.Require(CurrentInvocation(), BatchRules.Stale);
             };
-            BatchWrite write = delegate(Action validate, Action change) {
+            BatchWrite write = delegate(Action validate, Action change, Action finalCheck) {
                 current();
                 if (!group.Attempted)
                 {
                     proof.Check();
                     current();
                 }
-                validate();
-                current();
                 if (!group.Attempted) invalidateEditor();
-                group.BeforeWrite();
+                Func<bool> fresh = delegate {
+                    if (!CurrentInvocation()) return false;
+                    CheckWindow();
+                    BatchState.Writable(document, window);
+                    validate();
+                    return CurrentInvocation();
+                };
+                group.BeforeWrite(fresh, delegate {
+                    if (!CurrentInvocation()) return false;
+                    CheckWindow();
+                    BatchState.Writable(document, window);
+                    if (finalCheck != null) finalCheck();
+                    return CurrentInvocation();
+                });
                 change();
                 current();
             };
@@ -337,7 +353,7 @@ namespace FormulaWeave.Word
                 if (action == "tools.scan" && request.ContainsKey("refresh"))
                 {
                     BatchRules.Require(request.Count == 3 && Object.Equals(request["refresh"], true), BatchRules.Invalid);
-                    BatchRules.Require(active() && rebind != null, BatchRules.WrongWindow);
+                    BatchRules.Require(CurrentInvocation() && rebind != null, BatchRules.WrongWindow);
                     var current = rebind();
                     request.Remove("refresh");
                     if (!Object.ReferenceEquals(current, this))
