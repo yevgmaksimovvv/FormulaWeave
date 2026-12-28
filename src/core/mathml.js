@@ -329,8 +329,10 @@ export function writeMathML(tree, warn) {
         return line(bound(node.left) + write(node.body) + bound(node.right));
       }
       case 'matrix': {
-        if (node.layout === 'equations') warn('Строки выравнивания представлены таблицей MathML.');
-        return tag('mtable', node.rows.map(r => tag('mtr', r.map(c => tag('mtd', write(c))).join(''))).join(''));
+        if (node.aligned) warn('В MathML блок преобразований станет таблицей. При возврате точки выравнивания не сохранятся.');
+        else if (node.layout === 'equations') warn('Строки выравнивания представлены таблицей MathML.');
+        return tag('mtable', node.rows.map(r => tag('mtr', r.map(c => tag('mtd', write(c))).join(''))).join(''),
+          node.aligned ? ' columnalign="right left" columnspacing="0em"' : '');
       }
       case 'accent': {
         const over = node.position === 'over';

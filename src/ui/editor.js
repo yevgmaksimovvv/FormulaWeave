@@ -13,7 +13,9 @@ import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachLatexAssist } from './latex-assist.js';
 import { attachWorkspace } from './workspace.js';
+import { attachTransformations } from './transformations.js';
 import { attachControls } from './controls.js';
+import { showUnit } from './units.js';
 
 const $ = id=>document.getElementById(id);
 function text(node,value) { if(node.textContent!==value) node.textContent=value; }
@@ -130,26 +132,30 @@ export function createEditor(mountField=mountMathField) {
 
   // Keep the live region mounted. Showing a previously hidden alert and
   // changing its text in one render can lose the announcement in AT-SPI.
-  const alertText=document.createElement('span');
+  const alertText=document.createElement('div');
   alertText.id='editorAlert';
   alertText.className='sr-only';
   alertText.setAttribute('role','alert');
   alertText.setAttribute('aria-atomic','true');
   alertText.setAttribute('aria-live','assertive');
   alertText.setAttribute('aria-relevant','additions text');
-  $('warning').after(alertText);
+  $('editorPanel').prepend(alertText);
   let alertTimer, pendingAlert='';
   function deliverWarning() {
     clearTimeout(alertTimer);
+    if(shell.getPanel()!=='editor') {
+      alertText.textContent='';
+      return;
+    }
     if(!pendingAlert || alertText.textContent===pendingAlert) return;
     alertTimer=setTimeout(()=>{
       if(shell.getPanel()==='editor' && !document.querySelector('dialog[open]') &&
           !$('warning').hidden && $('warning').textContent===pendingAlert) {
-        const content=document.createElement('span');
-        content.textContent=pendingAlert;
-        alertText.replaceChildren(content);
+        const live=document.createElement('span');
+        live.textContent=pendingAlert;
+        alertText.replaceChildren(live);
       }
-    },350);
+    },650);
   }
   function announceWarning(message) {
     if(message===pendingAlert) return;
@@ -273,7 +279,7 @@ export function createEditor(mountField=mountMathField) {
     hintState=nextHint;
     description=kind==='invalid'?error:describe(tree);
     // The focused shadow textbox cannot reference the outer warning by ID.
-    field.describe(description, !ready && role==='alert' && !description.includes(warning) ? warning : '');
+    field.describe(description, !ready && role==='alert' ? warning : '');
     workspace.refresh();
     resize();
     if(warning && (!hintOnly || boundaries) && revealWarning) requestAnimationFrame(showWarning);
@@ -316,7 +322,14 @@ export function createEditor(mountField=mountMathField) {
   }
   const undo=()=>command('undo'), redo=()=>command('redo');
   const assist=attachLatexAssist(source,format,commitSource,shell.notify);
-  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description,assist.settings,()=>command('reorder'),{available:()=>session.current.draft.matrices?.length,open:()=>command('matrix')});
+  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>{
+    const error=$('warning');
+    if (!error.hidden && error.getAttribute('role')==='alert' && !description.includes(error.textContent)) {
+      return error.textContent+' '+description;
+    }
+    return description;
+  },assist.settings,()=>command('reorder'),{available:()=>session.current.draft.matrices?.length,open:()=>command('matrix')});
+  attachTransformations({session,checkpoint:binding.checkpoint,open:dialogs.open,update,source});
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,
     checkpoint:binding.checkpoint,load:(item,auto,view)=>{session.load(item,view,auto,view);update();focus();},
@@ -371,6 +384,9 @@ export function createEditor(mountField=mountMathField) {
     });
   };
   attachControls({field,source,workspace,assist,focus,focusTabs,command,notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
+  $('unit').onclick=()=>{
+    if(!session.composing) showUnit({session,binding,source,dialogs,update});
+  };
   source.addEventListener('focus',showWarning);
   element.addEventListener('focus',()=>requestAnimationFrame(showWarning));
   // A native dialog can return focus to the textarea but collapse its range

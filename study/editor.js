@@ -67,6 +67,10 @@ function comparison() {
 
 function formulaWeave() {
   const { getDraft, focus, onChange } = createEditor();
+  // Keep the fixed study task free of unit templates.
+  document.getElementById('unit').hidden = true;
+  // Keep the fixed study task free of worked transformation examples.
+  document.getElementById('transformations').hidden = true;
   // Normal editor examples would teach a solution before the first attempt.
   const input = document.getElementById('source');
   const hideExample = () => input.removeAttribute('placeholder');

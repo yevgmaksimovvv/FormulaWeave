@@ -48,13 +48,23 @@ function peakRss(pid) {
   if (process.platform === 'win32') {
     return Number(execFileSync('powershell.exe', ['-NoProfile','-NonInteractive','-Command',
       '(Get-Process -Id ' + pid + ' -ErrorAction Stop).PeakWorkingSet64'],
-    { encoding:'utf8', windowsHide:true, timeout:10000 }));
+    { encoding:'utf8', windowsHide:true, stdio:['ignore','pipe','ignore'], timeout:30000 }));
   }
   if (process.platform === 'linux') {
     const status = readFileSync('/proc/' + pid + '/status', 'utf8');
     return Number(status.match(/^VmHWM:\s+(\d+) kB$/m)?.[1]) * 1024;
   }
   throw Error('Renderer peak RSS requires Windows or Linux');
+}
+
+// Preserve the failure even if the operating system counter is slow. Never
+// print command output, the environment or an untrusted error message.
+export function failureCode(step, error) {
+  const timeout = error.name === 'TimeoutError' || error.code === 'ETIMEDOUT';
+  const suffix = step === 'memory-counter' && !timeout &&
+    ['ENOENT', 'EACCES', 'EPERM', 'ESRCH', 'EAGAIN'].includes(error.code) ? error.code :
+    step === 'memory-counter' && !timeout && Number.isInteger(error.status) ? 'exit-' + error.status : '';
+  return step + ':' + (timeout ? 'timeout' : suffix || 'failed');
 }
 
 export async function trial(sample, buffer, entry = new URL('../dist/index.html', import.meta.url), indexProbe = false) {
@@ -153,9 +163,11 @@ export async function trial(sample, buffer, entry = new URL('../dist/index.html'
     assert.ok(ticks > 0);
     result.ticks = ticks;
     metrics.longestGapMs = longest;
-    step = 'memory';
+    step = 'memory-renderer';
     assert.equal(await renderer(session), pid);
+    step = 'memory-counter';
     metrics.peakRendererBytes = peakRss(pid);
+    step = 'memory-value';
     assert.ok(Number.isSafeInteger(metrics.peakRendererBytes) && metrics.peakRendererBytes > 0);
     step = 'integrity';
     result.mode = await page.locator('#docx').getAttribute('data-processor');
@@ -164,7 +176,7 @@ export async function trial(sample, buffer, entry = new URL('../dist/index.html'
     assert.equal(await dw('alert').textContent(), '');
     result.documentSha256 = verifyCopy(sample, Buffer.concat(bytes));
   } catch (error) {
-    errors.push(step + (error.name === 'TimeoutError' ? ':timeout' : ':failed'));
+    errors.push(failureCode(step, error));
   } finally {
     if (browser) await browser.close().catch(() => errors.push('close'));
   }
