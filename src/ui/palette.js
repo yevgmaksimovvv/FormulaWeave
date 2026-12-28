@@ -28,6 +28,114 @@ const functions = [
 ].map(([label, fn]) => [label, fn, `\\${fn}\\left(#0\\right)`]);
 const items = { templates, symbols, functions };
 
+// Command spelling and glyph case matter: \Delta is not \delta.
+const commands={
+  fraction:['frac'],root:['sqrt'],sum:['sum'],integral:['int'],limit:['lim'],matrix:['pmatrix','begin{pmatrix}'],
+  '≠':['neq'],'≤':['leq'],'≥':['geq'],'→':['rightarrow'],'⇒':['implies'],'∅':['varnothing'],
+};
+const aliases={
+  fraction:['/','обыкновенная дробь'],root:['√','квадратный корень','square root'],
+  power:['^','exponent','superscript','верхний индекс'],index:['_','subscript','нижний индекс'],
+  brackets:['()','parentheses','круглые скобки'],absolute:['|','absolute value','модуль числа'],
+  sum:['∑','summation'],integral:['∫','определённый интеграл'],matrix:['матрица 2×2'],
+  '±':['plus minus','plus or minus','плюс минус'],'×':['multiply','multiplication','умножить'],
+  '÷':['division','divide','разделить'],'⋅':['dot','умножить точкой'],
+  '≠':['not equal','неравенство'],'≈':['примерно равно','приближенно равно','approximately equal','almost equal'],
+  '≤':['less than or equal'],'≥':['greater than or equal'],'→':['right arrow','стремится к'],
+  '⇒':['implies','влечёт'],'∞':['infinity'],'∈':['element of','belongs to','member of','элемент множества','входит в'],
+  '∪':['union'],'∩':['intersection'],'∅':['empty set'],'∮':['contour integral','closed line integral','контурный интеграл','интеграл по замкнутому контуру'],
+  'ε':['epsilon'],'φ':['phi'],'Δ':['capital delta'],'Ω':['capital omega'],
+  sin:['sine'],cos:['cosine'],tan:['tangent'],cot:['cotangent'],log:['logarithm'],
+  ln:['natural logarithm','натуральный логарифм'],min:['minimum'],max:['maximum'],exp:['exponential'],arcsin:['arcsine'],
+};
+const normalize=value=>value.trim().toLowerCase().replaceAll('ё','е').replace(/\s+/g,' ');
+const catalog=Object.entries(items).flatMap(([group,rows])=>{
+  const entries=group==='symbols' ? [...rows,['Интеграл по контуру','∮','\\oint']] : rows;
+  return entries.map(([name,glyph,latex])=>{
+    const template=group==='templates'?glyph:null;
+    const tex=commands[glyph]?.slice()??[];
+    if(!template) tex.unshift(latex.split('\\')[1]);
+    const names=[name,...tex.filter(word=>word===word.toLowerCase()),...(template?[template]:[]),...(aliases[glyph]??[])].map(normalize);
+    return {name,glyph,latex,template,tex,names};
+  });
+});
+
+export function searchPalette(query) {
+  const raw=query.trim();
+  if(!raw) return catalog;
+  if(raw.startsWith('\\')) return catalog.filter(item=>item.tex.includes(raw.slice(1)));
+  const key=normalize(raw);
+  const hits=[];
+  for(const item of catalog) {
+    const {template,glyph,tex,names}=item;
+    const rank=(!template && glyph===raw) || tex.includes(raw) ? 0 :
+      names.includes(key) ? 1 :
+      names.some(name=>name.startsWith(key)) || tex.some(name=>name.startsWith(raw)) ? 2 :
+      names.some(name=>name.includes(' '+key)) ? 3 : -1;
+    if(rank>=0) hits.push({item,rank});
+  }
+  return hits.sort((a,b)=>a.rank-b.rank).map(hit=>hit.item);
+}
+
+export function setupSearch(choose) {
+  const query=document.getElementById('paletteQuery');
+  const list=document.getElementById('paletteResults');
+  const status=document.getElementById('paletteStatus');
+  let matches=[],index=0;
+  function select(next) {
+    list.children[index]?.setAttribute('aria-selected','false');
+    index=next;
+    const option=list.children[index];
+    option.setAttribute('aria-selected','true');
+    for(const node of [query,list]) node.setAttribute('aria-activedescendant',option.id);
+    option.scrollIntoView({block:'nearest'});
+  }
+  function update() {
+    matches=searchPalette(query.value);
+    for(const node of [query,list]) node.removeAttribute('aria-activedescendant');
+    list.hidden=!matches.length;
+    query.setAttribute('aria-expanded',String(!list.hidden));
+    status.textContent=list.hidden?'Ничего не найдено. Попробуйте другое название или знак.':'Найдено '+matches.length;
+    list.replaceChildren(...matches.map((item,i)=>{
+      const option=document.createElement('div');
+      option.id='paletteOption'+i;
+      option.setAttribute('role','option');
+      option.setAttribute('aria-label',item.name);
+      option.setAttribute('aria-selected','false');
+      const preview=document.createElement('span');
+      preview.setAttribute('aria-hidden','true');
+      if(item.template) preview.innerHTML=templateIcon(item.template);
+      else preview.textContent=item.glyph;
+      const label=document.createElement('span');
+      label.textContent=item.name;
+      if(item.tex.length) {
+        const code=document.createElement('code');
+        code.textContent='\\'+item.tex[0];
+        code.setAttribute('aria-hidden','true');
+        label.append(code);
+      }
+      option.append(preview,label);
+      option.onclick=()=>choose(item);
+      return option;
+    }));
+    if(matches.length) select(0);
+  }
+  function navigate(event) {
+    if(!matches.length || event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+    if(event.key==='ArrowDown' || event.key==='ArrowUp') {
+      event.preventDefault();
+      select((matches.length+index+(event.key==='ArrowUp'?-1:1))%matches.length);
+    } else if(event.key==='Enter' || event.key===' ' && event.target===list) {
+      event.preventDefault();
+      choose(matches[index]);
+    }
+  }
+  query.oninput=update;
+  query.onkeydown=list.onkeydown=navigate;
+  query.focus();
+  update();
+}
+
 function arrowKey(event, index, length, columns) {
   const jump = {ArrowLeft:-1, ArrowRight:1, ArrowDown:columns, ArrowUp:-columns,
     Home:-index, End:length-1-index}[event.key];

@@ -247,6 +247,18 @@ export function createEditor(mountField=mountMathField) {
   });
 
   const focusTabs=setupPalette(insert);
+  $('paletteSearch').onpointerdown=event=>{
+    if(event.pointerType==='mouse') event.preventDefault();
+  };
+  $('paletteSearch').onclick=()=>{
+    if(session.composing) return;
+    const current=binding.checkpoint();
+    if(document.activeElement!==source) focus();
+    dialogs.search(({latex,template})=>{
+      if(!current()) return shell.notify('Формула изменилась. Выберите место вставки ещё раз.','warning');
+      insert(latex,template);
+    });
+  };
   attachControls({field,source,focus,focusTabs,command,notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
   source.addEventListener('focus',showWarning);
   element.addEventListener('focus',()=>requestAnimationFrame(showWarning));

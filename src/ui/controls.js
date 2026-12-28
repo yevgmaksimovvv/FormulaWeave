@@ -64,6 +64,7 @@ export function attachControls({field:port,source,focus,focusTabs,command,notify
     else if(event.altKey&&!ctrl && key==='Digit2') handle(()=>source.focus());
     else if(event.altKey&&!ctrl && key==='Digit3') handle(focusTabs);
     else if(event.altKey&&!ctrl && key==='Digit4') handle(()=>$('structure').click());
+    else if(event.altKey&&!ctrl && key==='Digit5') handle(()=>$('paletteSearch').click());
     else if(key==='Escape' && document.body.classList.contains('expanded')) handle(()=>$('expand').click());
     else if(key==='Escape' && active!==field) handle(focus);
     else if(key==='Enter'&&ctrl&&active===source) handle(focus);

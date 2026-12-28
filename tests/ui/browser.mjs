@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
+import { paletteSearch } from './palette-search.mjs';
 import { firstFraction } from './first.mjs';
 import { extensions, palette } from './additional.mjs';
 import { wideMatrices } from './wide-matrices.mjs';
@@ -464,6 +465,7 @@ try {
   await semantics(browser,browserPage,320,640);
   await semantics(browser,browserPage,1440,900);
   await firstFraction(browser,browserPage,inspectAccessibility);
+  await paletteSearch(browser,browserPage,inspectAccessibility);
   await extensions(browser,browserPage);
   await palette(browser,browserPage);
   for(const size of [[360,710,1],[1280,720,1],[420,840,2],[320,640,1],[1440,920,1],[360,710,2,true]]) {
