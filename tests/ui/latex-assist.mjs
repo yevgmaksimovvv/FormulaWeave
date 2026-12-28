@@ -92,7 +92,9 @@ export async function latexAssist(browser,browserPage) {
   await press('x','Tab','y','Shift+Tab');
   await check('\\frac{x}{y}',7);
   await fill('(x)');
-  await marks.nth(1).waitFor();
+  // The preceding fraction can still have visible marks when fill returns.
+  await page.waitForFunction(()=>[...document.querySelectorAll('#latexPair mark')]
+    .map(node=>node.textContent).join('')==='()');
   assert.deepEqual(await marks.allTextContents(),['(',')']);
   const latency=await measure(ui);
 

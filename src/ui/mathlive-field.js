@@ -194,7 +194,7 @@ export function mountMathField(container, {notify,atLimit}) {
     if(!last?.parent || !first || selecting && first.parent!==last.parent) return fallback;
     for(let atom=last;atom?.parent;atom=atom.parent) {
       if(atom.type==='extensible-symbol' && '∫∬∭∮∯∰'.includes(atom.value)) {
-        if(selecting && atom===last && first!==atom.leftSibling) return fallback;
+        if(selecting && (atom!==last || first!==atom.leftSibling)) return fallback;
         return {kind:'integral',offset:model.offsetOf(atom)};
       }
       if(atom.type==='array' && !atom.isMultiline) {

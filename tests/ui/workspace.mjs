@@ -51,6 +51,17 @@ export async function workspace(browser,browserPage,audit) {
     assert.equal(await focused(),'editor');
     assert.deepEqual(tree(await source()),tree('(x+1)^2'));
 
+    await fill('\\int_{a+b+c}^{2}x');
+    await press('Alt+1');
+    assert.ok(await field.evaluate(f=>{
+      for(let i=0;i<f.lastOffset-2;i++) if(f.getValue([i,i+3],'latex')==='a+b') {
+        f.selection={ranges:[[i,i+3]],direction:'forward'};
+        return true;
+      }
+    }));
+    await context('selection','brackets','power');
+    await press('Alt+6','ArrowRight','Enter','2');
+    assert.deepEqual(tree(await source()),tree('\\int_{(a+b)^2+c}^{2}x'));
     await afterOne('\\int_{1}^{2}x');
     await context('integral','lower','upper');
     await action('upper').click();
