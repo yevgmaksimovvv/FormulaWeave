@@ -88,8 +88,74 @@ namespace FormulaWeave.Tests
             }
         }
 
+        private static void StartupChecks()
+        {
+            var queue = new Queue<Action>();
+            var cold = new ServiceCase(new FakeWord());
+            cold.App.ActiveDocument.OnReadXml = delegate { throw new Exception("document read during startup"); };
+            var startup = new DocsStartup(queue.Enqueue, cold.Service.Start);
+            Check(startup.Enabled && !startup.Requested && cold.Untouched, "preparation only");
+            startup.Queue();
+            startup.Queue();
+            Check(cold.Starts == 0 && queue.Count == 1 && cold.Untouched, "defer outside connection");
+            startup.Disable();
+            queue.Dequeue()();
+            startup.Queue();
+            Check(cold.Starts == 0 && queue.Count == 0 && !startup.Enabled && cold.Untouched,
+                "cancel old connection without touching clipboard");
+            startup.Enable();
+            Check(startup.Requested && startup.Enabled && queue.Count == 1, "explicit preparation");
+            queue.Dequeue()();
+            Check(cold.Starts == 1 && !cold.Service.Begin(true) && !cold.Service.Begin(false) &&
+                cold.Untouched && cold.Posts == 0, "native commands until ready");
+            cold.Loaded();
+            cold.Receive(cold.Ready());
+            Check(cold.Service.Ready && cold.Posts == 1 && cold.Untouched, "no queued paste or copy");
+            startup.Disable();
+            cold.Service.Dispose();
+
+            int calls = 0;
+            var abandoned = new DocsStartup(queue.Enqueue, () => calls++);
+            abandoned.Queue();
+            abandoned.Disable();
+            abandoned.Enable();
+            queue.Dequeue()();
+            Check(calls == 0, "queued callback from previous generation");
+            queue.Dequeue()();
+            Check(calls == 1, "new generation starts once");
+
+            var prior = new DocsStartup(queue.Enqueue, delegate { throw new Exception("old callback"); });
+            prior.Queue();
+            prior.Disable();
+            var emptyWord = new FakeWord { ActiveDocument = null, ActiveWindow = null };
+            emptyWord.Documents.Count = 0;
+            var idle = new ServiceCase(emptyWord);
+            var active = new DocsStartup(queue.Enqueue, idle.Service.Start);
+            active.Queue();
+            while (queue.Count != 0) queue.Dequeue()();
+            Check(idle.Starts == 1 && !active.Requested && idle.Untouched, "restart while disabled");
+            idle.Loaded();
+            idle.Receive(idle.Ready());
+            Check(idle.Service.Ready && !active.Requested && idle.Untouched, "ready without command interception");
+            active.Enable();
+            active.Enable();
+            while (queue.Count != 0) queue.Dequeue()();
+            Check(active.Requested && idle.Starts == 1 && idle.Untouched, "no duplicate converter on enabling");
+            active.Disable();
+            idle.Service.Dispose();
+
+            var unavailable = new ServiceCase(new FakeWord()) { ThrowOnStart = true };
+            var failed = new DocsStartup(queue.Enqueue, unavailable.Service.Start);
+            failed.Queue();
+            queue.Dequeue()();
+            Check(!unavailable.Service.Enabled && !unavailable.Service.Ready &&
+                !unavailable.Service.Begin(false) && !unavailable.Service.Begin(true) && unavailable.Untouched,
+                "no access on converter failure");
+        }
+
         private static void ServiceTests()
         {
+            StartupChecks();
             Check(DocsCopy.Prepare(null) == null && DocsCopy.Prepare("bad") == null &&
                 DocsCopy.Prepare(Latex).UnicodeText.SequenceEqual(System.Text.Encoding.Unicode.GetBytes(Latex + "\0")),
                 "prepare a complete CF_UNICODETEXT value without clipboard");

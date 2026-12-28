@@ -2,6 +2,59 @@ using System;
 
 namespace FormulaWeave.Word
 {
+    // Один экземпляр на подключение. Все переходы выполняются на STA.
+    internal sealed class DocsStartup
+    {
+        private readonly Action<Action> post;
+        private readonly Action prepare;
+        private bool scheduled;
+        private int generation;
+
+        internal bool Enabled { get; private set; }
+        internal bool Requested { get; private set; }
+
+        internal DocsStartup(Action<Action> post, Action prepare)
+        {
+            this.post = post;
+            this.prepare = prepare;
+            Enabled = true;
+        }
+
+        internal void Queue()
+        {
+            if (!Enabled || scheduled) return;
+            scheduled = true;
+            int ticket = ++generation;
+            try
+            {
+                post(delegate
+                {
+                    if (Enabled && ticket == generation) prepare();
+                });
+            }
+            catch
+            {
+                if (ticket == generation) Disable();
+                throw;
+            }
+        }
+
+        internal void Disable()
+        {
+            generation++;
+            scheduled = false;
+            Requested = false;
+            Enabled = false;
+        }
+
+        internal void Enable()
+        {
+            Enabled = true;
+            Requested = true;
+            Queue();
+        }
+    }
+
     internal interface IDocsConverter : IDisposable
     {
         void Start(Action loaded, Action<string> received, Action failed);

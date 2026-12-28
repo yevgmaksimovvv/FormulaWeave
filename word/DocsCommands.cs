@@ -16,6 +16,9 @@ namespace FormulaWeave.Word
         [DispId(43)]
         [return: MarshalAs(UnmanagedType.BStr)]
         string DocsStatus([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(46)]
+        [return: MarshalAs(UnmanagedType.BStr)]
+        string DocsResult([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(44)]
         void DocsCopy([MarshalAs(UnmanagedType.IDispatch)] object control, [In, Out, MarshalAs(UnmanagedType.VariantBool)] ref bool cancelDefault);
         [DispId(45)]
@@ -27,13 +30,29 @@ namespace FormulaWeave.Word
         private const string Off = "Обмен выключен";
         private const string Failed = DocsService.Failed;
         private object ribbon;
+        private DocsStartup startup;
         private DocsService exchange;
         private DocsNotice feedback;
         private string notice = Off;
 
         public void DocsLoad(object ui) { ribbon = ui; }
-        public string DocsStatus(object control) { return notice; }
-        public bool DocsEnabled(object control) { return exchange != null; }
+        public string DocsStatus(object control)
+        {
+            return "Для обмена с Docs включите режим. Для обычной работы Word выключите его. " +
+                "Перед вставкой в Docs проверьте результат копирования. Состояние службы — " + notice;
+        }
+
+        public string DocsResult(object control)
+        {
+            if (notice == Off || notice == DocsExchange.Loading || notice == DocsExchange.Connected)
+                return "";
+            return DocsEnabled(control) || feedback != null ? notice : "";
+        }
+
+        public bool DocsEnabled(object control)
+        {
+            return dispatcher != null && startup != null && startup.Requested;
+        }
 
         private void Report(string text)
         {
@@ -44,7 +63,7 @@ namespace FormulaWeave.Word
             {
                 target.BeginInvoke((MethodInvoker)delegate
                 {
-                    if (ribbon == null || dispatcher == null) return;
+                    if (ribbon == null || dispatcher != target) return;
                     try
                     {
                         dynamic ui = ribbon;
@@ -64,35 +83,68 @@ namespace FormulaWeave.Word
             try
             {
                 if (target.InvokeRequired)
-                    target.BeginInvoke((MethodInvoker)delegate { ChangeDocsMode(pressed); });
+                    target.BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (dispatcher == target) ChangeDocsMode(pressed);
+                    });
                 else ChangeDocsMode(pressed);
             }
             catch (InvalidOperationException) { /* Отключение надстройки. */ }
         }
 
+        private void PrepareDocs(Control owner)
+        {
+            startup = new DocsStartup(work => owner.BeginInvoke(work), delegate
+            {
+                if (dispatcher == owner) StartDocs(owner);
+            });
+            notice = DocsExchange.Loading;
+            try { startup.Queue(); }
+            catch (Exception error)
+            {
+                HostTrace.Record("docs-queue", error);
+                EndDocs(Failed);
+            }
+        }
+
         private void ChangeDocsMode(bool enabled)
         {
-            if (dispatcher == null || application == null) return;
+            if (dispatcher == null || application == null || startup == null) return;
             if (!enabled) { EndDocs(Off); return; }
-            if (exchange != null) return;
             try
             {
-                if (!DocsWebView.Available) { Report("Нет модуля обмена. Проверьте комплект."); return; }
-                if ((int)((dynamic)application).Documents.Count == 0) { Report("Сначала откройте документ"); return; }
-                var owner = dispatcher;
-                if (owner == null || exchange != null) return;
+                startup.Enable();
+                Report(exchange == null ? DocsExchange.Loading : exchange.Status);
+            }
+            catch (Exception error)
+            {
+                HostTrace.Record("docs-enable", error);
+                EndDocs(Failed);
+            }
+        }
+
+        private void StartDocs(Control owner)
+        {
+            if (exchange != null || startup == null || !startup.Enabled) return;
+            try
+            {
+                if (!DocsWebView.Available)
+                {
+                    EndDocs("Нет модуля обмена. Проверьте комплект.");
+                    return;
+                }
                 DocsService service = null;
                 Func<bool> active = () => dispatcher == owner && exchange == service;
                 service = new DocsService(new WordSession(application, active), new DocsClipboard(owner.Handle),
                     new DocsWebView(owner), active, DocsChanged, Schedule);
                 exchange = service;
                 Report(service.Status);
-                owner.BeginInvoke((MethodInvoker)service.Start);
+                service.Start();
             }
             catch (Exception error)
             {
                 HostTrace.Record("docs-on", error);
-                EndDocs(Failed);
+                if (dispatcher == owner) EndDocs(Failed);
             }
         }
 
@@ -106,6 +158,7 @@ namespace FormulaWeave.Word
 
         private void EndDocs(string reason)
         {
+            if (startup != null) startup.Disable();
             var service = exchange;
             exchange = null;
             if (service != null) service.Dispose();
@@ -116,8 +169,15 @@ namespace FormulaWeave.Word
         private void DocsChanged(DocsService service)
         {
             if (exchange != service || dispatcher == null) return;
-            if (!service.Enabled) exchange = null;
-            ShowDocsResult(service);
+            // A background startup has no result for the visible document.
+            bool userMode = startup != null && startup.Requested;
+            if (!service.Enabled)
+            {
+                exchange = null;
+                if (startup != null) startup.Disable();
+            }
+            if (userMode) ShowDocsResult(service);
+            else if (notice != service.Status) Report(service.Status);
         }
 
         private void DismissDocsNotice()
@@ -138,12 +198,13 @@ namespace FormulaWeave.Word
             }
             // Предупреждение видно и на другой вкладке ленты. Не переводим
             // фокус из Word и не запускаем вложенный цикл сообщений в onAction.
-            if (dispatcher == null) return;
-            dispatcher.BeginInvoke((MethodInvoker)delegate
+            var source = dispatcher;
+            if (source == null) return;
+            source.BeginInvoke((MethodInvoker)delegate
             {
                 // Две удачные операции могут иметь одинаковый заголовок.
                 // Не показываем отложенную подсказку уже другой формулы.
-                if (dispatcher == null || notice != title || session.Generation != generation ||
+                if (dispatcher != source || notice != title || session.Generation != generation ||
                     session.Advice != advice || exchange != null && exchange != session) return;
                 try
                 {
@@ -163,7 +224,9 @@ namespace FormulaWeave.Word
         {
             cancelDefault = false;
             var service = exchange;
-            if (service == null || dispatcher == null || dispatcher.InvokeRequired ||
+            // Подготовка сама по себе не разрешает перехват команд Word.
+            // Begin также сохраняет защиту прежней копии после разрыва связи.
+            if (!DocsEnabled(control) || service == null || dispatcher == null || dispatcher.InvokeRequired ||
                 control == null || !Marshal.IsComObject(control)) return;
             try
             {
