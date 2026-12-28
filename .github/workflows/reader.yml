@@ -1,0 +1,51 @@
+name: Virtual screen reader
+on:
+  pull_request:
+    branches: [main]
+    paths: &paths
+      - '.github/workflows/reader.yml'
+      - 'tests/ui/orca.mjs'
+      - 'src/ui/palette.js'
+  push:
+    branches: [main]
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  orca:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/node
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Prepare disposable Linux accessibility session
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -q install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng at-spi2-core dbus-x11 xvfb xauth
+          npx --no-install playwright install chromium
+      - name: Test keyboard and screen reader on a virtual display
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          export FW_READER_LOG="$RUNNER_TEMP/reader.log"
+          export XDG_RUNTIME_DIR="$(mktemp -d "$RUNNER_TEMP/atspi.XXXXXXXX")"
+          xvfb-run -a dbus-run-session -- bash -eu <<'SHELL'
+          export NO_AT_BRIDGE=0
+          gsettings set org.gnome.desktop.interface toolkit-accessibility true
+          orca --version
+          orca --help
+          orca --replace --disable=braille --debug-file="$FW_READER_LOG" > "$RUNNER_TEMP/orca-output" 2>&1 &
+          reader=$!
+          trap 'kill "$reader" 2>/dev/null || true' EXIT
+          sleep 4
+          if ! kill -0 "$reader"; then
+            grep -Ei 'error|exception|invalid|unrecognized' "$RUNNER_TEMP/orca-output" | head -8 || true
+            exit 1
+          fi
+          node tests/ui/orca.mjs
+          kill -0 "$reader"
+          SHELL
