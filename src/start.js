@@ -8,6 +8,9 @@ import { installFormulaFiles } from './files/index.js';
 
 // Keep the order of actions, panels and startup listeners identical in both hosts.
 export function startEditor({ installWord, installWordTools } = {}) {
+  // Start loading the local variable glyphs while the editor mounts.
+  // Leave fallback to CSS and never gate focus on the font promise.
+  void document.fonts?.load('italic 16px KaTeX_Math', 'x').catch(() => {});
   const editor = createEditor();
   installClipboard(editor);
   const word = installWord?.(editor);
