@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readings } from './readings.mjs';
 import { build } from 'esbuild';
 
 // The regular editor, including the Word adapter. Only the version 1 message
@@ -21,6 +22,7 @@ async function ime(page) {
 
 export async function sessions(browser,browserPage) {
   const script=await fixture();
+  await readings(browser,browserPage,script);
   const open=name=>browserPage(browser,1140,800,1,true,script,name);
   const a=await open('session-a'), b=await open('session-b');
   const snapshot=ui=>ui.page.evaluate(()=>window.test.editor.getDraft());
