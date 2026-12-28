@@ -53,15 +53,41 @@ async function flow({page,find,press,source,message}, report) {
     return r.top>=0 && r.bottom<=innerHeight+1 && r.left>=0 && r.right<=innerWidth+1;
   });
   report.alert = await alert.innerText();
+  const reading=async()=>{
+    const {nodes}=await cdp.send('Accessibility.getFullAXTree');
+    return nodes.find(n=>n.role?.value==='textbox' && n.name?.value==='Формула')?.description?.value ?? '';
+  };
+  assert.ok((await reading()).includes(report.alert));
+  const link=()=>find('#editor').evaluate(field=>{
+    const sink=field.shadowRoot.querySelector('[part~="keyboard-sink"]');
+    const id=sink.getAttribute('aria-errormessage');
+    const error=id && field.shadowRoot.getElementById(id);
+    return [sink.getAttribute('aria-invalid'),id,error?.textContent??null,!!error?.getClientRects().length];
+  });
+  assert.deepEqual(await link(),['true','expression-error',report.alert,true]);
+  await page.waitForFunction(msg=>document.querySelector('#editorAlert').textContent===msg,report.alert);
   assert.ok(await find(word?'#word-insert':'#copy').isDisabled());
   if(evidence) await page.screenshot({path:join(evidence,report.mode+'-alert.png')});
   await press('Alt+4');
+  assert.ok((await find('#structureDescription').textContent()).includes(report.alert));
   await button('Закрыть');
   await press('Escape');
   assert.equal(await focus(),'editor');
   await press('4');
   assert.ok(await find('#warning').isHidden());
+  await press('Backspace','Alt+4');
+  await page.waitForTimeout(800);
+  assert.equal(await find('#editorAlert').textContent(),'');
+  await press('Escape');
+  await page.waitForFunction(msg=>document.querySelector('#editorAlert').textContent===msg,report.alert);
+  await press('4');
+  assert.ok(await find('#warning').isHidden());
+  await press('Backspace','4');
+  await page.waitForTimeout(800);
   await check(4);
+  assert.ok(!(await reading()).includes(report.alert));
+  assert.deepEqual(await link(),[null,null,null,false]);
+  assert.equal(await find('#editorAlert').textContent(),'');
   report.zoom = await find('#editor').evaluate(el=>{
     const css=getComputedStyle(el);
     return parseFloat(css.fontSize)/parseFloat(css.getPropertyValue('--size'));
@@ -97,6 +123,13 @@ async function flow({page,find,press,source,message}, report) {
   }
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.ok(report.after.every(id=>[word?'word-insert':'copy','editor'].includes(id)),JSON.stringify(report.after));
+  // Check visibility across panel changes independently of the input sequence.
+  await press('Alt+1','Control+a','Backspace','Alt+3','Tab','Home','Enter','x','Tab','2','Backspace');
+  await page.waitForFunction(msg=>document.querySelector('#editorAlert').textContent===msg,report.alert);
+  await find('[aria-controls="library"]').click();
+  assert.equal(await find('#editorAlert').textContent(),'');
+  await find('[aria-controls="editorPanel"]').click();
+  await page.waitForFunction(msg=>document.querySelector('#editorAlert').textContent===msg,report.alert);
 }
 
 try {

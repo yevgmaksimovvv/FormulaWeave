@@ -12,6 +12,7 @@ import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachLatexAssist } from './latex-assist.js';
 import { attachWorkspace } from './workspace.js';
+import { attachTransformations } from './transformations.js';
 import { attachControls } from './controls.js';
 import { showUnit } from './units.js';
 
@@ -128,6 +129,43 @@ export function createEditor(mountField=mountMathField) {
   window.addEventListener('resize',resize);
   document.fonts.ready.then(resize);
 
+  // Keep the live region mounted. Showing a previously hidden alert and
+  // changing its text in one render can lose the announcement in AT-SPI.
+  const alertText=document.createElement('div');
+  alertText.id='editorAlert';
+  alertText.className='sr-only';
+  alertText.setAttribute('role','alert');
+  alertText.setAttribute('aria-atomic','true');
+  alertText.setAttribute('aria-live','assertive');
+  alertText.setAttribute('aria-relevant','additions text');
+  $('editorPanel').prepend(alertText);
+  let alertTimer, pendingAlert='';
+  function deliverWarning() {
+    clearTimeout(alertTimer);
+    if(shell.getPanel()!=='editor') {
+      alertText.textContent='';
+      return;
+    }
+    if(!pendingAlert || alertText.textContent===pendingAlert) return;
+    alertTimer=setTimeout(()=>{
+      if(shell.getPanel()==='editor' && !document.querySelector('dialog[open]') &&
+          !$('warning').hidden && $('warning').textContent===pendingAlert) {
+        const live=document.createElement('span');
+        live.textContent=pendingAlert;
+        alertText.replaceChildren(live);
+      }
+    },650);
+  }
+  function announceWarning(message) {
+    if(message===pendingAlert) return;
+    pendingAlert=message;
+    alertText.textContent='';
+    deliverWarning();
+  }
+  // An alert delayed behind a modal or a different panel stays pending.
+  document.addEventListener('close',deliverWarning,true);
+  shell.onPanelChange(deliverWarning);
+  new MutationObserver(deliverWarning).observe($('editorPanel'),{attributes:true,attributeFilter:['hidden']});
   function updateWarningFocus() {
     const box=$('warning');
     if(box.clientHeight>0 && box.scrollHeight>box.clientHeight) box.tabIndex=0;
@@ -209,7 +247,10 @@ export function createEditor(mountField=mountMathField) {
     if(box.getAttribute('role')!==role) box.setAttribute('role',role);
     toggle(box,'hidden',!warning);
     if(box.textContent!==warning) box.scrollTop=0;
+    const live=role==='alert'?'off':'polite';
+    if(box.getAttribute('aria-live')!==live) box.setAttribute('aria-live',live);
     text(box,warning);
+    announceWarning(role==='alert'?warning:'');
     toggle(box,'className',statusKind);
     if(!warning) box.removeAttribute('tabindex');
     const status=$('status');
@@ -235,7 +276,8 @@ export function createEditor(mountField=mountMathField) {
       '<kbd>←</kbd><kbd>→</kbd> Курсор <kbd class="next">↑</kbd><kbd class="secondary">↓</kbd><span class="secondary">Между строками</span>';
     hintState=nextHint;
     description=kind==='invalid'?error:describe(tree);
-    field.describe(description);
+    // The focused shadow textbox cannot reference the outer warning by ID.
+    field.describe(description, !ready && role==='alert' ? warning : '');
     workspace.refresh();
     resize();
     if(warning && (!hintOnly || boundaries) && revealWarning) requestAnimationFrame(showWarning);
@@ -278,7 +320,14 @@ export function createEditor(mountField=mountMathField) {
   }
   const undo=()=>command('undo'), redo=()=>command('redo');
   const assist=attachLatexAssist(source,format,commitSource,shell.notify);
-  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description,assist.settings,()=>command('reorder'),{available:()=>session.current.draft.matrices?.length,open:()=>command('matrix')});
+  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>{
+    const error=$('warning');
+    if (!error.hidden && error.getAttribute('role')==='alert' && !description.includes(error.textContent)) {
+      return error.textContent+' '+description;
+    }
+    return description;
+  },assist.settings,()=>command('reorder'),{available:()=>session.current.draft.matrices?.length,open:()=>command('matrix')});
+  attachTransformations({session,checkpoint:binding.checkpoint,open:dialogs.open,update,source});
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,
     checkpoint:binding.checkpoint,load:(item,auto,view)=>{session.load(item,view,auto,view);update();focus();},

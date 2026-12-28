@@ -16,6 +16,7 @@ import { textPositions } from './text-positions.mjs';
 import { copyAdvice } from './copy-advice.mjs';
 import { sessions } from './session.mjs';
 import { referencePanel } from './panel.mjs';
+import { transformations } from './transformations.mjs';
 import { reorder } from './reorder.mjs';
 import { units } from './units.mjs';
 import { notation } from './notation.mjs';
@@ -465,6 +466,7 @@ try {
   await docsClipboard(browser,false);
   await docsClipboard(browser,true);
   await copyAdvice(browser,browserPage,inspectAccessibility);
+  await transformations(browser,browserPage);
   await reorder(browser,browserPage);
   await units(browser,browserPage);
   await notation(browser,browserPage);

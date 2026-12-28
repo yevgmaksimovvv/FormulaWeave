@@ -60,7 +60,8 @@ export function describe(tree) {
       case 'matrix':
         if (node.layout==='equations') return words([
           `Начало многострочного выражения. Строк ${node.rows.length}.`,
-          ...node.rows.map(([entry],i)=>`Строка ${i+1}. ${sentence(read(entry))}`),
+          ...node.rows.map(([entry,right],i)=>words([`Строка ${i+1}.`,sentence(read(entry)),
+            right && block('Точка выравнивания',right,'Конец строки')])),
           'Конец многострочного выражения.',
         ]);
         return words([
@@ -83,19 +84,37 @@ export function linkDescription(field) {
   field.setAttribute('aria-describedby','formulaDescription hint warning');
   // The actual textbox is in a separate shadow tree. ARIA ID references cannot
   // cross it, so it needs a description with a local ID, too.
-  let local;
+  let local, error;
   if (sink) {
     local=document.createElement('span');
     local.hidden=true;
     local.id='expression-description';
-    field.shadowRoot.append(local);
+    // aria-errormessage needs an exposed target in the same shadow root.
+    // The full expression remains a description, not part of the error.
+    error=document.createElement('span');
+    error.id='expression-error';
+    error.style.cssText='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap';
+    field.shadowRoot.append(local,error);
     sink.setAttribute('aria-describedby',local.id);
     sink.setAttribute('lang','ru');
   }
   field.addEventListener('announce',event=>event.preventDefault());
-  return text=>{
-    if (exposed.textContent===text) return;
-    exposed.textContent=text;
-    if (local) local.textContent=text;
+  return (text,warning='')=>{
+    if (exposed.textContent!==text) exposed.textContent=text;
+    if (local && local.textContent!==text) local.textContent=text;
+    if (sink) {
+      const ids=warning ? (text===warning ? error.id : local.id+' '+error.id) : local.id;
+      if(sink.getAttribute('aria-describedby')!==ids) sink.setAttribute('aria-describedby',ids);
+    }
+    if (error && error.textContent!==warning) {
+      error.textContent=warning;
+      if (warning) {
+        sink.setAttribute('aria-errormessage',error.id);
+        sink.setAttribute('aria-invalid','true');
+      } else {
+        sink.removeAttribute('aria-errormessage');
+        sink.removeAttribute('aria-invalid');
+      }
+    }
   };
 }

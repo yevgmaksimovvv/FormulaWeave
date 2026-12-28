@@ -232,12 +232,13 @@ export function checkTree(tree, warn) {
         break;
       case 'matrix':
         requireValue(['matrix', 'equations'].includes(node.layout) && Array.isArray(node.rows) && node.rows.length);
+        requireValue(node.aligned === undefined || node.aligned === true && node.layout === 'equations');
         for (const [index, line] of node.rows.entries()) {
-          requireValue(Array.isArray(line) && line.length && (node.layout === 'matrix' || line.length === 1));
+          requireValue(Array.isArray(line) && line.length && (node.layout === 'matrix' || line.length === (node.aligned ? 2 : 1)));
           cells += line.length;
           if (cells > limits.cells) throw new Error('Слишком много ячеек матрицы.');
           for (const cell of line) child(cell);
-          if (node.layout === 'equations' && blank(line[0])) {
+          if (node.layout === 'equations' && line.every(blank)) {
             warn(`Не заполнена строка ${index + 1} многострочного выражения.`);
           }
         }

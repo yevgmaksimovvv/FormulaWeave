@@ -14,15 +14,21 @@ export function installRecovery(editor, word) {
   const label = element('label');
   toggle.type = 'checkbox';
   label.append(toggle, ' Сохранять ввод на этом устройстве');
-  status.setAttribute('role', 'status');
+  // A routine autosave must not interrupt a more important input error.
+  const notice = element('span','sr-only');
+  notice.setAttribute('role','status');
+  notice.setAttribute('aria-atomic','true');
   summary.append('Черновики · ', status);
   const help = element('p', '', 'В списке указаны время начала и метка. Восстановление открывает независимую копию без связи с документом.');
   box.append(summary, label, help, copy, manual, list);
-  document.querySelector('#editorPanel .quick').append(box);
+  document.querySelector('#editorPanel .quick').append(notice, box);
 
   let current, context = null, busy = false, recovering = false, epoch = 0;
   let writing = false, consent = null, probing = false, generation = 0, queued = null;
-  const say = s => { if (status.textContent !== s) status.textContent = s; };
+  const say = (s, automatic=false) => {
+    if (status.textContent !== s) status.textContent = s;
+    if (notice.textContent !== (automatic ? '' : s)) notice.textContent = automatic ? '' : s;
+  };
   function fail(error) {
     say(error instanceof Conflict ? error.message :
       error instanceof InvalidRecord || error instanceof SyntaxError ?
@@ -159,10 +165,10 @@ export function installRecovery(editor, word) {
         return;
       }
       current ??= writer(context?.startsWith('docx-') ? 'docx' : word ? 'word' : 'web');
-      say('Сохраняем…');
+      say('Сохраняем…',true);
       current.save(value).then(saved => {
         if (id === epoch && saved) {
-          say('Сохранено локально');
+          say('Сохранено локально',true);
           if (box.open) refresh();
         }
       }).catch(error => { if (id === epoch) block(error); });
