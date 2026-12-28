@@ -1,6 +1,7 @@
 // Run only on an ephemeral GitHub-hosted Linux VM under a fresh Xvfb display.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {resolve,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
@@ -45,6 +46,19 @@ try {
   assert.equal(first,'\\frac{x}{y2}');
   const log=()=>readFile(env.FW_READER_LOG,'utf8').catch(()=>'');
   await page.bringToFront();
+  // CDP input alone does not establish a window's active status for AT-SPI.
+  // Limit X11 actions to this exact title on the isolated Xvfb server.
+  assert.match(env.DISPLAY,/^:\d+(?:\.0)?$/);
+  const x = (...args)=>execFileSync('xdotool',args,{encoding:'utf8',timeout:8000}).trim();
+  const owned=x('search','--onlyvisible','--name','FormulaWeave').split('\n');
+  assert.equal(owned.length,1);
+  assert.match(owned[0],/^\d+$/);
+  const activate=async()=>{
+    x('windowactivate','--sync',owned[0]);
+    assert.equal(x('getactivewindow'),owned[0]);
+    await page.waitForFunction(()=>document.hasFocus() && document.visibilityState==='visible');
+  };
+  await activate();
   await pause(5000);
   const offset=(await log()).length;
   console.log('Orca startup trace size',offset);
@@ -100,12 +114,14 @@ try {
     // Each attempt begins after the previous live message has cleared.
     await page.waitForFunction(()=>!document.querySelector('#editorAlert').textContent);
     await pause(2300);
-    await keys('Alt+2');
+    await activate();
+    x('key','--delay','80','alt+2');
     if(attempt!==0) await pause(500);
-    await keys('Alt+1');
+    x('key','--delay','80','alt+1');
     if(attempt!==0) await pause(850);
     const beforeWarning=(await log()).length;
-    await keys(...(attempt===0 ? ['Backspace','Backspace'] : ['Backspace']));
+    assert.equal(x('getactivewindow'),owned[0]);
+    x('key','--delay','80',...(attempt===0 ? ['BackSpace','BackSpace'] : ['BackSpace']));
     const warning=page.locator('#warning[role=alert]');
     await warning.filter({hasText:'Заполните знаменатель дроби'}).waitFor({timeout:5000});
     assert.ok(await page.locator('#copy').isDisabled());
