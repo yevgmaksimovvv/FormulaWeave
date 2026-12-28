@@ -1,0 +1,30 @@
+name: Writer unit round trip
+on:
+  pull_request:
+    branches: [main]
+    paths: &paths
+      - '.github/workflows/unit-transfer.yml'
+      - 'src/session/units.js'
+      - 'src/ui/units.js'
+      - 'tests/ui/writer-units.mjs'
+  push:
+    branches: [main]
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  writer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/node
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare headless Writer in the disposable VM
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -q install -y --no-install-recommends libreoffice-writer libreoffice-math fonts-liberation
+          libreoffice --version
+      - run: node tests/ui/writer-units.mjs

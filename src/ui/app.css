@@ -788,3 +788,7 @@ dialog header {gap:8px;margin-bottom:16px}
 #matrixActions fieldset {margin:8px 0 0;padding:4px;min-width:0;border:1px solid var(--line);border-radius:8px}
 #matrixActions button {margin:3px}
 #confirmMatrix {color:var(--warn)}
+
+#unit {min-height:32px;padding:4px 7px;font-size:13px;color:var(--accent-strong);background:var(--tint);margin-top:6px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#unitPreset {display:block;width:100%;margin:5px 0 12px;border:1px solid var(--line);border-radius:6px;padding:8px}
+#unitPreview {display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--accent-strong)}

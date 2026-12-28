@@ -13,6 +13,7 @@ import { attachTransfer } from './transfer.js';
 import { attachLatexAssist } from './latex-assist.js';
 import { attachWorkspace } from './workspace.js';
 import { attachControls } from './controls.js';
+import { showUnit } from './units.js';
 
 const $ = id=>document.getElementById(id);
 function text(node,value) { if(node.textContent!==value) node.textContent=value; }
@@ -332,6 +333,9 @@ export function createEditor(mountField=mountMathField) {
     });
   };
   attachControls({field,source,workspace,assist,focus,focusTabs,command,notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
+  $('unit').onclick=()=>{
+    if(!session.composing) showUnit({session,binding,source,dialogs,update});
+  };
   source.addEventListener('focus',showWarning);
   element.addEventListener('focus',()=>requestAnimationFrame(showWarning));
   // A native dialog can return focus to the textarea but collapse its range

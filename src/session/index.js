@@ -4,6 +4,7 @@ import { emptyDraft, failedDraft, makeDraft } from './draft.js';
 import { formats, project } from './projection.js';
 import { unique } from '../core/model.js';
 import { fromField } from './dialect.js';
+import { unitEdit } from './units.js';
 
 // Switching a representation never replaces the authoritative tree. History stores
 // references to immutable drafts, including the exact original spelling and context.
@@ -148,6 +149,14 @@ export function createSession(initialReading = 'fraction') {
     const linear=['latex','ascii','unicodemath'].includes(format);
     load(draft,options.viewFormat??(linear && !draft.appearance?format:undefined),format==='auto' && options.tree===undefined);
   }
+  function applyUnit(source,start,end,value) {
+    requireCommitted();
+    const {draft,caret}=unitEdit(state,source,start,end,value);
+    record({draft,view:draft.format,inputFormat:draft.format,
+      saved:state.saved ?? (state.draft.source ? state.draft : null),
+      losses:state.losses,textWarning:state.textWarning});
+    return caret;
+  }
   function setAppearance(options) {
     if (!state.draft.ready) throw Error(state.draft.error || 'Сначала заполните формулу.');
     const base=state.draft.appearance?.base ?? state.draft;
@@ -271,7 +280,7 @@ export function createSession(initialReading = 'fraction') {
     get canUndo() {return can('undo');},
     get canRedo() {return can('redo');},
     beginComposition, endComposition, checkpoint, can, run, select,
-    load, setDraft, setTree, setAppearance, selectFormat, edit, bindDraftContext, recover, chooseReading,
+    applyUnit, load, setDraft, setTree, setAppearance, selectFormat, edit, bindDraftContext, recover, chooseReading,
     getAppearance:()=>appearanceSnapshot(state.draft),
     restore:()=>run('restore'),
     clear:()=>run('clear'),

@@ -17,6 +17,7 @@ import { copyAdvice } from './copy-advice.mjs';
 import { sessions } from './session.mjs';
 import { referencePanel } from './panel.mjs';
 import { reorder } from './reorder.mjs';
+import { units } from './units.mjs';
 import { notation } from './notation.mjs';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
 import { DOCS_MIME } from '../../src/clipboard/index.js';
@@ -465,6 +466,7 @@ try {
   await docsClipboard(browser,true);
   await copyAdvice(browser,browserPage,inspectAccessibility);
   await reorder(browser,browserPage);
+  await units(browser,browserPage);
   await notation(browser,browserPage);
   await semantics(browser,browserPage,320,640);
   await semantics(browser,browserPage,1440,900);

@@ -7,7 +7,7 @@ import { build } from 'esbuild';
 const sessionFiles = new Set([
   'src/session/appearance.js', 'src/session/dialect.js', 'src/session/draft.js',
   'src/session/field.js', 'src/session/index.js', 'src/session/projection.js',
-  'src/session/reorder.js', 'src/session/matrix.js',
+  'src/session/reorder.js', 'src/session/matrix.js', 'src/session/units.js',
 ]);
 
 export async function buildScripts(root, out, editor) {
