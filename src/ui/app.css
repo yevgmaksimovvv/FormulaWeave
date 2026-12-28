@@ -751,3 +751,7 @@ dialog header {gap:8px;margin-bottom:16px}
 #reorder [data-to] {color:var(--accent-strong);border-style:dashed}
 #reorder [aria-pressed=true],#reorder [data-point] {outline:2px solid currentColor;outline-offset:-3px;background:var(--accent-strong);color:white}
 #reorderPreview {display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+
+#reorderMessage {min-height:1.6em}
+#reorder [data-from] {user-select:none;touch-action:manipulation}
+#reorder [data-to] {min-width:40px;min-height:42px}

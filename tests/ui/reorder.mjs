@@ -46,11 +46,21 @@ export async function reorder(browser,browserPage) {
     if(mouse) {
       await click('structure');
       await click('openReorder');
+      await id('reorder').evaluate(host=>{
+        window.moves=[];
+        for (const type of ['dragstart','dragenter','dragover','drop','dragend']) {
+          host.addEventListener(type,event=>{
+            const {from,to,term,at}=event.target.dataset;
+            window.moves.push([type,from,to,term,at]);
+          });
+        }
+      });
       await from.dragTo(pick('numerator',0));
       assert.equal(await from.getAttribute('aria-pressed'),'false');
       assert.ok(await apply.isDisabled());
       await from.dragTo(to);
-      assert.ok(await to.evaluate(el=>el.hasAttribute('data-point')));
+      assert.ok(await to.evaluate(el=>el.hasAttribute('data-point')),
+        await id('reorder').evaluate(el=>JSON.stringify([window.moves.slice(-16),el.querySelector('#reorderMessage').textContent])));
     } else {
       await press('Alt+8');
       await enter(from);

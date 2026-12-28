@@ -45,13 +45,13 @@ export function showReorder({session,binding,dialogs,update,focus}) {
     preview.textContent='';
     message.textContent='';
   }
-  function choose(button) {
+  function choose(button, moving=false) {
     reset();
     selected?.setAttribute('aria-pressed','false');
     selected=button;
     selected?.setAttribute('aria-pressed','true');
     $('wrapFraction').disabled=$('wrapFence').disabled=!button;
-    if(button) message.textContent='Выбрано — '+button.getAttribute('aria-label');
+    if(button && !moving) message.textContent='Выбрано — '+button.getAttribute('aria-label');
   }
   function propose(action,button) {
     reset();
@@ -94,7 +94,8 @@ export function showReorder({session,binding,dialogs,update,focus}) {
       if(term==='' || terms.length<2) return;
       button.draggable=true;
       button.ondragstart=event=>{
-        choose(button);
+        // Keep the drop targets stationary while dragging.
+        choose(button,true);
         dragging=button;
         event.dataTransfer.effectAllowed='move';
         event.dataTransfer.setData('application/x-formulaweave-move','term');
@@ -109,7 +110,7 @@ export function showReorder({session,binding,dialogs,update,focus}) {
     for(let at=0;at<=terms.length;at++) {
       const button=control('│',at?'После слагаемого '+at:'Перед первым слагаемым',{to:path,at});
       button.onclick=()=>propose({to:path,at},button);
-      button.ondragover=event=>{
+      button.ondragenter=button.ondragover=event=>{
         if(!dragging) return;
         event.preventDefault();
         event.dataTransfer.dropEffect='move';
