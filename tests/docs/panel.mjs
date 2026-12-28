@@ -248,13 +248,27 @@ try {
   };
   const selected=()=>el('outgoing').evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd));
   await locate();
+  assert.equal(await el('outgoing').inputValue(),'');
+  assert.ok(await el('pasteHelp').isHidden());
+  assert.doesNotMatch(await el('native').innerText(),/Ctrl\+V/);
   await prepare();
+  assert.equal((await el('native').innerText()).match(/Ctrl\+V/g)?.length,1);
+  assert.doesNotMatch(await el('nativeStatus').innerText(),/Ctrl\+V/);
   assert.equal(await selected(),'\\(\\frac{x}{7}\\)');
   const copied=await selected();
   // Only the simulated user's paste can change this receiver.
   const buffer=['Лево ','Уравнение',' и ','Уравнение',' право'];
   const original=[...buffer];
-  function gesture(index,text) {buffer.splice(index,1,text);}
+  const targets=new Map([['A'.repeat(43),1],['B'.repeat(43),3]]);
+  const undo=[];
+  async function gesture() {
+    const position=await frame.evaluate(()=>window.transfers.at(-1).position);
+    const index=targets.get(position);
+    const value=await selected();
+    assert.ok(index && value);
+    undo.push(buffer.slice());
+    buffer.splice(index,1,value);
+  }
   const line=await page.evaluate(text=>{
     const prose=document.createElement('textarea');
     prose.value='До  после';
@@ -270,12 +284,21 @@ try {
   await prepare();
   assert.equal(await el('outgoing').inputValue(),'');
   assert.match(await el('nativeStatus').innerText(),/заново/);
+  assert.ok(await el('pasteHelp').isHidden());
   assert.deepEqual(buffer,original);
   await locate();
   await prepare();
-  gesture(3,await selected());
+  await gesture();
   assert.deepEqual(buffer,['Лево ','Уравнение',' и ',copied,' право']);
-  gesture(3,original[3]);
+  const reopened=JSON.parse(JSON.stringify(buffer));
+  assert.equal(reopened[3],copied);
+  const edited=reopened[3].replace('{7}','{8}');
+  const shape=JSON.parse(JSON.parse(fraction).data);
+  const parts=/^\\\(\\frac\{([a-z])\}\{([0-9])\}\\\)$/.exec(edited);
+  assert.ok(parts);
+  shape.resolved.dsl_spacers='\u001a\u0019'+parts[1]+'\u001d'+parts[2]+'\u001b\u001e';
+  const returned=JSON.stringify({data:JSON.stringify(shape)});
+  buffer.splice(0,buffer.length,...undo.pop());
   assert.deepEqual(buffer,original);
   await locate();
   await source.fill('x/8');
@@ -304,9 +327,9 @@ try {
   assert.equal(await el('equationReview').inputValue(),'\\(\\frac{m}{4}\\)');
   await click('keepDraft');
   assert.equal(await source.inputValue(),'x/9');
-  await paste(DOCS_MIME,fraction);
+  await paste(DOCS_MIME,returned);
   await click('acceptEquation');
-  assert.equal(await source.inputValue(),'\\(\\frac{m}{4}\\)');
+  assert.equal(await source.inputValue(),edited);
   assert.equal(await el('preview').locator('mfrac').count(),1);
   assert.equal(await text.inputValue(),'Абзац для проверки');
   const transfers=await frame.evaluate(()=>window.transfers);

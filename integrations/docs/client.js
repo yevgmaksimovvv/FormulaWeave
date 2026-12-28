@@ -44,6 +44,7 @@ function resetNative(message = '') {
   checking = snapshot = candidate = null;
   prepare.disabled = acceptEquation.disabled = true;
   locate.disabled = false;
+  byId('pasteHelp').hidden = true;
   outgoing.value = equationReview.value = '';
   nativeStatus.textContent = message;
 }
@@ -301,7 +302,7 @@ function verifyPlace(previous) {
     }
     resetNative();
     const place = reply.kind === 'cursor' ? 'Курсор в строке.' : 'Выделена одна формула. Сохраните оригинал перед заменой.';
-    const notices = [...new Set([...draft.warnings, ...copy.warnings, copy.advisory || copy.hint])].filter(Boolean);
+    const notices = [...new Set([...draft.warnings, ...copy.warnings, copy.advisory])].filter(Boolean);
     if (!previous) {
       snapshot = { value, position:reply.position, kind:reply.kind };
       prepare.disabled = false;
@@ -309,6 +310,7 @@ function verifyPlace(previous) {
       return;
     }
     outgoing.value = copy.text;
+    byId('pasteHelp').hidden = false;
     nativeStatus.textContent = [place, ...notices, 'Запись выделена. Копирование и вставка выполняются вручную. Google может оставить запись текстом.'].join(' ');
     outgoing.focus();
     outgoing.select();
