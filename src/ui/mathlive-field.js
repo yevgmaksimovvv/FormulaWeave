@@ -12,11 +12,9 @@ export function mountMathField(container, {notify,atLimit}) {
   const field=new MathfieldElement({mathVirtualKeyboardPolicy:'manual',maxMatrixCols:maxVisualMatrixCells});
   field.id='editor';
   field.setAttribute('aria-label','Формула');
-  // This is a property of the element, not a constructor option.
-  // Set it before connecting so the field starts with its final behavior.
-  field.smartFence=true;
   container.append(field);
   field.menuItems=[];
+  field.smartFence=true;
   const setDescription=linkDescription(field);
   const setFieldAppearance=installFieldAppearance(field);
   const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');

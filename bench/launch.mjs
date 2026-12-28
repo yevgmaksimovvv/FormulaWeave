@@ -16,6 +16,8 @@ corrupt.at(-1).source='\\frac{x}{}';
 const profiles={empty:null,large:await encodeLibrary(expressions(200,true)),damaged:await encodeLibrary(corrupt)};
 const rounds=20;
 const attempts=[];
+const sameCode = (await readFile(join(roots.before,'app.js'))).equals(await readFile(join(roots.after,'app.js')));
+console.log('Launch identical JavaScript', sameCode);
 
 function observe() {
   Object.defineProperty(navigator,'clipboard',{value:{}});
@@ -144,6 +146,7 @@ async function pairMember(browser,build,profile,round) {
       attempt.ms={firstOpen:activation.firstOpen,focus:data.ready,key:data.key,queue:data.queue,visible:data.visible,
         afterKey:data.visible-data.key,library:data.library,fontStart:data.fontStart ?? (request-data.origin)};
       assert.ok(Object.values(attempt.ms).every(Number.isFinite), JSON.stringify(attempt));
+      console.log('Launch attempt',JSON.stringify(attempt));
     }
   } finally { await ctx.close(); }
 }
