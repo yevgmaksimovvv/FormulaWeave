@@ -39,7 +39,10 @@ def formula(document, writing):
         if len(names) != 1:
             raise RuntimeError('Expected exactly one embedded formula')
         obj = items.getByName(names[0])
-        document = obj.EmbeddedObject
+        # The Writer frame wraps the native Math document.
+        document = obj.Model
+        if not document:
+            raise RuntimeError('No formula model in the generated Writer frame')
     if not document.supportsService('com.sun.star.formula.FormulaProperties'):
         raise RuntimeError('Expected a Math formula')
     return document
@@ -63,7 +66,10 @@ def convert(desktop, name, writing):
         old, new = changes[name]
         if phase == 'edit':
             matches = list(re.finditer(r'(?<![A-Za-z0-9])'+old+r'(?![A-Za-z0-9])', text))
-            if len(matches) != (2 if name == 'styled' else 1):
+            # A bold v may be exported as a mathematical bold Unicode v.
+            styled = name == 'styled' and (len(matches) == 2 or
+                                          (len(matches) == 1 and '𝐯' in text and text.index('𝐯') < matches[0].start()))
+            if not (styled or (name != 'styled' and len(matches) == 1)):
                 return {'result':'ambiguous','starmath':text}
             span = matches[-1]
             changed = text[:span.start()]+new+text[span.end():]
@@ -115,6 +121,8 @@ try:
                 result = convert(desktop,case,writing)
             except Exception as error:
                 result = {'result':'failure','error':type(error).__name__}
+                if type(error) in (RuntimeError, AttributeError):
+                    result['reason'] = str(error).replace(str(root),'[fixture]')[:120]
             report[label] = result
             print(phase, label, json.dumps(result,ensure_ascii=False),flush=True)
     (root/(phase+'.json')).write_text(json.dumps(report),encoding='utf-8')
