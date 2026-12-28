@@ -271,6 +271,7 @@ async function check(browser, width, height, fromCaret = false) {
     assert.ok(returned.token && !returned.omml);
     assert.equal(await source.inputValue(),'q');
     await page.keyboard.press('Alt+1');
+    assert.equal(await page.evaluate(() => document.activeElement.id),'editor');
     await page.keyboard.press('Escape');
     const fromField = await reply('return',selected('b'));
     assert.notEqual(fromField.token,returned.token);
