@@ -146,7 +146,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       const result = await client.selection({ explicit: !initial });
       if (closed || epoch !== generation || result.revision !== client.state.revision) return;
       if (requested !== visit || (editor.getPanel && editor.getPanel() !== 'editor')) {
-        if (initial) queued = true;
+        if (following) queued = true;
         return;
       }
       if (result.kind === 'unsupported') {
