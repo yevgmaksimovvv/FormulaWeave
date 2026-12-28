@@ -275,6 +275,52 @@ export function createEditor(mountField=mountMathField) {
   });
 
   const focusTabs=setupPalette(insert);
+  $('paletteSearch').onpointerdown=event=>{
+    if(event.pointerType==='mouse') event.preventDefault();
+  };
+  $('paletteSearch').onclick=()=>{
+    if(session.composing) return;
+    const current=binding.checkpoint();
+    const inSource=document.activeElement===source;
+    const {value,selectionStart:start,selectionEnd:end}=source;
+    const {view,draft}=session.current;
+    if(!inSource) focus();
+    dialogs.search(({latex,template})=>{
+      if(!current() || view!==session.current.view || source.value!==value) {
+        return shell.notify('Формула изменилась. Выберите место вставки ещё раз.','warning');
+      }
+      if(inSource) {
+        source.focus();
+        source.setSelectionRange(start,end);
+        if(view!=='latex' && !(view==='auto' && (!value || draft.format==='latex' || /^[A-Za-z0-9+ =-]*$/.test(value)))) {
+          return shell.notify('Вставьте знак в визуальное поле или выберите формат LaTeX. Ввод сохранён.','warning');
+        }
+        let selected=value.slice(start,end);
+        if(selected && ['power','index','sum','integral','limit'].includes(template) &&
+            !/^(?:[\p{L}\p{N}]|\\[a-zA-Z]+)$/u.test(selected)) {
+          selected='\\left('+selected+'\\right)';
+        }
+        const substitute = text => text.replace(/#\?/g,'').replace(/#0/g,()=>selected);
+        const afterBase = start > 0 && (template === 'power' || template === 'index');
+        const marker = selected || afterBase ? latex.indexOf('#?') : latex.search(/#[0?]/);
+        let slot = marker === -1 ? -1 : substitute(latex.slice(0,marker)).length;
+        let piece=substitute(latex);
+        if (/\\[A-Za-z]+$/.test(piece) && /[A-Za-z]/.test(value[end]??'')) piece+=' ';
+        if (/\\[A-Za-z]*$/.test(value.slice(0,start)) && /^[A-Za-z]/.test(piece)) {
+          piece=' '+piece;
+          if (slot !== -1) slot++;
+        }
+        source.setRangeText(piece,start,end,'end');
+        if (slot !== -1) source.setSelectionRange(start+slot,start+slot);
+        commitSource();
+        return;
+      }
+      if(field.disabled || draft.kind==='invalid' || (draft.source && field.empty)) {
+        return shell.notify('Исправьте запись в строке ввода. Текущий текст сохранён.','warning');
+      }
+      insert(latex,template);
+    });
+  };
   attachControls({field,source,focus,focusTabs,command,notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
   source.addEventListener('focus',showWarning);
   element.addEventListener('focus',()=>requestAnimationFrame(showWarning));
