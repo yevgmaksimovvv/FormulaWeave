@@ -100,9 +100,9 @@ try {
     await page.waitForFunction(()=>!document.querySelector('#editorAlert').textContent);
     await pause(2300);
     await keys('Alt+2');
-    await pause(500);
+    if(attempt!==0) await pause(500);
     await keys('Alt+1');
-    await pause(850);
+    if(attempt!==0) await pause(850);
     const beforeWarning=(await log()).length;
     await keys(...(attempt===0 ? ['Backspace','Backspace'] : ['Backspace']));
     const warning=page.locator('#warning[role=alert]');

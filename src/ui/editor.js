@@ -270,7 +270,8 @@ export function createEditor(mountField=mountMathField) {
       '<kbd>←</kbd><kbd>→</kbd> Курсор <kbd class="next">↑</kbd><kbd class="secondary">↓</kbd><span class="secondary">Между строками</span>';
     hintState=nextHint;
     description=kind==='invalid'?error:describe(tree);
-    field.describe(description);
+    // The focused shadow textbox cannot reference the outer warning by ID.
+    field.describe(description, !ready && role==='alert' && !description.includes(warning) ? warning : '');
     workspace.refresh();
     resize();
     if(warning && (!hintOnly || boundaries) && revealWarning) requestAnimationFrame(showWarning);
