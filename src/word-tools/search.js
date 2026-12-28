@@ -1,6 +1,5 @@
 import { createNavigator } from '../ui/formula-navigator.js';
 import { el, options } from '../docx/panel-view.js';
-import { groupNotation } from '../docx/notation-groups.js';
 import { groupMatches } from '../docx/results.js';
 import { editCount, formulaCount } from '../docx/vocabulary.js';
 import { matchRow, showComparison } from './view.js';
@@ -182,7 +181,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     try {
       if (choose !== true) found = tools.search(query);
       if (mode) {
-        const result = groupNotation(found, mode, choice.value);
+        const result = tools.chooseNotation(found, choice.value);
         if (choose !== true) {
           const fragment = document.createDocumentFragment();
           for (const group of result.groups) fragment.append(new Option(group.label, group.value));

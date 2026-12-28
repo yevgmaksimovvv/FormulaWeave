@@ -199,18 +199,27 @@ export function createDocxService(core) {
         return { ...version, hit: { ...item, context:'', text:'', matched:'',
           omml: hit.kind === 'formula' && !hit.readOnly ? item.omml : null } };
       }
-      case 'search':
+      case 'search': {
         cancel();
+        const previous = found?.notationContext;
         found = null;
         if (command.query?.notation) {
-          const { notation, notationGroup } = command.query;
-          const { hits, groups } = groupNotation(doc.search(command.query), notation, notationGroup);
+          const { notation, notationGroup, ...filters } = command.query;
+          const signature = JSON.stringify([notation,Object.keys(filters).sort().map(key=>[key,filters[key]])]);
+          const context = notationGroup ? previous : { prefix:uniqueId() + ':', signature };
+          check(context && context.signature === signature &&
+            (!notationGroup || (typeof notationGroup === 'string' && notationGroup.startsWith(context.prefix))), staleTarget);
+          const choice = notationGroup ? notationGroup.slice(context.prefix.length) : '';
+          check(!notationGroup || !!choice, staleTarget);
+          const { hits, groups } = groupNotation(doc.search(command.query), notation, choice);
           found = results(hits);
-          found.groupSelected = notation === 'symbols' && !!notationGroup;
+          found.notationContext = context;
+          found.groupSelected = notation === 'symbols' && !!choice;
           if (!found.groupSelected) found.summary.available = 0;
-          found.summary.notationGroups = groups;
+          found.summary.notationGroups = groups.map(({value,label})=>({value:context.prefix + value,label}));
         } else found = results(doc.search(command.query));
         return { ...version, ...found.summary };
+      }
       case 'page':
       case 'all':
         check(found && found.summary.searchId === command.searchId, staleTarget);

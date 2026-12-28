@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { unzipSync } from 'fflate';
 import * as core from '../../src/core/index.js';
-import { demoDocx, openDocx } from '../../src/docx/index.js';
+import { groupNotation } from '../../src/docx/notation-groups.js';
+import { demoDocx, openDocx, searchOmml } from '../../src/docx/index.js';
 import { createDocxService, pageSize } from '../../src/docx/processor-entry.js';
 import { basic, formula, fraction, p, run, sample } from './fixtures.js';
 
@@ -361,7 +362,11 @@ test('Обозначения разделяют алфавиты, начерта
   assert.throws(()=>send('all',{searchId:all.searchId}));
   for (const word of ['Латиница','Кириллица','Греческий','Вектор','Полужирное','Числитель','Знаменатель'])
     assert.ok(groups.some(g=>g.label.includes(word)),word);
-  const picked=groups.find(g=>g.label.includes('Знаменатель')).value;
+  const older=groups.find(g=>g.label.includes('Знаменатель')).value;
+  assert.throws(()=>send('search',{query:{...query,notationGroup:older,role:'numerator'}}));
+  const latest=send('search',{query}).notationGroups;
+  const picked=latest.find(g=>g.label.includes('Знаменатель')).value;
+  assert.notEqual(picked,older);
   const { searchId }=send('search',{query:{...query,notationGroup:picked}});
   const { targetIds }=send('all',{searchId});
   assert.equal(targetIds.length,1);
@@ -380,4 +385,43 @@ test('В повторах значимы границы чисел, порядо
   const hit=send('page',{searchId:found.searchId}).groups[0][0];
   assert.throws(()=>send('prepare',edit(hit.id)));
   assert.throws(()=>send('bind',{targetId:hit.id,scope:'formula'}));
+});
+
+const bold = text => '<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>' + text + '</m:t></m:r>';
+
+test('Граница слова или числа сохраняется при смене начертания', () => {
+  function key(num) {
+    const hits = searchOmml(formula(fraction(num, run('x'))), { notation: 'repeats' });
+    assert.equal(hits.length, 1);
+    return hits[0].notation.key;
+  }
+  for (const [a,b] of [['1','2'], ['x','y']]) {
+    const separated = key(run(a + ' ') + bold(b));
+    assert.notEqual(separated, key(run(a) + bold(b)));
+    assert.equal(separated, key(run(a) + bold(' ' + b)));
+    assert.equal(separated, key(run(a + '  ') + bold(' ' + b)));
+    assert.notEqual(key(run(a) + bold(' ') + run(b)), key(run(a + b)));
+    assert.equal(key(run(a + ' + ') + bold(b)), key(run(a + '+') + bold(b)));
+  }
+});
+
+test('Тип контейнера, знак и положение различают группы и их подписи', () => {
+  const base = '<m:e>' + run('T') + '</m:e>';
+  function group(chr, pos) {
+    return '<m:groupChr><m:groupChrPr><m:chr m:val="' + chr +
+      '"/><m:pos m:val="' + pos + '"/></m:groupChrPr>' + base + '</m:groupChr>';
+  }
+  const cases = [
+    group('→','top'), group('←','top'), group('→','bot'),
+    '<m:bar><m:barPr><m:pos m:val="top"/></m:barPr>' + base + '</m:bar>',
+    '<m:sSub>' + base + '<m:sub>' + run('i') + '</m:sub></m:sSub>',
+    '<m:sSup>' + base + '<m:sup>' + run('2') + '</m:sup></m:sSup>',
+  ];
+  const hits = searchOmml(formula(cases.join('') + cases[0]), { notation: 'symbols', symbol: 'T' });
+  assert.equal(hits.length, cases.length + 1);
+  assert.equal(new Set(hits.map(h => h.notation.key)).size, cases.length);
+  assert.equal(new Set(hits.map(h => h.notation.face)).size, cases.length);
+  const { groups } = groupNotation(hits, 'symbols');
+  assert.equal(groups.length, cases.length);
+  assert.equal(groupNotation(hits, 'symbols', groups[0].value).hits.length, 2);
 });

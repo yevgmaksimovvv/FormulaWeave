@@ -1,3 +1,4 @@
+import { groupNotation } from '../docx/notation-groups.js';
 import { isRecord } from '../contracts/input.js';
 
 // The main-story XML and COM objects stay in Word. The editor sees isolated
@@ -138,10 +139,33 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
   let running = false;
   let generation = 0;
   let hits = new WeakMap();
+  let notation = null;
+
+  function forgetGroup() {
+    proposal++;
+    pending = null;
+    hits = new WeakMap();
+  }
+
+  function chooseNotation(rows, choice = '') {
+    requireValue(scan && notation && notation.rows === rows);
+    forgetGroup();
+    const result = groupNotation(rows, notation.mode, choice);
+    if (notation.mode !== 'symbols' || !choice) return result;
+    // Только текущая группа получает объекты, пригодные для подтверждения.
+    const visible = result.hits.map(row => {
+      const current = Object.freeze({ ...row });
+      const entry = notation.slots.get(row);
+      if (entry) hits.set(current, entry);
+      return current;
+    });
+    return { groups: result.groups, hits: visible };
+  }
 
   function reset() {
     generation++;
     scan = token = pending = null;
+    notation = null;
     hits = new WeakMap();
   }
 
@@ -182,6 +206,9 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
 
   function search(query = {}) {
     requireValue(scan);
+    if (notation || query.notation) forgetGroup();
+    notation = null;
+    const slots = query.notation ? new WeakMap() : hits;
     const results = [];
     let units = 0;
     const { shape, role, within, symbol, format, fragment, text, similar, includeSkipped } = query;
@@ -199,13 +226,14 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
         const row = Object.freeze({
           id: item.id + '.' + hit.id, objectId: item.id, item, matched: hit.matched,
           ...(hit.notation ? { notation: Object.freeze({ ...hit.notation }) } : {}),
-          shape: hit.shape, role: hit.role, roles: hit.roles, canReplace: !!slot,
+          shape: hit.shape, role: hit.role, roles: hit.roles && Object.freeze([...hit.roles]), canReplace: !!slot,
           readOnly: item.readOnly || hit.readOnly || (slot ? '' : query.notation === 'repeats' ? 'Повторы доступны только для просмотра.' : symbol || query.notation ? unsupported : 'Для замены задайте точный символ.'),
         });
-        if (slot) hits.set(row, { slot, item, hit });
+        if (slot && (symbol || query.notation === 'symbols')) slots.set(row, { slot, item, hit });
         results.push(row);
       }
     }
+    if (query.notation) notation = { mode: query.notation, rows: results, slots };
     return Object.freeze(results);
   }
 
@@ -270,7 +298,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
   }
 
   return Object.freeze({
-    refresh, search, prepare, reset,
+    refresh, search, chooseNotation, prepare, reset,
     discardPreview() { proposal++; pending = null; },
     get snapshot() { return scan; },
     async apply(preview) {

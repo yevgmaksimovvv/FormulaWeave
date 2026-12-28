@@ -151,3 +151,49 @@ test('Устаревшее подтверждение правки, перехо
     assert.equal(client.snapshot, null);
   }
 });
+
+test('Word разрешает только текущую группу обозначений из последнего поиска', async () => {
+  const data = snapshot();
+  const first = data.items[0];
+  data.items.push({ ...first, id: 'm2', sectionId: 's2', section: 'Второй',
+    slots: [{ ...first.slots[0], key: 'm2.0' }] });
+  let calls = 0;
+  const client = createWordTools(action => {
+    if (action === 'tools.scan') return data;
+    calls++;
+    return preview();
+  }, {
+    ...sampleMath,
+    searchOmml() {
+      return [{ ...sampleMath.searchOmml()[0], shape: 'fraction', roles: ['denominator'],
+        notation: { key: 'T', label: 'T', face: 'Курсив', alphabet: 'Латиница' } }];
+    },
+  });
+  await client.refresh();
+  const query = { notation: 'symbols' };
+  const rows = client.search(query);
+  const overview = client.chooseNotation(rows);
+  assert.equal(overview.groups.length, 2);
+  const [a, b] = overview.groups;
+  const reject = selection => assert.rejects(client.prepare(selection, 'τ'), /изменился/);
+  await reject([rows[0]]);
+  await reject(overview.hits);
+  const group = client.chooseNotation(rows, a.value).hits;
+  await reject([group[0], rows[1]]);
+  const plan = await client.prepare(group, 'τ');
+  const other = client.chooseNotation(rows, b.value).hits;
+  await assert.rejects(client.apply(plan), /изменился/);
+  await reject(group);
+  await reject([...group, ...other]);
+  client.chooseNotation(rows);
+  await reject(other);
+  const again = client.chooseNotation(rows, a.value).hits;
+  const next = client.search(query);
+  assert.throws(() => client.chooseNotation(rows, a.value), /изменился/);
+  await reject(again);
+  await reject([next[0]]);
+  const repeats = client.search({ notation: 'repeats' });
+  const repeated = client.chooseNotation(repeats);
+  await reject(client.chooseNotation(repeats, repeated.groups[0].value).hits);
+  assert.equal(calls, 1);
+});

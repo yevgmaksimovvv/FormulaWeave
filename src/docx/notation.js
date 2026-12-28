@@ -34,6 +34,30 @@ function runFace(run) {
   return labels.join(' · ') || 'По умолчанию';
 }
 
+const containers = new Map(Object.entries({
+  f: 'Дробь', rad: 'Корень', sSub: 'Нижний индекс', sSup: 'Степень',
+  sSubSup: 'Оба индекса', sPre: 'Левые индексы', nary: 'Оператор',
+  func: 'Функция', limLow: 'Нижний предел', limUpp: 'Верхний предел',
+  d: 'Скобки', m: 'Матрица', eqArr: 'Система', bar: 'Черта',
+  acc: 'Акцент', groupChr: 'Групповой знак', box: 'Блок',
+  borderBox: 'Рамка', phant: 'Скрытый фрагмент',
+}));
+
+function symbolPath(run) {
+  const path = [], labels = [];
+  for (let el = run.parentNode; isMath(el); el = el.parentNode) {
+    const name = el.localName;
+    if (!containers.has(name)) continue;
+    const pr = child(el, name + 'Pr');
+    const chr = attr(child(pr, 'chr'));
+    const pos = attr(child(pr, 'pos'));
+    path.push(chr == null && pos == null ? name : [name, chr, pos]);
+    const side = pos === 'top' ? 'сверху' : pos === 'bot' ? 'снизу' : pos;
+    labels.push([containers.get(name), chr, side].filter(Boolean).join(' '));
+  }
+  return { path: path.reverse(), caption: labels.reverse().join(' → ') };
+}
+
 // Каноническая запись сохраняет аргументы, знаки и порядок. Пробел
 // внутри слова или числа отличается от отсутствия пробела.
 function structure(root, faceFor) {
@@ -41,13 +65,24 @@ function structure(root, faceFor) {
   function visit(el) {
     const result = [el.localName, attr(el)];
     let text = '', face = '', literal = false;
+    let pendingSpace = false, previousToken = false;
+    const startsToken = /^[\p{L}\p{N}\p{M}_]/u;
+    const endsToken = /[\p{L}\p{N}\p{M}_]$/u;
     function flush() {
       const value = literal ? text : text.replace(/[ \t\r\n]+/g, ' ')
         .replace(/^ | $/g, '').replace(/ ?([+=−*/<>-]) ?/g, '$1');
+      // Разделитель может принадлежать любому из двух начертаний
+      // или отдельному фрагменту, содержащему только пробелы.
+      const leading = !literal && /^[ \t\r\n]/.test(text);
       if (value) {
+        if (previousToken && (pendingSpace || leading) && startsToken.test(value)) {
+          result.push(['space']);
+        }
         result.push(['text', face, value]);
         faces.add(face);
-      }
+        previousToken = endsToken.test(value);
+        pendingSpace = !literal && /[ \t\r\n]$/.test(text);
+      } else if (leading) pendingSpace = true;
       text = '';
     }
     for (const c of el.children) {
@@ -61,6 +96,7 @@ function structure(root, faceFor) {
         for (const t of c.children) if (isMath(t, 't')) text += t.textContent;
       } else {
         flush();
+        previousToken = pendingSpace = false;
         const part = visit(c);
         if (!c.localName.endsWith('Pr') || part.length > 2 || part[1] !== null) result.push(part);
       }
@@ -76,7 +112,7 @@ function structure(root, faceFor) {
 }
 
 export function notationReader() {
-  const faces = new WeakMap();
+  const faces = new WeakMap(), paths = new WeakMap();
   const fail = 'Слишком большой объём обозначений. Уточните раздел или структуру.';
   let sourceLeft = 8 * 1024 * 1024, keyLeft = 4 * 1024 * 1024;
   function faceFor(run) {
@@ -90,7 +126,12 @@ export function notationReader() {
   return (unit, symbol, matched, doc) => {
     let result;
     if (symbol) {
-      result = { key: matched, label: matched, alphabet: alphabet(matched), face: faceFor(unit.node) };
+      if (!paths.has(unit.node)) paths.set(unit.node, symbolPath(unit.node));
+      const { path, caption } = paths.get(unit.node);
+      const key = path.length ? JSON.stringify([matched, path]) : matched;
+      const face = [faceFor(unit.node), caption].filter(Boolean).join(' · ');
+      check(face.length <= 2048, fail);
+      result = { key, label: matched, alphabet: alphabet(matched), face };
     } else {
       const span = doc.span(unit.node);
       sourceLeft -= span.end - span.start;
