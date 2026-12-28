@@ -60,7 +60,8 @@ export function describe(tree) {
       case 'matrix':
         if (node.layout==='equations') return words([
           `Начало многострочного выражения. Строк ${node.rows.length}.`,
-          ...node.rows.map(([entry],i)=>`Строка ${i+1}. ${sentence(read(entry))}`),
+          ...node.rows.map(([entry,right],i)=>words([`Строка ${i+1}.`,sentence(read(entry)),
+            right && block('Точка выравнивания',right,'Конец строки')])),
           'Конец многострочного выражения.',
         ]);
         return words([

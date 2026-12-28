@@ -8,6 +8,8 @@ const sessionFiles = new Set([
   'src/session/appearance.js', 'src/session/dialect.js', 'src/session/draft.js',
   'src/session/field.js', 'src/session/index.js', 'src/session/projection.js',
   'src/session/reorder.js', 'src/session/matrix.js',
+  // Pure range scanner. Only core notation and limits, no file access.
+  'src/files/environments.js',
 ]);
 
 export async function buildScripts(root, out, editor) {

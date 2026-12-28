@@ -21,7 +21,7 @@ export type FormulaNode =
   | { type: 'enclosure'; body: FormulaNode; notation: 'box' | 'cancel' | 'phantom' }
   | { type: 'function'; name: FormulaNode; body: FormulaNode }
   | { type: 'nary'; operator: string; sub: OptionalArgument; sup: OptionalArgument; body: FormulaNode; position: 'side' | 'limits' }
-  | { type: 'matrix'; rows: MatrixCell[][]; layout: 'matrix' | 'equations' };
+  | { type: 'matrix'; rows: MatrixCell[][]; layout: 'matrix' | 'equations'; aligned?: true };
 
 export type NodeOf<T extends FormulaNode['type']> = Extract<FormulaNode, { type: T }>;
 export type Warn = (message: string) => void;

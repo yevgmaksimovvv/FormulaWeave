@@ -130,7 +130,7 @@ export function matchesVisualMatrices(draft, expanded) {
     if(a===b || a==null && b==null) return true;
     if(!a || !b || typeof a!=='object' || typeof b!=='object') return false;
     if(Array.isArray(b)) return Array.isArray(a) && a.length===b.length && b.every((v,i)=>same(a[i],v));
-    return Object.keys(b).every(key=>same(a[key],b[key]));
+    return a.aligned===b.aligned && Object.keys(b).every(key=>same(a[key],b[key]));
   }
   try {
     if(countSlots(expanded)!==countSlots(draft.source)) return false;

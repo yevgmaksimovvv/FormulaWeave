@@ -208,7 +208,7 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
     if (pairs.has(c) || closing.has(c) || ['/', '∣', '↑', '↓', '<', '>'].includes(c)) return c;
     error('Ожидалась скобка или точка для открытой стороны.');
   }
-  function matrixBody(stops, split, nextLine, layout = 'matrix') {
+  function matrixBody(stops, split, nextLine, layout = 'matrix', aligned = false) {
     const rows = [];
     let line = [];
     for (;;) {
@@ -228,7 +228,7 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
       const endOfEnvironment = peek() === '\\end' && format !== 'mathlive';
       if (stops.includes(peek()) && (layout === 'matrix' || endOfEnvironment)) break;
       if (layout === 'equations' && peek() === '\\end') emptyRowEnds?.push(token(-1).originalEnd);
-      if (layout === 'equations' && (peek() === '[' || peek() === '*')) {
+      if ((layout === 'equations' || aligned) && (peek() === '[' || peek() === '*')) {
         error('Неоднозначный перенос строки. Заключите начало следующей строки в группу или уберите параметр переноса.');
       }
       // Начало строки может быть параметром переноса. Смотрим на исходный
@@ -261,10 +261,14 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
       rawGroup();
       warn('Настройки выравнивания столбцов array опущены.');
     }
-    if (['aligned', 'split', 'smallmatrix'].includes(name)) warn('В таблице не перенесены интервалы и выравнивание.');
-    const body = matrixBody(['\\end'], ['&'], ['\\\\'], name === 'gathered' ? 'equations' : 'matrix');
+    if (['split', 'smallmatrix'].includes(name)) warn('В таблице не перенесены интервалы и выравнивание.');
+    const body = matrixBody(['\\end'], ['&'], ['\\\\'], name === 'gathered' ? 'equations' : 'matrix', name === 'aligned');
     expect('\\end');
     if (rawGroup().trim() !== name) error('Названия начала и конца окружения не совпадают.');
+    if (name === 'aligned') {
+      if (body.rows.every(line => line.length === 2)) return { ...body, layout: 'equations', aligned: true };
+      warn('В aligned поддерживается одна точка выравнивания в каждой строке. Сохранены ячейки таблицы без выравнивания.');
+    }
     return matrixWithFence(name, body);
   }
   function keyboardMatrix(name) {
