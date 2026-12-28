@@ -408,7 +408,9 @@ namespace FormulaWeave.Word
                 }
                 if (!AutoEnabled(control))
                 {
-                    if (notice == PendingCopy) Report(Off);
+                    // InterruptedCopy can have overlaid the failure notice.
+                    // Invalidate the cached label even if that notice did not change.
+                    Report(notice == PendingCopy ? Off : notice);
                     return;
                 }
                 if (service == null || !service.Ready)
