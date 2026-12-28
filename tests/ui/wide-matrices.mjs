@@ -377,6 +377,14 @@ async function matrixEdits(browser,browserPage) {
   assert.deepEqual(tree(await source()),expected);
   await setTarget('mathml');
   await click('copy');
+  // More than one empty cell can require scrolling the warning list.
+  const confirm=page.getByRole('button',{name:'Скопировать',exact:true});
+  if (await confirm.isDisabled()) {
+    const warnings=id('copy-warnings');
+    assert.ok(await warnings.evaluate(el=>el.scrollHeight>el.clientHeight));
+    await warnings.focus();
+    await press('End');
+  }
   await button('Скопировать');
   const xml=(await writes()).at(-1);
   assert.deepEqual(tree(xml,'mathml'),expected);
