@@ -297,6 +297,150 @@ async function structure() {
   await done('Фрагмент по структуре в колонтитуле Strict');
 }
 
+async function allNumberLocations() {
+  const { page, dw, click, upload, download, done } = await start();
+  const heading = label => p('<w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>'+label+'</w:t></w:r>');
+  function equation(id, chapter, value, mark=true) {
+    const key='FWEqu'+String(id).padStart(32,'0');
+    const code='SEQ FormulaWeaveH1R \\r '+value+' \\# &quot;\''+chapter+'.\'0&quot;';
+    return p(formula(run('x'))+'<w:r><w:t xml:space="preserve"> (</w:t></w:r>'+
+      (mark?'<w:bookmarkStart w:id="'+id+'" w:name="'+key+'"/>':'')+
+      '<w:fldSimple w:instr="'+code+'"><w:r><w:t>'+chapter+'.'+value+'</w:t></w:r></w:fldSimple>'+
+      (mark?'<w:bookmarkEnd w:id="'+id+'"/>':'')+'<w:r><w:t>)</w:t></w:r>');
+  }
+  const link=p('<w:r><w:t>См. (</w:t></w:r><w:bookmarkStart w:id="6" w:name="FWRef'+'b'.repeat(32)+'"/>'+
+    '<w:fldSimple w:instr="REF FWEqu'+'5'.padStart(32,'0')+' \\h"><w:r><w:t>2.2</w:t></w:r></w:fldSimple>'+
+    '<w:bookmarkEnd w:id="6"/><w:r><w:t>)</w:t></w:r>');
+  const original=sample(heading('Метод')+equation(1,1,1)+equation(2,1,3)+equation(3,1,3)+
+    heading('Метод')+equation(4,2,1)+equation(5,2,2,false)+link);
+  await upload(original);
+  await dw('document').waitFor();
+  await idle(page);
+  await click('diagnose');
+  const expected={gap:['o4','o1','o3'],duplicate:['o6','o3','o5'],missing:['o10','o9'],broken:['o11','o9']};
+  const rows=dw('findings').locator('article');
+  assert.equal(await rows.count(),Object.keys(expected).length);
+  for (const [code,ids] of Object.entries(expected)) {
+    const article=dw('findings').locator('[data-code="'+code+'"]');
+    const jumps=article.locator('.dw-source,.dw-target');
+    assert.equal(await jumps.count(),ids.length,code);
+    for(const [i,id] of ids.entries()) {
+      await jumps.nth(i).click();
+      await idle(page);
+      assert.equal(await dw('located').getAttribute('data-id'),id);
+      assert.ok(await dw('located').isVisible());
+    }
+  }
+  assert.equal(await dw('undo').isEnabled(),false);
+  assert.deepEqual(unzipSync((await download()).bytes),unzipSync(original));
+  await done('Две главы, повреждённая закладка, пропуск, повтор и все переходы отчёта');
+}
+
+async function numberReport() {
+  const { page, dw, name, click, upload, download, done } = await start();
+  const body = [1, 3, 3].map((number, i) => {
+    const key = 'FWEqu' + String(i + 1).padStart(32, '0');
+    return p(formula(run('x')) + '<w:r><w:t xml:space="preserve"> (</w:t></w:r>' +
+      '<w:bookmarkStart w:id="' + i + '" w:name="' + key + '"/>' +
+      '<w:fldSimple w:instr=" SEQ FormulaWeave "><w:r><w:t>' + number + '</w:t></w:r></w:fldSimple>' +
+      '<w:bookmarkEnd w:id="' + i + '"/><w:r><w:t>)</w:t></w:r>');
+  }).join('');
+  await upload(sample(body));
+  await dw('document').waitFor();
+  await idle(page);
+  await name('find').fill('x');
+  await name('replace').fill('r');
+  await idle(page);
+  const selected = dw('rows').locator('.dw-check input').first();
+  await selected.check();
+  await idle(page);
+  assert.equal(await dw('apply').isEnabled(), true);
+  await click('diagnose');
+  const gaps = dw('findings').locator('[data-code="gap"]');
+  const duplicates = dw('findings').locator('[data-code="duplicate"]');
+  assert.equal(await gaps.count(), 1);
+  const count = await duplicates.count();
+  assert.ok(count > 0);
+  const visited = new Set();
+  for (const selector of ['.dw-source', '.dw-target']) {
+    const jump = duplicates.first().locator(selector).first();
+    const id = await jump.getAttribute('data-id');
+    assert.ok(id);
+    await jump.click();
+    await idle(page);
+    assert.equal(await dw('located').getAttribute('data-id'), id);
+    assert.equal(await dw('located').isVisible(), true);
+    visited.add(id);
+  }
+  assert.equal(visited.size, 2);
+  await gaps.locator('.dw-exclude').click();
+  assert.equal(await gaps.count(), 0);
+  await duplicates.first().locator('.dw-exclude').click();
+  assert.equal(await duplicates.count(), count - 1);
+  await click('diagnose');
+  await click('diagnose');
+  assert.equal(await gaps.count(), 0);
+  await click('restore-findings');
+  assert.equal(await gaps.count(), 1);
+  assert.equal(await duplicates.count(), count);
+  await gaps.locator('.dw-exclude').click();
+  assert.equal(await dw('undo').isEnabled(), false);
+  assert.equal(await selected.isChecked(), true);
+  assert.equal(await dw('apply').innerText(), 'Применить 1 замену');
+  await click('apply');
+  assert.equal(await dw('report').isVisible(), false);
+  await click('diagnose');
+  assert.equal(await gaps.count(), 1);
+  assert.equal(await dw('restore-findings').isVisible(), false);
+  const { bytes } = await download();
+  assert.equal(openDocx(bytes).search({ symbol: 'r' }).length, 1);
+  assert.equal((xmlText(bytes).match(/SEQ FormulaWeave/g) ?? []).length, 3);
+  await done('Проверка номеров, переходы и исключения с сохранением плана замены');
+}
+
+async function notation() {
+  const { page, dw, name, click, upload, download, done } = await start();
+  const part = (a, b) => p(formula(fraction(run(a), run(b))));
+  const body = b => part('1', b) + part('1', 'T') + part('1 ', b) +
+    part('1', 'Т') + part('1', 'τ') + part('T', '1');
+  const original = sample(body('T'));
+  await upload(original);
+  await dw('document').waitFor();
+  await idle(page);
+  const group = name('notationGroup');
+  const blocked = async () => assert.ok(await dw('apply').isHidden() || await dw('apply').isDisabled());
+  await dw('filters').locator('[data-mode=repeats]').click();
+  await idle(page);
+  await group.selectOption({ index: 1 });
+  await idle(page);
+  assert.equal(await dw('rows').locator('.dw-row').count(), 3);
+  await blocked();
+  await dw('filters').locator('[data-mode=symbols]').click();
+  await idle(page);
+  await blocked();
+  const labels = await group.locator('option').allTextContents();
+  assert.ok(labels.some(label => label.includes('Т')));
+  assert.ok(labels.some(label => label.includes('τ')));
+  const denominator = labels.findIndex(label => label.includes('T') && /знаменател/i.test(label));
+  assert.ok(denominator > 0);
+  await group.selectOption({ index: denominator });
+  await idle(page);
+  await name('replace').fill('Z');
+  await idle(page);
+  assert.equal(await dw('rows').locator('.dw-row').count(), 3);
+  await click('all');
+  await dw('rows').locator('.dw-check input').nth(1).uncheck();
+  await idle(page);
+  assert.equal(await dw('rows').locator('.dw-added').count(), 2);
+  await click('apply');
+  const saved = (await download()).bytes;
+  assert.equal(xmlText(saved), xmlText(sample(body('Z'))));
+  assert.equal(openDocx(saved).search({ symbol: 'Z', role: 'denominator' }).length, 2);
+  await click('undo');
+  assert.deepEqual(unzipSync((await download()).bytes), unzipSync(original));
+  await done('Повтор дроби, алфавит, роль, исключение и отмена группы');
+}
+
 async function selection() {
   const { page, dw, name, click, upload, download, snapshot, done } = await start(930, 730);
   const math = formula(fraction(run('1'), run('x+x')));
@@ -1043,6 +1187,9 @@ try {
   await batch();
   await individual();
   await structure();
+  await allNumberLocations();
+  await numberReport();
+  await notation();
   await selection();
   await switchFile();
   await failures();

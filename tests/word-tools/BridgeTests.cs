@@ -176,7 +176,17 @@ namespace FormulaWeave.Word
             public bool IsRecordingCustomRecord { get; set; }
             public bool Dirty { get; set; }
             public int CustomRecordLevel { get; set; }
-            public string CustomRecordName { get; set; }
+            private string recordName;
+            public Action OnNameRead { get; set; }
+            public string CustomRecordName
+            {
+                get
+                {
+                    if (OnNameRead != null) OnNameRead();
+                    return recordName;
+                }
+                set { recordName = value; }
+            }
             public int Starts { get; private set; }
             public int Ends { get; private set; }
             public Action OnStart { get; set; }

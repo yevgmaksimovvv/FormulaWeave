@@ -45,7 +45,17 @@ namespace FormulaWeave.Tests
     {
         public int Starts, Ends;
         public bool IsRecordingCustomRecord;
-        public string CustomRecordName;
+        private string recordName;
+        public Action OnNameRead { get; set; }
+        public string CustomRecordName
+        {
+            get
+            {
+                if (OnNameRead != null) OnNameRead();
+                return recordName;
+            }
+            set { recordName = value; }
+        }
         public Action OnStart, OnEnd;
         public int CustomRecordLevel { get; set; }
         public void StartCustomRecord(string name)

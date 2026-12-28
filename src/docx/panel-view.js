@@ -88,6 +88,16 @@ export function createPanel(editor) {
       </div>
       <details id="dw-skips" hidden><summary></summary><ul></ul></details>
       <p class="dw-warning" id="dw-reason" hidden></p>
+      <div class="dw-diagnostics">
+        <button type="button" id="dw-diagnose" aria-expanded="false" aria-controls="dw-report">Проверить номера и ссылки</button>
+        <section id="dw-report" aria-label="Проверка номеров и ссылок" hidden>
+          <p id="dw-report-summary" role="status" tabindex="-1"></p>
+          <p>Проверка не меняет документ. Исключения действуют до следующей правки или открытия файла.</p>
+          <button type="button" id="dw-restore-findings" hidden>Восстановить исключения</button>
+          <div id="dw-findings"></div>
+          <div id="dw-report-pages"></div>
+        </section>
+      </div>
       <div class="dw-body">
         <form id="dw-filters" aria-label="Поиск и замена">
           <div class="dw-heading">
@@ -100,6 +110,8 @@ export function createPanel(editor) {
             <button type="button" data-mode="fragment" aria-pressed="false">Выражение</button>
             <button type="button" data-mode="text" aria-pressed="false">Текст</button>
             <button type="button" data-mode="style" aria-pressed="false">Оформление</button>
+            <button type="button" data-mode="symbols" aria-pressed="false">Обозначения</button>
+            <button type="button" data-mode="repeats" aria-pressed="false">Повторы</button>
           </div>
           <div id="dw-style" hidden>
             <label class="dw-field">Цвет символов
@@ -118,6 +130,8 @@ export function createPanel(editor) {
           ${select('format', 'Формат выражения')}
           ${select('sectionId', 'Раздел')}
           ${select('role', '<span id="dw-role-title">Роль символа</span>')}
+          ${select('notationGroup', 'Группа совпадений')}
+          <p id="dw-rule" hidden></p>
           ${tick('within', 'Включая вложенные выражения')}
           <details id="dw-advanced">
             <summary>${glyph('filters')}<span>Другие фильтры</span>${glyph('menu')}</summary>

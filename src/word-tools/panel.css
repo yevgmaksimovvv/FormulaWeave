@@ -299,3 +299,17 @@ label.wt-choice:hover strong {color:var(--accent-strong)}
   #word-tools .dw-added {text-decoration:underline}
   #word-tools .dw-removed {text-decoration:underline dotted}
 }
+
+#wt-filters:not(.wt-notation) > label:has(#wt-notationGroup),
+#wt-filters.wt-repeats .dw-pair,
+#wt-filters.wt-notation #wt-extra label:has([name=similar],[name=includeSkipped]) {display:none}
+#wt-filters > label:has(#wt-notationGroup) {grid-column:1/-1;min-width:0}
+#wt-filters.wt-notation #wt-symbol::placeholder {font:13px "Segoe UI",sans-serif}
+#wt-hint {overflow-wrap:anywhere}
+
+#wt-notation {
+  order:-1;min-width:0;max-width:100%;flex:1 1 0;min-height:34px;
+  padding:4px 2px;color:var(--ink);font:500 14px/1.3 "Golos",sans-serif;
+  border:1px solid var(--line);border-radius:7px;background:var(--paper,white)
+}
+@media(max-width:310px) {#wt-notation {flex-basis:100%}}

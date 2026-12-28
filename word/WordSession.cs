@@ -314,9 +314,14 @@ namespace FormulaWeave.Word
                 int end = 0;
                 string stamp = null;
                 group.Execute(delegate {
-                    if (!ReadyToInsert(target, (object)range, structure))
-                        throw new UserError(Bridge.Changed);
-                    group.BeforeWrite(current);
+                    // Resolve native structure exactly once inside the group.
+                    // Neither validation callback may access WordOpenXML.
+                    group.BeforeWrite(() => (current == null || current()) &&
+                        ReadyToInsert(target, (object)range, structure) && (current == null || current()),
+                        () => (current == null || current()) && SelectionCurrent(target) &&
+                            Digest((string)doc.Content.Text) == target.Stamp &&
+                            Appearance((object)range) == target.Appearance && Active(target) &&
+                            (current == null || current()));
                     range.InsertXML(package);
                     group.RequireOwned();
                     if (!Active(target)) throw new UserError(WordRecord.Unknown);

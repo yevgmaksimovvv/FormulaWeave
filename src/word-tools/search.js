@@ -9,6 +9,8 @@ const pageSize = 12;
 export function setupSearch({ $, message }, tools, { go, commit, preparing, fail }) {
   const form = $('filters');
   const selected = new Set();
+  const choice = $('notationGroup');
+  let found = [];
   let scan, groups = [], hits = [], page = 0, batch = false;
   let preview, revision = 0, timer, pending = false;
   const visible = () => groups.slice(page * pageSize, (page + 1) * pageSize);
@@ -62,7 +64,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     const active = document.activeElement;
     const focus = active?.dataset.choice;
     const bucket = visible();
-    const available = bucket.flat().filter(hit => hit.canReplace);
+    const available = batch ? bucket.flat().filter(hit => hit.canReplace) : [];
     const picked = available.filter(hit => selected.has(hit.id)).length;
     const all = $('all');
     all.checked = picked > 0 && picked === available.length;
@@ -131,6 +133,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
   }
 
   function changed() {
+    tools.discardPreview?.();
     revision++;
     clearTimeout(timer);
     preview = null;
@@ -139,7 +142,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
   }
 
   function toggle(entries, checked) {
-    if (!scan) return;
+    if (!scan || !batch) return;
     changed();
     for (const entry of entries) {
       if (checked) selected.add(entry.id);
@@ -149,27 +152,59 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     schedule();
   }
 
-  function filter() {
+  function filter(choose = false) {
     if (!scan) return;
     changed();
     page = 0;
     selected.clear();
+    const mode = $('notation').value;
+    const repeat = mode === 'repeats';
+    form.classList.toggle('wt-notation', !!mode);
+    form.classList.toggle('wt-repeats', repeat);
+    $('symbol').disabled = repeat;
+    $('symbol').placeholder = mode === 'symbols' ? 'Все буквы' : 'T';
+    for (const key of ['similar', 'includeSkipped']) form.elements.namedItem(key).disabled = !!mode;
+    if (choose !== true) {
+      found = [];
+      choice.replaceChildren(new Option('Все группы', ''));
+    }
     const query = Object.fromEntries(new FormData(form));
-    query.symbol = query.symbol.trim();
+    delete query.notationGroup;
+    delete query.replace;
+    query.symbol = (query.symbol || '').trim();
     query.number = query.number.trim();
     const section = scan.sections.find(s => s.id === query.sectionId);
     message('section-start', section ? 'С абзаца ' + section.paragraph : '');
-    batch = !!query.symbol;
     hits = [];
-    try { hits = tools.search(query); }
-    catch (error) { message('problem', error.message); }
+    batch = !mode && !!query.symbol;
+    let caption = '';
+    try {
+      if (choose !== true) found = tools.search(query);
+      if (mode) {
+        const result = tools.chooseNotation(found, choice.value);
+        if (choose !== true) {
+          const fragment = document.createDocumentFragment();
+          for (const group of result.groups) fragment.append(new Option(group.label, group.value));
+          choice.append(fragment);
+        }
+        const current = result.groups.find(group => group.value === choice.value);
+        caption = current?.label || '';
+        batch = mode === 'symbols' && !!current;
+        hits = result.hits;
+      } else hits = found;
+    } catch (error) { message('problem', error.message); }
+    choice.disabled = !mode || choice.options.length < 2;
+    $('replace').disabled = !!mode && !batch;
     groups = groupMatches(hits);
     const matching = groups.length === 1 && scan.items.length === 1 ?
       'Найдена 1 формула' : 'Найдено ' + groups.length + ' из ' + scan.items.length + ' формул';
     $('count').textContent = batch || Object.values(query).some(Boolean) ? matching : formulaCount(groups.length);
     const notes = [];
     const locked = hits.filter(hit => !hit.canReplace).length;
-    if (!batch && groups.length) notes.push('Введите символ и замену, затем отметьте совпадения.');
+    if (caption) notes.push(caption + '.');
+    if (repeat) notes.push('Повторы доступны только для просмотра.');
+    else if (mode && !batch && groups.length) notes.push('Для замены выберите одну группу. Похожие буквы разных алфавитов показаны отдельно.');
+    else if (!batch && groups.length) notes.push('Введите символ и замену, затем отметьте совпадения.');
     if (batch && locked) notes.push('Только для просмотра — ' + locked + '.');
     if (groups.length > pageSize && batch) notes.push('Общий флажок выбирает совпадения на текущей странице.');
     if (batch && hits.length !== groups.length) notes.push('Всего вхождений — ' + hits.length + '.');
@@ -193,11 +228,16 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
   form.onsubmit = event => event.preventDefault();
   form.oninput = event => {
     if (event.isComposing) return changed();
-    if (event.target !== $('replace')) return filter();
+    if (event.target === $('notation')) {
+      $('symbol').value = '';
+      $('replace').value = '';
+    }
+    if (event.target !== $('replace')) return filter(event.target === choice);
     changed();
     draw();
     schedule();
   };
+  $('notation').oninput = form.oninput;
   form.oncompositionend = filter;
   $('all').onchange = () => toggle(visible().flat().filter(hit => hit.canReplace), $('all').checked);
   $('apply').onclick = () => {
@@ -211,7 +251,8 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     scan = null;
     navigator.clear();
     selected.clear();
-    groups = hits = [];
+    groups = hits = found = [];
+    choice.replaceChildren();
     $('rows').replaceChildren();
     $('apply').textContent = 'Применить замены';
     $('all').checked = $('all').indeterminate = false;

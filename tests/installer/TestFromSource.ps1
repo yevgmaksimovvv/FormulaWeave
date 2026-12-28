@@ -98,6 +98,8 @@ if ($CheckCombined) {
     & (Join-Path $PSScriptRoot 'ModelCandidate.ps1') -Package $package -ExchangeSha256 $verified.exchangeSha256
     & node (Join-Path $PSScriptRoot 'offline.mjs') $unpacked
     if ($LASTEXITCODE -ne 0) { throw 'Combined offline check failed.' }
+    & node (Join-Path $PSScriptRoot 'entry.mjs') $unpacked
+    if ($LASTEXITCODE -ne 0) { throw 'Portable first entry and copy failed.' }
     if ($CompareEditors) {
         $measure = Join-Path $env:RUNNER_TEMP "paired-web-$token.json"
         & node (Join-Path $root 'bench\paired-web.mjs') $unpacked $measure
@@ -116,3 +118,7 @@ if ((Get-FileHash -LiteralPath (Join-Path $second $zip)).Hash -cne $manifest.art
     throw 'The portable package changed between builds of the same revision.'
 }
 Write-Host 'OK. Identical portable ZIP offline. Rejected dirty sources, a different commit and an occupied destination.'
+
+if ($CheckCombined) {
+    & (Join-Path $PSScriptRoot 'TestPreview.ps1') -Folder $target -Revision $head -Pin $pin[0].Hash
+}

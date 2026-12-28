@@ -1,4 +1,5 @@
 import { createNavigator, showSkips } from '../ui/formula-navigator.js';
+import { setupNumberReport } from './number-report.js';
 import { createProcessor } from './processor.js';
 import { demoDocx, limits, pageSize } from './index.js';
 import { createDialog, linkEditor } from './editor-link.js';
@@ -23,6 +24,7 @@ export function attachDocx(editor, opened) {
   let operation = 0, saved = -1, requested = -1, batch = false;
   let opening, cancelOffer, lock, update, indicator, exporting;
   const filters = setupFilters(view, search, () => results?.applied ? search() : render());
+  const report = setupNumberReport($, command, exclusive, showError, scheduleScroll);
   const bridge = linkEditor(editor, {
     $, ask, current: () => doc, fileVersion: () => operation,
     command(type, data) {
@@ -48,6 +50,8 @@ export function attachDocx(editor, opened) {
     panel.setAttribute('aria-busy', String(busy || !!opening));
     $('filters').inert = !!lock;
     $('nav').inert = $('rows').inert = $('page').inert = busy;
+    $('diagnose').disabled = busy || !doc;
+    $('report').inert = busy;
     $('skips').inert = busy || selected.size > 0;
     $('single').disabled = $('open').disabled = $('example').disabled = !!lock;
     $('undo').disabled = busy || !doc?.canUndo;
@@ -55,7 +59,7 @@ export function attachDocx(editor, opened) {
     $('save').disabled = busy || !doc || !!doc.readOnly || selected.size > 0;
     $('apply').disabled = busy || !plan;
     $('continue').disabled = busy;
-    $('all').disabled = busy || !results?.available || results.available > limits.edits;
+    $('all').disabled = !batch || busy || !results?.available || results.available > limits.edits;
     const stage = opening?.stage || lock || update?.stage;
     clearTimeout(indicator);
     const stoppable = service?.mode === 'worker' && (exporting || update?.preview);
@@ -92,6 +96,7 @@ export function attachDocx(editor, opened) {
     cancelOffer?.();
     stopOpening();
     update = service = doc = results = plan = null;
+    report.reset();
     selected.clear();
     bridge.expire();
     delete panel.dataset.processor;
@@ -130,6 +135,7 @@ export function attachDocx(editor, opened) {
       service = candidate;
       panel.dataset.processor = candidate.mode;
       doc = next;
+      report.reset();
       saved = -1;
       requested = -1;
       bridge.expire();
@@ -213,6 +219,9 @@ export function attachDocx(editor, opened) {
     page = 0;
     selected.clear();
     plan = results = null;
+    $('rows').replaceChildren();
+    message('warning');
+    message('hint');
     message('alert');
     batch = false;
     return render();
@@ -261,6 +270,8 @@ export function attachDocx(editor, opened) {
   function hint({ applied, available, groupCount, matchCount }) {
     if (applied) return 'Изменения готовы. Сохраните копию DOCX или продолжите поиск.';
     if (!groupCount) return '';
+    if (results.notation === 'repeats') return 'Сравните структуру формул. Замена повторов недоступна.';
+    if (results.notation && !batch) return 'Выберите группу, чтобы проверить отдельные вхождения перед заменой.';
     if (!batch) return fields.kind.value === 'formula'
       ? 'Введите символ для групповой замены. Карандаш открывает формулу в редакторе.' : '';
     const notes = [];
@@ -290,8 +301,11 @@ export function attachDocx(editor, opened) {
         const query = filters.query();
         const found = await request('search', { query });
         if (update !== job) return;
-        results = { ...found, style: query.style };
-        batch = !!(query.symbol || query.style);
+        results = { ...found, style: query.style, notation: query.notation };
+        if (query.notation) filters.groups(found.notationGroups, query.notationGroup);
+        batch = query.notation
+          ? query.notation === 'symbols' && !!query.notationGroup && fields.notationGroup.value === query.notationGroup
+          : !!(query.symbol || query.style);
       }
       const { searchId } = results;
       if (all) {
@@ -351,7 +365,7 @@ export function attachDocx(editor, opened) {
     list.classList.toggle('dw-review', !!committed);
     list.classList.toggle('dw-browse', !committed && !batch);
     const changes = new Map(visible.changes.map(change => [change.objectId, change]));
-    const opts = { selected, toggle, batch, review: !!committed, edit: bridge.edit };
+    const opts = { selected, toggle, batch, notation: results?.notation, review: !!committed, edit: bridge.edit };
     $('rows').replaceChildren(...visible.groups.map(group => resultRow(group, changes.get(group[0].objectId), opts)));
     $('columns').hidden = !groupCount;
     paginate(groupCount);
@@ -407,10 +421,12 @@ export function attachDocx(editor, opened) {
   async function changed(next) {
     const { results: review, ...status } = next;
     doc = { ...doc, ...status };
+    report.reset();
     describeCopy();
     bridge.expire();
     message('alert');
     plan = null;
+    filters.groups();
     if (!review) return search();
     results = review;
     if (matchMedia('(max-width: 760px)').matches) filters.fold(true);
