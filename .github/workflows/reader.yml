@@ -30,7 +30,7 @@ jobs:
       - name: Prepare disposable Linux accessibility session
         run: |
           sudo apt-get -q update
-          sudo apt-get -q install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng at-spi2-core dbus-x11 xvfb xauth openbox libatk-adaptor
+          sudo apt-get -q install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng at-spi2-core dbus-x11 xvfb xauth openbox libatk-adaptor xdotool
           npx --no-install playwright install chromium
       - run: node tests/ui/a11y-flow.mjs
       - name: Test keyboard and screen reader on a virtual display

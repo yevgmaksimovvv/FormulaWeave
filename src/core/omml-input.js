@@ -51,7 +51,7 @@ const properties = new Map(Object.entries({
 
 export function readOMML(element, warn) {
   const ns = element.namespaceURI;
-  const uprightMod = new WeakSet();
+  const uprightMod = new WeakSet(), alignmentRuns = new WeakSet();
   if (ns !== office && ns !== strictOffice) throw new Error('В OMML отсутствует или неверно задано пространство имён OfficeMath.');
   const w = ns === office ? word : strictWord;
   const is = (node, key, space = ns) => node.namespaceURI === space && node.localName === key;
@@ -94,7 +94,8 @@ export function readOMML(element, warn) {
           if (!is(control, 'rPr', w)) unsupported(control);
           else for (const part of children(control)) if (!is(part, 'rFonts', w)) unsupported(part);
         }
-      } else if (child.namespaceURI !== ns || !allowed.includes(child.localName)) unsupported(child);
+      } else if (child.namespaceURI !== ns || !(allowed.includes(child.localName) ||
+          is(child, 'aln') && alignmentRuns.has(node))) unsupported(child);
       else {
         checkAttributes(child, ['val'], warn, ns);
         if (children(child).length) unsupported(child);
@@ -138,11 +139,15 @@ export function readOMML(element, warn) {
     }
     return result;
   }
-  function sequence(node, inName = false) {
+  function sequence(node, inName = false, points = null) {
     checkAttributes(node, [], warn);
     const parts = [];
     for (const child of children(node)) {
       if (is(child, 'argPr')) { unsupported(child); continue; }
+      if (points && is(child, 'r')) {
+        alignmentRuns.add(child);
+        if (flag(settings(child), 'aln')) points.push(parts.length);
+      }
       const result = read(child, inName);
       if (result.type === 'row') parts.push(...result.children);
       else parts.push(result);
@@ -160,7 +165,7 @@ export function readOMML(element, warn) {
       const sign = symbol('mod', 'operator');
       parts[i] = current.color ? style(sign, null, current.color) : sign;
     }
-    return row(parts);
+    return points ? parts : row(parts);
   }
   function read(node, inName) {
     if (node.namespaceURI !== ns) {
@@ -260,9 +265,22 @@ export function readOMML(element, warn) {
           expectParts(line, ['e']);
           return all(line, 'e').map(field => sequence(field));
         }), warn);
-      case 'eqArr':
+      case 'eqArr': {
         expectParts(node, ['e']);
-        return matrix(all(node, 'e').map(field => [sequence(field)]), warn, 'equations');
+        const lines = all(node, 'e').map(field => {
+          const points = [];
+          const parts = sequence(field, false, points);
+          return { parts, points };
+        });
+        if (lines.some(line => line.points.length)) {
+          if (lines.every(({ parts, points }) => points.length === 1 && points[0] < parts.length)) {
+            const rows = lines.map(({ parts, points: [at] }) => [row(parts.slice(0, at)), row(parts.slice(at))]);
+            return { ...matrix(rows, warn, 'equations'), aligned: true };
+          }
+          warn('В строках Word ожидается по одной точке выравнивания перед знаком. Сохранены строки без выравнивания. Сверьте исходник OMML.');
+        }
+        return matrix(lines.map(({ parts }) => [row(parts)]), warn, 'equations');
+      }
       case 'bar': case 'acc': case 'groupChr': {
         expectParts(node, ['e']);
         // Word omits the position of an underbar when saving. The standard's

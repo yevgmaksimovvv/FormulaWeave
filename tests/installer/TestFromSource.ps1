@@ -75,6 +75,14 @@ if ($CheckPortable) {
     $unpacked = "$target browser"
     if (Test-Path -LiteralPath $unpacked) { throw 'Browser test directory already exists.' }
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $unpacked)
+    if ($CheckCombined) {
+        # The browser scenario gets only the extracted ZIP, with no Windows setup tools.
+        if (!(Test-Path -LiteralPath (Join-Path $unpacked 'index.html') -PathType Leaf) -or
+            (Get-ChildItem -LiteralPath $unpacked -File -Force -Recurse |
+                Where-Object { $_.Extension -in '.exe', '.dll', '.ps1', '.msi' })) {
+            throw 'Expected a standalone browser editor without installer binaries.'
+        }
+    }
     & node (Join-Path $PSScriptRoot 'portable.mjs') $unpacked
     if ($LASTEXITCODE -ne 0) { throw 'Failed to run the extracted portable ZIP.' }
 }
