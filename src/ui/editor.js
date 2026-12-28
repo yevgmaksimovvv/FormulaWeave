@@ -132,19 +132,25 @@ export function createEditor(mountField=mountMathField) {
   const alertText=document.createElement('div');
   alertText.id='editorAlert';
   alertText.className='sr-only';
-  alertText.setAttribute('role','status');
+  alertText.setAttribute('role','alert');
   alertText.setAttribute('aria-atomic','true');
   alertText.setAttribute('aria-live','assertive');
   alertText.setAttribute('aria-relevant','additions text');
-  document.body.append(alertText);
+  $('editorPanel').prepend(alertText);
   let alertTimer, pendingAlert='';
   function deliverWarning() {
     clearTimeout(alertTimer);
+    if(shell.getPanel()!=='editor') {
+      alertText.textContent='';
+      return;
+    }
     if(!pendingAlert || alertText.textContent===pendingAlert) return;
     alertTimer=setTimeout(()=>{
       if(shell.getPanel()==='editor' && !document.querySelector('dialog[open]') &&
           !$('warning').hidden && $('warning').textContent===pendingAlert) {
-        alertText.textContent=pendingAlert;
+        const live=document.createElement('span');
+        live.textContent=pendingAlert;
+        alertText.replaceChildren(live);
       }
     },650);
   }
@@ -269,7 +275,7 @@ export function createEditor(mountField=mountMathField) {
     hintState=nextHint;
     description=kind==='invalid'?error:describe(tree);
     // The focused shadow textbox cannot reference the outer warning by ID.
-    field.describe(description, !ready && role==='alert' && !description.includes(warning) ? warning : '');
+    field.describe(description, !ready && role==='alert' ? warning : '');
     workspace.refresh();
     resize();
     if(warning && (!hintOnly || boundaries) && revealWarning) requestAnimationFrame(showWarning);

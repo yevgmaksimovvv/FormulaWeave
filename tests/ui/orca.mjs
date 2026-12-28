@@ -95,6 +95,7 @@ try {
   await keys('Shift+ArrowLeft','8');
   assert.equal(await formula(),'\\frac{x}{y8}');
   console.log('Orca structure speech order, keyboard focus, replacement, undo, redo and second edit OK');
+  let automatic=0;
   for (let attempt=0;attempt<3;attempt++) {
     // Each attempt begins after the previous live message has cleared.
     await page.waitForFunction(()=>!document.querySelector('#editorAlert').textContent);
@@ -134,14 +135,32 @@ try {
         excerpt.filter(l=>/SPEECH DISPATCHER: Speaking/i.test(l)).length,
         await page.locator('#editorAlert').textContent());
     }
-    assert.ok(announced,'Orca did not dispatch the missing denominator warning on attempt '+(attempt+1));
+    if (announced) automatic++;
+    console.log('Automatic alert after input switch',attempt+1,announced);
+    const requested=(await log()).length;
+    await keys('Alt+4');
+    await page.locator('#structureDescription').waitFor();
+    assert.match(await page.locator('#structureDescription').textContent(),/Заполните знаменатель дроби/iu);
+    let readOnRequest=false;
+    for(let i=0;i<30;i++) {
+      const speech=(await log()).slice(requested).split('\n')
+        .map(line=>line.match(/SPEECH DISPATCHER: Speaking '(.*)' as (?:string|ssml)/i)?.[1])
+        .filter(Boolean).map(s=>s.replace(/<[^>]*>/g,' ')).join(' ');
+      if (/Заполните\s+знаменатель\s+дроби/iu.test(speech)) { readOnRequest=true; break; }
+      await pause(500);
+    }
+    assert.ok(readOnRequest,'Orca missed the explicit error description');
+    await keys('Escape');
+    await page.locator('#dialog').waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'editor');
     const digit=String(4+attempt);
     await keys(digit);
     assert.equal(await formula(),'\\frac{x}{'+digit+'}');
     assert.ok(await warning.isHidden());
     assert.equal(await page.evaluate(()=>document.activeElement.id),'editor');
-    console.log('Orca dispatched the missing denominator warning after switching input mode OK',attempt+1);
+    console.log('Orca read the missing denominator warning on request OK',attempt+1);
   }
+  assert.equal(automatic,3,'Automatic speech dispatch count');
   assert.deepEqual(errors,[]);
   assert.ok(relevant.length,'No Orca option in the virtual accessibility session');
   assert.ok(spoken.length,'Orca did not report presenting the selected option');

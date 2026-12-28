@@ -100,8 +100,11 @@ export function linkDescription(field) {
   field.addEventListener('announce',event=>event.preventDefault());
   return (text,warning='')=>{
     if (exposed.textContent!==text) exposed.textContent=text;
-    const spoken=warning ? text+' '+warning : text;
-    if (local && local.textContent!==spoken) local.textContent=spoken;
+    if (local && local.textContent!==text) local.textContent=text;
+    if (sink) {
+      const ids=warning ? (text===warning ? error.id : local.id+' '+error.id) : local.id;
+      if(sink.getAttribute('aria-describedby')!==ids) sink.setAttribute('aria-describedby',ids);
+    }
     if (error && error.textContent!==warning) {
       error.textContent=warning;
       if (warning) {
