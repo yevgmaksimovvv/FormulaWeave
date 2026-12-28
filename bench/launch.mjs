@@ -90,10 +90,17 @@ async function pairMember(browser,build,profile,round) {
     }
     await ctx.addInitScript(observe);
     const page=await ctx.newPage();
+    const network=await ctx.newCDPSession(page);
+    let request;
+    network.on('Network.requestWillBeSent',event=>{
+      if(event.request.url.endsWith('/KaTeX_Math-Italic.woff2')) request=event.wallTime*1000;
+    });
+    await network.send('Network.enable');
     page.on('pageerror',()=>faults.push('page error'));
     for (const state of ['fresh','reload']) {
       const attempt={build,profile,round,state};
       attempts.push(attempt);
+      request=undefined;
       if(state==='fresh') await page.goto(url,{waitUntil:'domcontentloaded'});
       else await page.reload({waitUntil:'domcontentloaded'});
       await page.keyboard.type('x+1');
@@ -108,7 +115,7 @@ async function pairMember(browser,build,profile,round) {
         throw Error('A timing signal or input was lost');
       }
       const data=await page.evaluate(()=>({
-        ...window.timing,source:document.querySelector('#source').value,
+        ...window.timing,origin:performance.timeOrigin,source:document.querySelector('#source').value,
         focused:document.activeElement.id==='editor',
         damaged:/Не удалось прочитать/.test(document.querySelector('.fw-info p').textContent),
         count:document.querySelector('.fw-count').textContent,
@@ -120,7 +127,7 @@ async function pairMember(browser,build,profile,round) {
       assert.deepEqual(faults,[]);
       attempt.loaded=data.fontAtKey==='loaded';
       attempt.ms={focus:data.ready,key:data.key,queue:data.queue,visible:data.visible,
-        afterKey:data.visible-data.key,library:data.library,fontStart:data.fontStart};
+        afterKey:data.visible-data.key,library:data.library,fontStart:data.fontStart ?? (request-data.origin)};
       assert.ok(Object.values(attempt.ms).every(Number.isFinite), JSON.stringify(attempt));
     }
   } finally { await ctx.close(); }
