@@ -81,7 +81,9 @@ for(const [label,result] of Object.entries(reports.reopen)) {
   console.log('Route evidence',JSON.stringify(report));
 }
 console.log('Receiver attempts',JSON.stringify({total:15,native,readable,exact}));
-assert.ok(native>0,'No receiver completed a native edit and restart');
+// The complete per-route log includes known fidelity differences.
+assert.deepEqual([native,readable],[15,15]);
+assert.ok(exact>=7,'Fewer outbound structures matched than in the recorded run');
 
 let created=0,open=0,matched=0,edited=0;
 for (const [label,result] of Object.entries(reports.readback)) {
@@ -120,4 +122,5 @@ for (const [label,result] of Object.entries(reports.readback)) {
   console.log('Independent inbound',JSON.stringify(report));
 }
 console.log('Inbound attempts',JSON.stringify({total:14,created,open,matched,edited}));
-assert.ok(created>0,'No independent native document reopened');
+assert.deepEqual([created,open],[14,14]);
+assert.ok(matched>=9 && edited>=9,'Fewer inbound structures or subsequent edits matched');
