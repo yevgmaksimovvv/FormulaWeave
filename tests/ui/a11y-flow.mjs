@@ -101,6 +101,8 @@ async function flow({page,find,press,source,message}, report) {
     await press('ArrowRight','Alt+3','Shift+Tab');
     assert.equal(await focus(),'target');
     await press('Shift+Tab');
+    await button('Копировать как…');
+    await press('Shift+Tab');
     await button('Копировать');
     if(word) {
       await press('Shift+Tab');
@@ -118,7 +120,7 @@ async function flow({page,find,press,source,message}, report) {
     const sent = await writes();
     assert.equal(sent.length,i+1);
     if(word) assert.equal(sent[i].action,i?'replace':'insert');
-    assert.deepEqual(parseFormula(word?sent[i].omml:sent[i],word?'omml':'mathml').tree,
+    assert.deepEqual(parseFormula(word?sent[i].omml:sent[i],word?'omml':'latex').tree,
       parseFormula(formula(n),'latex').tree);
   }
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

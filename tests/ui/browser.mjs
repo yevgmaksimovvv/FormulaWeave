@@ -45,7 +45,16 @@ function installClipboardMock() {
       event.stopImmediatePropagation();
     }
   },true);
-  const mock={writes:[],deny:false,async writeText(text) {
+  const mock={writes:[],deny:false,async write(items) {
+    if(this.deny) throw new DOMException('Denied','NotAllowedError');
+    const data=[];
+    for(const item of items) {
+      const formats={};
+      for(const type of item.types) formats[type]=await (await item.getType(type)).text();
+      data.push(formats);
+    }
+    this.writes.push(data);
+  },async writeText(text) {
     if(this.deny) throw new DOMException('Denied','NotAllowedError');
     this.writes.push(text);
   }};
@@ -129,7 +138,7 @@ async function browserPage(browser,width,height,dpr,virtual=false,fixture=null,l
       document.querySelector('#editor').shadowRoot.querySelector('[part="keyboard-sink"]');
     const clipboardData=new DataTransfer();
     const pass=target.dispatchEvent(new ClipboardEvent('copy',{cancelable:true,bubbles:true,composed:true,clipboardData}));
-    return {pass,types:[...clipboardData.types],text:clipboardData.getData('text/plain')};
+    return {pass,types:[...clipboardData.types],text:clipboardData.getData('text/plain'),html:clipboardData.getData('text/html')};
   },type);
   const finish=async()=>{
     assert.deepEqual(errors,[],mode+' browser errors');
@@ -152,13 +161,15 @@ async function docsClipboard(browser,virtual) {
   assert.equal(await source(),expected);
   assert.equal(await value(),expected);
   await press('Alt+1','Control+a');
-  assert.deepEqual(await observe('field'),{pass:false,types:['text/plain'],text:'\\('+expected+'\\)'});
+  const copied=await observe('field');
+  assert.equal(copied.pass,false);
+  assert.deepEqual(copied.types.sort(),['text/html','text/plain']);
+  assert.equal(copied.text,'\\('+expected+'\\)');
+  assert.deepEqual(parseFormula(copied.html,'mathml').tree,parseFormula(expected,'latex').tree);
   assert.ok(!await id('dialog').isVisible());
   await setTarget('word');
-  const copied=await observe('field');
-  assert.deepEqual(copied.types,['text/plain']);
-  assert.match(copied.text,/^<math [^>]*display="inline">/);
-  assert.deepEqual(parseFormula(copied.text,'mathml').tree,parseFormula(expected,'latex').tree);
+  const again=await observe('field');
+  assert.deepEqual({...again,types:again.types.sort()},copied);
   await press('Alt+1','Control+a');
   assert.equal(await paste({...selection,[DOCS_MIME]:'invalid'}),false);
   assert.match(await id('notification').innerText(),/Google Документ/);
@@ -171,7 +182,7 @@ async function docsClipboard(browser,virtual) {
   await fill('\\sum_{k=2}^m k^3');
   assert.match(await id('warning').innerText(),/суммы/);
   assert.equal(await id('warning').getAttribute('role'),'status');
-  await press('Alt+1','Control+c');
+  await press('Alt+1'); await id('copyAs').click();
   assert.equal(await focused(),'editor');
   assert.ok(await id('dialog').isHidden());
   assert.deepEqual(await writes(),['\\(\\sum_{k=2}^{m}k^{3}\\)']);
@@ -313,17 +324,31 @@ async function editing(browser,width,height,dpr,virtual) {
   assert.equal(await value(),latex);
   assert.equal(await id('target').inputValue(),'word');
   await press('Control+c');
-  assert.deepEqual(await writes(),[inWord]);
+  async function common(n,text,expected) {
+    await page.waitForFunction(count=>navigator.clipboard.writes.length>=count,n);
+    const sent=await writes();
+    assert.equal(sent.length,n);
+    const data=sent.at(-1);
+    assert.equal(data.length,1);
+    assert.deepEqual(Object.keys(data[0]).sort(),['text/html','text/plain']);
+    assert.equal(data[0]['text/plain'],text);
+    assert.deepEqual(parseFormula(data[0]['text/html'],'mathml').tree,expected);
+    return data;
+  }
+  const first=await common(1,inDocs,tree);
   assert.ok(!await id('dialog').isVisible());
+  await click('copyAs');
+  assert.deepEqual(await writes(),[first,inWord]);
   await setTarget('docs');
   await click('copy');
-  assert.deepEqual(await writes(),[inWord,inDocs]);
-  assert.deepEqual(await observe('field'),{pass:false,types:['text/plain'],text:inDocs});
+  assert.deepEqual(await common(3,inDocs,tree),first);
+  await click('copyAs');
+  assert.deepEqual(await writes(),[first,inWord,first,inDocs]);
   await press('Alt+1','Shift+ArrowLeft','Control+c');
-  assert.equal((await writes()).at(-1),'\\(2\\)');
+  await common(5,'\\(2\\)',parseFormula('2','latex').tree);
   await press('ArrowRight','Alt+2');
   assert.equal(await focused(),'source');
-  assert.deepEqual(await observe('source'),{pass:true,types:[],text:''});
+  assert.deepEqual(await observe('source'),{pass:true,types:[],text:'',html:''});
   assert.ok(await paste({'text/plain':'ordinary text'},true));
   await page.evaluate(()=>{navigator.clipboard.deny=true;});
   await click('copy');
@@ -354,9 +379,13 @@ async function editing(browser,width,height,dpr,virtual) {
     else assert.equal(await source(),expected);
     assert.equal(await value(),latex);
     await setTarget(format);
-    await click('copy');
+    await click('copyAs');
     assert.equal((await writes()).at(-1),expected);
   }
+  await setTarget('original');
+  assert.notEqual(await source(),inDocs);
+  await click('copyAs');
+  assert.equal((await writes()).at(-1),inDocs);
   await click('original');
   assert.equal(await source(),inDocs);
   await setTarget('word');
@@ -407,7 +436,7 @@ async function editing(browser,width,height,dpr,virtual) {
   assert.match(await id('warning').innerText(),/пустые ячейки/);
   await page.waitForFunction(()=>document.querySelector('#warning').getBoundingClientRect().bottom<=innerHeight+1);
   await shot('matrix-notice');
-  await click('copy');
+  await click('copyAs');
   assert.match(await id('dialogBody').innerText(),/пустые ячейки/);
   await press('Escape');
   await click('clear');
@@ -417,7 +446,7 @@ async function editing(browser,width,height,dpr,virtual) {
   assert.equal(await source(),'q');
   assert.match(await id('warning').innerText(),/цвет/);
   const previous=(await writes()).length;
-  await click('copy');
+  await click('copyAs');
   assert.ok(await id('dialog').isVisible());
   assert.equal((await writes()).length,previous);
   await button('Скопировать');

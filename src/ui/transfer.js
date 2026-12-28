@@ -4,8 +4,10 @@ import { makeDraft, prepareCopy, targets, unique } from './model.js';
 import { decorate } from './appearance.js';
 import { resultKinds } from '../core/result.js';
 
+import { prepareCommon, writeCommon, fillCopyEvent } from './common-copy.js';
+
 const key='formulaweave.copy-target';
-const isTarget = target => Object.hasOwn(targets,target);
+const isTarget = target => target==='original' || Object.hasOwn(targets,target);
 const storedTarget = () => {
   try {
     const value=localStorage.getItem(key);
@@ -33,22 +35,38 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
   }
   selector.onchange=()=>setTarget(selector.value);
 
-  function forCopy(allowSelection) {
+  function forCopy(allowSelection,explicit=false) {
     const {draft}=session.current;
     if(!draft.ready) throw Error(draft.error || 'Сначала введите формулу.');
     const partial=allowSelection && field.selectionKind()==='fragment';
+    if(explicit && selector.value==='original') {
+      if(partial) throw Error('Для точной копии выделите нужный текст в исходнике и нажмите Ctrl + C.');
+      if(!draft.source) throw Error('У формулы нет текстового исходника.');
+      return {text:draft.source,target:'original',label:'Исходник',warnings:[],details:[]};
+    }
     const item=partial ? decorate(field.readSelection(
       unique(draft.provenance??[],draft.previewWarnings)
     ),draft.appearance) : draft;
     if(!item.ready) throw Error('Выделите фрагмент целиком, вместе с его аргументами.');
-    const result=prepareCopy(item,selector.value,provider);
+    const result=explicit ? prepareCopy(item,selector.value,provider) : prepareCommon(item,provider);
     const details=unique(result.warnings,result.advisory,item.advisory?.split('\n'));
     if(allowSelection) {
-      for(const {fragment,reason} of lossReview(item,result)) details.push(fragment+'. '+reason);
+      for(const route of result.routes ?? [result]) {
+        for(const {fragment,reason} of lossReview(item,route)) details.push(fragment+'. '+reason);
+      }
     }
-    return { ...result, partial, details };
+    const label=explicit ? targets[result.target] : result.html ? 'Текст и MathML' : 'Текст';
+    return { ...result, partial, label, details:unique(details) };
   }
-  function success(result) {
+  function success(result,mode) {
+    if(result.routes || result.target==='original') {
+      const copied=result.partial?'Фрагмент скопирован':result.routes?'Формула скопирована':'Исходник скопирован';
+      const kind=result.routes ? mode==='both'?' · Текст и MathML':' · Только текст' : '';
+      notify(copied+kind+(result.advisory?' · '+result.advisory:''),'success',{
+        untilPanelChange:true,copyAdvice:!!result.advisory,
+      });
+      return;
+    }
     const text=result.outcome.expected.kind===resultKinds.text.kind;
     const copied=result.partial?'Фрагмент скопирован':text?'Текст скопирован':'Формула скопирована';
     const hint=result.hint?' · '+result.hint:'';
@@ -64,38 +82,52 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
       return;
     }
     try {
-      await navigator.clipboard.writeText(result.text);
-      if(request===operation && isCurrent() && !document.querySelector?.('dialog[open]')) success(result);
+      const mode=await writeCommon(result,navigator.clipboard);
+      if(request===operation && isCurrent() && !document.querySelector?.('dialog[open]')) success(result,mode);
     } catch {
       if(request!==operation || !isCurrent() || document.querySelector?.('dialog[open]')) return;
-      dialogs.copyDialog({
-        title:'Копирование · '+targets[result.target], text:result.text, warnings:result.details,
-        message:'Браузер не разрешил копирование. Скопируйте выделенный текст клавишами Ctrl + C.',
-      });
+      manual(result);
     }
   }
-  function copy(event) {
+  function manual(result) {
+    dialogs.copyDialog({
+      title:'Копирование · '+(result.routes?'Текст':result.label),text:result.text,warnings:result.details,
+      message:'Браузер не разрешил копирование. Скопируйте выделенный текст клавишами Ctrl + C.',
+    });
+  }
+  function copy(event,explicit=false) {
+    if(event && (event.type!=='copy' || event.defaultPrevented || !event.cancelable ||
+        !event.clipboardData || event.clipboardData.types.length)) return;
     if(session.composing) return;
     const request=++operation;
     // Успех прошлой команды не должен оставаться над сообщением об отказе.
     notify('');
     try {
       const isCurrent=checkpoint();
-      const result=forCopy(true);
+      const result=forCopy(true,explicit);
       if(result.warnings.length) {
+        if(event) intercept(event);
         dialogs.copyDialog({
           title:'Проверьте перед копированием',warnings:result.details,text:result.text,
-          message:'Запись для '+targets[result.target]+'. Исходник останется в редакторе.',
+          message:'Копирование · '+result.label+'. Исходник останется в редакторе.',
           confirm:()=>write(result,isCurrent,request),
         });
-      } else if(event?.clipboardData) {
-        event.clipboardData.clearData();
-        event.clipboardData.setData('text/plain',result.text);
-        success(result);
+      } else if(event) {
+        let mode;
+        try {mode=fillCopyEvent(event,result);}
+        catch {
+          intercept(event);
+          manual(result);
+          return;
+        }
+        if(!mode) return;
+        event.stopImmediatePropagation();
+        success(result,mode);
       } else {
         write(result,isCurrent,request);
       }
     } catch(error) {
+      if(event) intercept(event);
       notify(error.message,'error');
     }
   }
@@ -139,7 +171,6 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
   }
   for(const node of field.transferNodes) {
     node.addEventListener('copy',event=>{
-      intercept(event);
       copy(event);
     },true);
     node.addEventListener('paste',event=>{

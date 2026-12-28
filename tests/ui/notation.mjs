@@ -63,12 +63,12 @@ export async function notation(browser, browserPage) {
   await page.waitForFunction(() => [...document.querySelector('#editor').shadowRoot.querySelectorAll('.ML__base .ML__cmr')]
     .map(n => n.textContent).join('').includes('mod'));
   assert.match(await id('formulaDescription').textContent(), /по модулю/);
-  await click('copy');
+  await click('copyAs');
   const mathml = (await writes()).at(-1);
   assert.match(mathml, /<mi>p<\/mi><mo>mod<\/mo><mi>k<\/mi>/);
   assert.deepEqual(tree(mathml, 'mathml'), tree(tex`p\bmod k=z`));
   await setTarget('omml');
-  await click('copy');
+  await click('copyAs');
   assert.match(await id('dialogBody').innerText(), /mod/);
   assert.deepEqual(tree(await page.locator('#dialog textarea').inputValue(), 'omml'), tree(tex`p\bmod k=z`));
   await press('Escape');
@@ -80,7 +80,7 @@ export async function notation(browser, browserPage) {
     await page.keyboard.type(typed);
     await check(expected);
     assert.doesNotMatch(await source(), /\\(?:doubleprime|degree)\b/);
-    await click('copy');
+    await click('copyAs');
     assert.deepEqual(tree((await writes()).at(-1), 'mathml'), tree(expected));
   }
   await finish();

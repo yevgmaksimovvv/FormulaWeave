@@ -26,7 +26,7 @@ async function immediate(ui) {
     await press('Alt+1');
     await paint(page);
     const count=(await writes()).length;
-    await press('Control+c');
+    await id('copyAs').click();
     await paint(page);
     const toast=id('notification');
     assert.equal(await focused(),'editor');
@@ -51,13 +51,13 @@ async function immediate(ui) {
   await paint(page);
   assert.match(await id('warning').innerText(),/аргумента функции/);
   const count=(await writes()).length;
-  await press('Control+c');
+  await id('copyAs').click();
   assert.equal((await writes()).length,count+1);
   assert.ok(await id('dialog').isHidden());
   await setTarget('docs');
   await fill(sum);
   await page.evaluate(()=>{navigator.clipboard.deny=true;});
-  await press('Alt+1','Control+c');
+  await press('Alt+1'); await id('copyAs').click();
   const dialog=id('dialog');
   await dialog.waitFor();
   await paint(page);
@@ -76,7 +76,7 @@ async function review(ui,text,first,inspect) {
   const {page,id,press,fill,shot,focused,writes,mode}=ui;
   const count=(await writes()).length;
   await fill(text);
-  await press('Alt+1','Control+c');
+  await press('Alt+1'); await id('copyAs').click();
   const dialog=id('dialog'), checks=id('copy-warnings'), confirm=dialog.locator('.primary');
   await dialog.waitFor();
   await paint(page);
@@ -115,7 +115,7 @@ async function late(ui) {
   await fill(sum);
   for(const leave of ['target','panel']) for (const outcome of ['resolveCopy','rejectCopy']) {
     await setTarget('docs');
-    await press('Alt+1','Control+c');
+    await press('Alt+1'); await id('copyAs').click();
     if(leave==='target') await setTarget('word');
     else await page.locator('#navigation [aria-controls="library"]').click();
     const previous=await focused();

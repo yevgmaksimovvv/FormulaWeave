@@ -24,8 +24,20 @@ function dispatch(field, name, input = {}) {
   return { values, reads };
 }
 
+function explicit(transfer) {
+  const values = new Map();
+  const event = new Event('copy', { cancelable:true });
+  event.clipboardData = {
+    get types() { return [...values.keys()]; },
+    setData(type, data) { values.set(type, data); },
+  };
+  transfer.copy(event, true);
+  assert.ok(event.defaultPrevented);
+  return { values };
+}
+
 function mount(t, clipboard = {}, options = {}) {
-  const controls = { target: {}, copy: {} };
+  const controls = { target: {}, copy: {}, copyAs: {} };
   for (const [key, value] of Object.entries({
     document: { getElementById: name => controls[name] },
     navigator: { clipboard },
@@ -65,7 +77,10 @@ test('Вставка объекта в редактор, выбор назнач
   assert.equal(session.current.draft.ready, true);
   assert.deepEqual(session.current.draft.warnings, []);
   transfer.setTarget('docs');
-  assert.deepEqual([...dispatch(field, 'copy').values], [['text/plain', '\\(' + expected + '\\)']]);
+  const both = dispatch(field, 'copy').values;
+  assert.equal(both.get('text/plain'), '\\(' + expected + '\\)');
+  assert.deepEqual(parseFormula(both.get('text/html'),'mathml').tree,session.current.draft.tree);
+  assert.deepEqual([...explicit(transfer).values], [['text/plain', '\\(' + expected + '\\)']]);
   assert.equal(log.at(-1).kind, 'success');
   assert.equal(dialogs.length, 0);
 
@@ -78,13 +93,14 @@ test('Вставка объекта в редактор, выбор назнач
   assert.equal(log.at(-1).kind, 'error');
   assert.equal(session.revision, revision);
   transfer.setTarget('word');
-  const xml = dispatch(field, 'copy').values.get('text/plain');
+  assert.deepEqual(dispatch(field, 'copy').values,both);
+  const xml = explicit(transfer).values.get('text/plain');
   assert.match(xml, /^<math [^>]*display="inline">/);
   assert.deepEqual(parseFormula(xml, 'mathml').tree, session.current.draft.tree);
 
   transfer.setTarget('docs');
   session.setDraft('\\binom{p}{r}', 'latex');
-  assert.equal(dispatch(field, 'copy').values.size, 0);
+  assert.equal(explicit(transfer).values.size, 0);
   assert.equal(dialogs.length, 1);
   assert.match(dialogs[0].warnings.join(' '), /биномиальный/);
   assert.ok(session.undo());
@@ -113,7 +129,7 @@ test('Параметр конструктора не регистрирует п
   });
   session.setDraft('\\frac{a}{2}', 'latex');
   transfer.setTarget('latex');
-  assert.equal(dispatch(field, 'copy').values.get('text/plain'), '\\frac{a}{2}');
+  assert.equal(explicit(transfer).values.get('text/plain'), '\\frac{a}{2}');
   assert.doesNotMatch(log.at(-1).message, /вставлено/);
 });
 
@@ -121,16 +137,16 @@ test('installClipboard(editor) сохраняет подсказки для су
   const { session, transfer } = mount(t);
   transfer.setTarget('docs');
   session.setDraft('\\sum_{k=1}^{8}k', 'latex');
-  const sum = transfer.forCopy(false);
+  const sum = transfer.forCopy(false,true);
   assert.match(sum.hint, /сверьте границы слагаемого/);
   assert.match(sum.details.join(' '), /слагаемого под знаком суммы/);
   session.setDraft('\\mathbf{q}', 'latex');
-  assert.match(transfer.forCopy(false).warnings.join(' '), /жирное начертание/);
+  assert.match(transfer.forCopy(false,true).warnings.join(' '), /жирное начертание/);
   transfer.setTarget('word');
-  assert.match(transfer.forCopy(false).warnings.join(' '), /жирный курсив/);
+  assert.match(transfer.forCopy(false,true).warnings.join(' '), /жирный курсив/);
   transfer.setTarget('ascii');
   session.setDraft('\\textcolor[HTML]{A32754}{q}', 'latex');
-  assert.match(transfer.forCopy(false).warnings.join(' '), /не сохраняет цвет/);
+  assert.match(transfer.forCopy(false,true).warnings.join(' '), /не сохраняет цвет/);
 });
 
 test('Обработчик копирования не может подтвердить вставку в документ', t => {
@@ -142,23 +158,23 @@ test('Обработчик копирования не может подтвер
       target, text: 'a', warnings: [], hint: 'Уравнение вставлено в документ.',
       outcome: { receiver: { kind: 'native-equation', check: 'readback' } }, verified: true,
     }));
-    const prepared = transfer.forCopy(false);
+    const prepared = transfer.forCopy(false,true);
     assert.equal(prepared.outcome.receiver, null);
     assert.equal(prepared.verified, undefined);
-    dispatch(field, 'copy');
+    explicit(transfer);
     assert.match(log.at(-1).message, target === 'latex' ? /Текст скопирован/ : /Формула скопирована для/);
     assert.doesNotMatch(log.at(-1).message, /вставлено|вставлена|выполнена/);
     const claim = 'Уравнение вставлено в документ.';
     transfer.setCopyProvider(() => ({ target, text: 'a', warnings: [claim], advisory: claim, hint: claim }));
-    assert.equal(dispatch(field, 'copy').values.size, 0);
+    assert.equal(explicit(transfer).values.size, 0);
     assert.equal(dialogs.at(-1).warnings.length, 1);
     assert.doesNotMatch(JSON.stringify(dialogs.at(-1)), /вставлено/);
     transfer.setCopyProvider(() => { throw Error(claim); });
-    assert.equal(dispatch(field, 'copy').values.size, 0);
+    assert.equal(explicit(transfer).values.size, 0);
     assert.equal(log.at(-1).kind, 'error');
     assert.doesNotMatch(log.at(-1).message, /вставлено/);
     transfer.setCopyProvider(() => ({ target, text: 'a', format: 'image', warnings: [] }));
-    assert.equal(dispatch(field, 'copy').values.size, 0);
+    assert.equal(explicit(transfer).values.size, 0);
     assert.equal(log.at(-1).kind, 'error');
   }
 });
@@ -174,22 +190,22 @@ test('Поздний ответ не показывает прежний усп�
   transfer.copy();
   transfer.copy();
   requests[1].reject(Error('blocked'));
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(log.at(-1).message, '');
   assert.equal(dialogs.length, 1);
   requests[0].resolve();
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(log.at(-1).message, '');
   transfer.copy();
   dispatch(field, 'copy');
   requests[2].reject(Error('blocked'));
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(dialogs.length, 1);
   assert.equal(log.at(-1).kind, 'success');
   transfer.copy();
   session.setDraft('u+9', 'latex');
   requests[3].resolve();
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(log.at(-1).message, '');
 });
 
@@ -199,15 +215,15 @@ test('Границы аргументов можно проверить без �
   for (const source of ['\\sum_{k=2}^m k^3', '\\log_4 p', '\\int_2^5 r\\,dr', '\\sin x']) {
     session.setDraft(source, 'latex');
     const revision = session.revision;
-    assert.match(transfer.forCopy(false).advisory, /Сверьте границы/);
-    const copy = dispatch(field, 'copy');
+    assert.match(transfer.forCopy(false,true).advisory, /Сверьте границы/);
+    const copy = explicit(transfer);
     assert.deepEqual(parseFormula(copy.values.get('text/plain'), 'latex').tree, session.current.draft.tree);
     assert.equal(dialogs.length, 0);
     assert.match(log.at(-1).message, /сверьте границы/);
     assert.equal(session.revision, revision);
   }
   session.setDraft('\\mathbf{\\sin u}', 'latex');
-  assert.equal(dispatch(field, 'copy').values.size, 0);
+  assert.equal(explicit(transfer).values.size, 0);
   assert.equal(dialogs.length, 1);
   assert.match(dialogs[0].warnings.join(' '), /жирное/);
   assert.match(dialogs[0].warnings.join(' '), /аргумента функции/);
@@ -243,9 +259,9 @@ test('Отдельная подсказка о границах не требу�
     const tree = structuredClone(draft.tree);
     for (const target of ['word', 'docs', 'omml', 'latex']) {
       transfer.setTarget(target);
-      const expected = transfer.forCopy(false);
+      const expected = transfer.forCopy(false,true);
       assert.deepEqual(expected.warnings, []);
-      assert.equal(dispatch(field, 'copy').values.get('text/plain'), expected.text);
+      assert.equal(explicit(transfer).values.get('text/plain'), expected.text);
       assert.equal(dialogs.length, 0);
     }
     assert.deepEqual(session.current.draft.tree, tree);
@@ -282,13 +298,13 @@ test('Смена назначения отменяет прежний ответ
     transfer.setTarget('word');
     transfer.setTarget('docs');
     calls.at(-1)[method]();
-    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(log.at(-1).message, '');
     assert.equal(dialogs.length, 0);
   }
   transfer.copy();
   calls.at(-1).reject();
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(dialogs.length, 1);
   assert.match(dialogs[0].warnings.join(' '), /слагаемого под знаком суммы/);
   assert.equal(dialogs[0].text, transfer.forCopy(false).text);

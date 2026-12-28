@@ -36,7 +36,7 @@ await freshProfile(profile=>run(profile,async ui=>{
   // Undo restored the old selection around 2. Choose the entire expression.
   await press('Alt+1','Control+a');
   await find('#target').selectOption('docs');
-  await click('#copy');
+  await click('#copyAs');
   assert.deepEqual(await page.evaluate(()=>navigator.clipboard.writes),['\\('+formula+'\\)']);
   await shot(ui,'docs','#editorPanel .titlebar');
   await find('#target').selectOption('word');
