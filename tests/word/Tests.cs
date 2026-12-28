@@ -252,6 +252,22 @@ namespace FormulaWeave.Tests
                     first.Writes == 0 && first.Undos == 0 && app.UndoRecord.Ends == 2,
                     "move within the same document while reading final CustomRecordName");
                 app.UndoRecord.OnNameRead = null;
+                first.Range(0, 4).Select();
+                selection = send(read(true));
+                nameReads = 0;
+                app.UndoRecord.OnNameRead = delegate {
+                    if (++nameReads == 2) first.Text = "Lead | Tail\r";
+                };
+                var replace = new {
+                    version = 1, id = "formulaweave.word." + ++n, action = "replace", replaceText = true,
+                    windowId = selection["windowId"], documentId = selection["documentId"],
+                    token = selection["token"], omml = Fraction("x")
+                };
+                Check(!(bool)send(replace)["ok"] && nameReads >= 2 &&
+                    first.Text == "Lead | Tail\r" && first.Writes == 0 && first.Undos == 0,
+                    "same-length replacement during final CustomRecordName");
+                app.UndoRecord.OnNameRead = null;
+                first.Text = "Head | Tail\r";
                 first.Range(beforeMove, beforeMove).Select();
                 selection = send(read(true));
                 Check((bool)send(write(selection))["ok"] && first.Writes == 1, "active insertion");

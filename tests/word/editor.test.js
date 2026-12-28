@@ -588,6 +588,14 @@ test('Возврат из библиотеки перечитывает цель
   await settleSelection();
   assert.equal(view.getDraft().source,omml('b'));
   webview.deliver({action:'selection.changed'});
+  switchTo('library');
+  webview.select('equation',{omml:omml('x'),equationId:'4'.repeat(32)});
+  await settleSelection();
+  assert.equal(view.getDraft().source,omml('b'));
+  assert.equal(webview.sent.length,3);
+  switchTo('editor');
+  assert.equal(webview.sent.length,4);
+  assert.equal(webview.sent[3].documentId,'d1');
   webview.select('equation',{omml:omml('z'),equationId:'3'.repeat(32),windowId:'w2',documentId:'d2'});
   await settleSelection();
   assert.equal(view.getDraft().source,omml('b'));
