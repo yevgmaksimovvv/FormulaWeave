@@ -175,10 +175,13 @@ namespace FormulaWeave.Word
         private string notice = Off;
 
         public void DocsLoad(object ui) { ribbon = ui; }
-        public string DocsStatus(object control) { return AutoEnabled(control) ? notice : Off; }
+        private const string PendingCopy = "Новая копия не подтверждена. Скопируйте формулу заново.";
+        private bool InterruptedCopy { get { return earlyCopy.Pending && !AutoEnabled(null); } }
+        public string DocsStatus(object control) { return InterruptedCopy ? PendingCopy : AutoEnabled(control) ? notice : Off; }
 
         public string DocsDiagnostics(object control)
         {
+            if (InterruptedCopy) return PendingCopy + " Ctrl+V заблокирован до смены данных в буфере.";
             string mode = !AutoEnabled(control) ? "Обмен выключен. Копирование и вставка работают как обычно в Word." :
                 DocsEnabled(control) ? "Ctrl+C готовит формулу для Google Документов. Дождитесь подтверждения." :
                 "Ctrl+C копирует средствами Word. Ctrl+V принимает одну формулу из FormulaWeave или Google Документов.";
@@ -188,6 +191,7 @@ namespace FormulaWeave.Word
 
         public string DocsResult(object control)
         {
+            if (InterruptedCopy) return PendingCopy;
             if (notice == Off || notice == DocsExchange.Loading || notice == DocsExchange.Connected)
                 return "";
             return AutoEnabled(control) || feedback != null ? notice : "";
@@ -399,10 +403,14 @@ namespace FormulaWeave.Word
                 if (paste && earlyCopy.RejectPaste(service, () => clipboard.Sequence))
                 {
                     cancelDefault = true;
-                    Report("Новая копия не подтверждена. Скопируйте формулу заново.");
+                    Report(PendingCopy);
                     return;
                 }
-                if (!AutoEnabled(control)) return;
+                if (!AutoEnabled(control))
+                {
+                    if (notice == PendingCopy) Report(Off);
+                    return;
+                }
                 if (service == null || !service.Ready)
                 {
                     if (!paste)

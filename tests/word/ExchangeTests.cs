@@ -204,6 +204,13 @@ namespace FormulaWeave.Tests
             Check((string)ribbon.Descendants(ui + "toggleButton").Single().Attribute("getSupertip") == "DocsDiagnostics" &&
                 (string)ribbon.Descendants(ui + "labelControl").Single().Attribute("getLabel") == "DocsResult",
                 "startup diagnostics separate from operation results");
+            var earlyGuard = (EarlyCopy)typeof(AddIn).GetField("earlyCopy",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(addin);
+            earlyGuard.Observe(() => true, () => 10);
+            Check(addin.DocsResult(null).Contains("Скопируйте") && addin.DocsDiagnostics(null).Contains("заблокирован"),
+                "interrupted copy remains visible after a service failure");
+            Check(!earlyGuard.RejectPaste(null, () => 11) && addin.DocsResult(null) == "",
+                "new clipboard releases the warning");
             bool cancel = true;
             addin.DocsCopy(null, ref cancel);
             Check(!cancel && !addin.DocsEnabled(null), "default Copy");
