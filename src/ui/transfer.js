@@ -107,13 +107,15 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
       if(!source?.trim() && !incoming?.tree) {
         throw Error('В буфере нет текстовой записи формулы. Изображения и файлы не поддерживаются.');
       }
-      const {draft}=session.current;
-      const item=makeDraft(source,incoming?.format??'auto',{
+      const {draft,inputFormat}=session.current;
+      const whole=!draft.source || field.selectionKind()==='all';
+      const input=incoming?.format ?? (whole ? inputFormat ?? 'auto' : 'auto');
+      const item=makeDraft(source,input,{
         tree:incoming?.tree, warnings:incoming?.warnings, context:draft.context,
       });
       if(!item.ready) throw Error(item.error || 'Не удалось прочитать формулу.');
-      if(!draft.source || field.selectionKind()==='all') {
-        load(item);
+      if(whole) {
+        load(item,!incoming && input==='auto',!incoming && input!=='auto'?input:undefined);
       } else {
         // A fragment must pass through MathLive. Do not silently flatten a native
         // equation with additional metadata, or insert a lossy preview.
