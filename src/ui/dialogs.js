@@ -1,3 +1,4 @@
+import { setupSearch } from './palette.js';
 const $ = id=>document.getElementById(id);
 const examples=[
   ['Дробь с корнем','\\frac{\\sqrt{x+1}}{y-2}','<mfrac><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt><mrow><mi>y</mi><mo>−</mo><mn>2</mn></mrow></mfrac>'],
@@ -37,6 +38,7 @@ export function setupDialogs(load,description) {
     <dt>К быстрому вводу</dt><dd><kbd>Alt + 2</kbd></dd>
     <dt>К инструментам</dt><dd><kbd>Alt + 3</kbd></dd>
     <dt>Структура формулы</dt><dd><kbd>Alt + 4</kbd></dd>
+    <dt>Поиск символов и шаблонов</dt><dd><kbd>Alt + 5</kbd></dd>
     <dt>Копировать формулу</dt><dd><kbd>Ctrl + C</kbd></dd>
     <dt>Вставить в формулу</dt><dd><kbd>Ctrl + V</kbd></dd>
     <dt>Сменить инструмент</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd>
@@ -152,5 +154,17 @@ $('structure').onclick=()=>{
     }
     dialog.scrollTop=0;
   }
-  return {copyDialog};
+  function search(choose) {
+    open('Поиск символов и шаблонов',
+      '<label for="paletteQuery">Название, знак или команда TeX</label>'+
+      '<input id="paletteQuery" role="combobox" aria-controls="paletteResults" aria-autocomplete="list" aria-expanded="true" aria-describedby="paletteKeys" autocomplete="off" spellcheck="false" autofocus>'+
+      '<div id="paletteKeys">↑ ↓ Выбор · Enter Вставить · Esc Отмена</div>'+
+      '<div id="paletteStatus" role="status"></div>'+
+      '<div id="paletteResults" role="listbox" aria-label="Результаты поиска" tabindex="0"></div>');
+    setupSearch(item=>{
+      dialog.close();
+      choose(item);
+    });
+  }
+  return {copyDialog,search};
 }

@@ -1,4 +1,5 @@
 const strokes = {
+  search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0Zm-2 6 6 6',
   outline:'M4 5h4v4H4zM16 3h4v4h-4zM16 10h4v4h-4zM16 17h4v4h-4zM8 7h3V5h5m-5 2v12h5m-5-7h5',
   undo:'M9 4 3 10l6 6m-5.5-6H15a5.5 5.5 0 0 1 0 11',
   redo:'m15 4 6 6-6 6m5.5-6H9a5.5 5.5 0 0 0 0 11',
