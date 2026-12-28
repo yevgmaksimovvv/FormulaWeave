@@ -493,6 +493,38 @@ namespace FormulaWeave.Tests
             Check(OfflineSite.Policy.Contains("connect-src 'none'") && OfflineSite.Policy.Contains("script-src 'self';"), "CSP");
         }
 
+        private static void IsolatedPanels()
+        {
+            var windows = new[] {
+                new KeyValuePair<int, string>(1, "first"),
+                new KeyValuePair<int, string>(2, "second")
+            };
+            foreach (bool resetFailed in new[] { false, true })
+            {
+                var visited = new List<string>();
+                AddIn.RefreshEditors(windows, () => true, entry =>
+                {
+                    visited.Add(entry);
+                    if (entry == "first") throw new COMException("Synthetic failure reading Visible");
+                    return false;
+                }, entry => {
+                    visited.Add("invalidate:" + entry);
+                    if (resetFailed) throw new COMException("Synthetic failure invalidating first pane");
+                }, (key, entry) => visited.Add("remove:" + key + ":" + entry));
+                Check(visited.SequenceEqual(new[] { "first", "invalidate:first", "second", "remove:2:second" }),
+                    "one failed pane cannot block the next or lose its draft");
+            }
+            bool connected = true;
+            int attempts = 0;
+            AddIn.RefreshEditors(windows, () => connected, entry =>
+            {
+                attempts++;
+                connected = false;
+                return false;
+            }, entry => attempts++, (key, entry) => attempts++);
+            Check(attempts == 1, "stale timer cannot dispose panes on reconnect");
+        }
+
         private static void Ribbon()
         {
             var configuration = typeof(AddIn).Assembly.GetCustomAttributes(
@@ -500,19 +532,27 @@ namespace FormulaWeave.Tests
             Check(((System.Reflection.AssemblyConfigurationAttribute)configuration).Configuration == "Release",
                 "release build without diagnostic tracing");
             var instance = new AddIn();
+            Check(PaneLayout.Width(330, 800, 192) < PaneLayout.Width(330, 1920, 96) &&
+                PaneLayout.Width(150, 800, 192) == 150, "clamp restored width without enlarging a narrower pane");
             var ribbon = instance.GetCustomUI("Microsoft.Word.Document");
             var withoutBreaks = ribbon.Replace("\r\n", "");
             Check(ribbon.Contains("\r\n") && withoutBreaks.IndexOfAny(new[] { '\r', '\n' }) < 0,
                 "same ribbon line endings for checkout and Git export");
             var xml = XElement.Parse(ribbon);
             XNamespace ns = "http://schemas.microsoft.com/office/2009/07/customui";
-            var button = xml.Descendants(ns + "button").Single();
+            var buttons = xml.Descendants(ns + "button").ToArray();
+            Check(buttons.Length == 2, "editor and docking controls");
+            var button = buttons.Single(b => (string)b.Attribute("id") == "FormulaWeaveEditor");
+            var side = buttons.Single(b => (string)b.Attribute("id") == "FormulaWeaveSide");
+            Check((string)button.Attribute("onAction") == "OpenEditor" &&
+                (string)side.Attribute("onAction") == "SwitchSide" &&
+                typeof(IRibbonCommands).GetMethod("SwitchSide") != null, "pane callbacks");
             Check((string)xml.Descendants(ns + "tab").Single().Attribute("label") == "FormulaWeave", "ribbon tab");
             Check(typeof(IRibbonCommands).GetMethod((string)button.Attribute("onAction")) != null, "callback");
             IntPtr obj = Marshal.GetIUnknownForObject(instance);
             try
             {
-                foreach (var type in new[] { typeof(IDTExtensibility2), typeof(IRibbonExtensibility), typeof(IRibbonCommands) })
+                foreach (var type in new[] { typeof(IDTExtensibility2), typeof(IRibbonExtensibility), typeof(IRibbonCommands), typeof(ICustomTaskPaneConsumer) })
                 {
                     Guid iid = type.GUID;
                     IntPtr iface;
@@ -567,6 +607,13 @@ namespace FormulaWeave.Tests
                 Ribbon();
                 DocsRead();
                 DocsActions();
+                Check(PaneLayout.Width(330, 1920, 96) == 330 && PaneLayout.Width(330, 800, 192) == 150,
+                    "pane retains document area when moving to a narrower high-DPI screen");
+                Check(PaneLayout.Width(-1, 1440, 0) == 330 && PaneLayout.Width(1400, 3840, 96) == 720 &&
+                    PaneLayout.Width(401, 1366, 144) == 341, "pane width and corrupt settings");
+                Check(PaneLayout.Side(0) == 0 && PaneLayout.Side(2) == 2 && PaneLayout.Side(4) == 2,
+                    "pane restored to a docked side");
+                IsolatedPanels();
                 ServiceTests();
                 Console.WriteLine("OK: {0} checks. No Word, registry writes or WebView startup.", checks);
                 if (args.Length == 1 && args[0] == "--live") LiveWord.Run();

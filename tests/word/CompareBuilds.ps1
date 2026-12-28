@@ -60,7 +60,11 @@ function Get-Contract([string] $Path, [string] $Configuration) {
     try { (Get-FileHash -InputStream $stream).Hash } finally { $stream.Dispose() }
 
     $types = $asm.GetExportedTypes()
-    if ($types.Count -ne 4 -or $asm.GetType('FormulaWeave.Word.AddIn').GUID -ne [guid]'055B0F36-1EF3-4158-810B-11EBECE63B25' -or
+    if ($types.Count -ne 7 -or
+        $asm.GetType('FormulaWeave.Word.EditorPaneControl').GUID -ne [guid]'00ACF476-49C7-482B-8CB2-5B971C928A48' -or
+        $asm.GetType('FormulaWeave.Word.EditorPaneControl').GetCustomAttributes([Runtime.InteropServices.ProgIdAttribute], $false)[0].Value -cne 'FormulaWeave.EditorPane' -or
+        $asm.GetType('FormulaWeave.Word.ICustomTaskPaneConsumer').GUID -ne [guid]'000C033E-0000-0000-C000-000000000046' -or
+        $asm.GetType('FormulaWeave.Word.ICTPFactory').GUID -ne [guid]'000C033D-0000-0000-C000-000000000046' -or $asm.GetType('FormulaWeave.Word.AddIn').GUID -ne [guid]'055B0F36-1EF3-4158-810B-11EBECE63B25' -or
         $asm.GetType('FormulaWeave.Word.AddIn').GetCustomAttributes([Runtime.InteropServices.ProgIdAttribute], $false)[0].Value -cne 'FormulaWeave.WordAddin') {
         throw "Изменилась регистрация COM в $file."
     }

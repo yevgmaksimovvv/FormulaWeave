@@ -81,6 +81,10 @@ namespace FormulaWeave.Word
     {
         [DispId(10)]
         void OpenEditor([MarshalAs(UnmanagedType.IDispatch)] object control);
+#if !PANE_PROOF
+        [DispId(11)]
+        void SwitchSide([MarshalAs(UnmanagedType.IDispatch)] object control);
+#endif
     }
 
 #if !PANE_PROOF
@@ -91,8 +95,11 @@ namespace FormulaWeave.Word
     {
         private object application;
         private object connection;
+#if PANE_PROOF
         private EditorForm editor;
-        private Control dispatcher;
+#endif
+        private Control dispatcher, attached;
+        private bool releasing;
 
         public void OnConnection(object application, int mode, object addIn, ref Array custom)
         {
@@ -101,8 +108,16 @@ namespace FormulaWeave.Word
             // from an RPC worker without a message loop. Capture Word's STA now.
             if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
                 throw new InvalidOperationException("Для подключения требуется основной поток Word.");
+            if (releasing) throw new InvalidOperationException("Выполняется отключение Word.");
+            if (attached != null)
+            {
+                if (attached.InvokeRequired) throw new InvalidOperationException("Отключение Word ещё не завершено.");
+                dispatcher = null;
+                Release(attached);
+            }
             var control = new Control();
             if (control.Handle == IntPtr.Zero) throw new InvalidOperationException();
+            attached = control;
             this.application = application;
             connection = addIn;
             dispatcher = control;
@@ -134,11 +149,24 @@ namespace FormulaWeave.Word
 
         private void Release(Control control)
         {
+            if (control != attached || releasing) return;
+            releasing = true;
+            attached = null;
+            try { ReleaseOwned(control); }
+            finally { releasing = false; }
+        }
+
+        private void ReleaseOwned(Control control)
+        {
             HostTrace.Record("release");
             ribbon = null;
             EndDocs(Off);
+#if PANE_PROOF
             if (editor != null && !editor.IsDisposed) editor.Dispose();
             editor = null;
+#else
+            ReleasePanes();
+#endif
             application = null;
             if (connection != null)
             {
@@ -163,7 +191,11 @@ namespace FormulaWeave.Word
                 @"                    <button id=""FormulaWeaveEditor"" label=""Открыть редактор"" size=""large""" + "\r\n" +
                 @"                      imageMso=""EquationInsert"" onAction=""OpenEditor""" + "\r\n" +
                 @"                      screentip=""Редактор FormulaWeave""" + "\r\n" +
-                @"                      supertip=""Вставьте новую формулу или откройте выделенное уравнение для правки."" />" + "\r\n" +
+                @"                      supertip=""Покажите или сверните редактор у края документа."" />" + "\r\n" +
+#if !PANE_PROOF
+                @"                    <button id=""FormulaWeaveSide"" label=""Сменить сторону"" onAction=""SwitchSide""" + "\r\n" +
+                @"                      supertip=""Закрепите открытую панель у другого края документа."" />" + "\r\n" +
+#endif
                 @"                  </group>" + "\r\n" +
                 @"                  <group id=""FormulaWeaveExchange"" label=""Google Документы"">" + "\r\n" +
                 @"                    <toggleButton id=""FormulaWeaveDocs"" label=""Обмен с Docs""" + "\r\n" +
@@ -176,6 +208,7 @@ namespace FormulaWeave.Word
                 @"            </customUI>";
         }
 
+#if PANE_PROOF
         public void OpenEditor(object control)
         {
             HostTrace.Record("command");
@@ -214,6 +247,7 @@ namespace FormulaWeave.Word
             }
         }
 
+#endif
         private sealed class Owner : IWin32Window
         {
             internal Owner(int hwnd) { Handle = new IntPtr(hwnd); }

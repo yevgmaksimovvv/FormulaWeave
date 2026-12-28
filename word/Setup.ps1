@@ -26,13 +26,27 @@ $identity = [ordered]@{
     'CodeBase' = $uri
 }
 $marker = 'FormulaWeavePackage'
+$paneId = '{00ACF476-49C7-482B-8CB2-5B971C928A48}'
+$paneProgId = 'FormulaWeave.EditorPane'
+$paneProg = "Software\Classes\$paneProgId"
+$paneCls = "Software\Classes\CLSID\$paneId"
+$paneServer = "$paneCls\InprocServer32"
+$paneIdentity = [ordered]@{} + $identity
+$paneIdentity['Class'] = 'FormulaWeave.Word.EditorPaneControl'
 $keys = [ordered]@{
-    $prog = [ordered]@{ $marker = $uri; '' = $name }
+    $prog = [ordered]@{ $marker = $uri; FormulaWeavePane = $paneId; '' = $name }
     "$prog\CLSID" = [ordered]@{ '' = $id }
     $cls = [ordered]@{ $marker = $uri; '' = $name }
     "$cls\ProgID" = [ordered]@{ '' = $progId }
     $server = ([ordered]@{ '' = 'mscoree.dll'; 'ThreadingModel' = 'Both' } + $identity)
     "$server\1.0.0.0" = $identity
+    $paneProg = [ordered]@{ $marker = $uri; '' = $paneProgId }
+    "$paneProg\CLSID" = [ordered]@{ '' = $paneId }
+    $paneCls = [ordered]@{ $marker = $uri; '' = $paneProgId }
+    "$paneCls\ProgID" = [ordered]@{ '' = $paneProgId }
+    $paneServer = ([ordered]@{ '' = 'mscoree.dll'; ThreadingModel = 'Both' } + $paneIdentity)
+    "$paneServer\1.0.0.0" = $paneIdentity
+    "$paneCls\Control" = [ordered]@{}
     $addin = [ordered]@{
         $marker = $uri
         'FriendlyName' = $name
@@ -48,6 +62,9 @@ function Test-PackageKey([string] $Path) {
     if ($null -eq $key) { return $false }
     try {
         $values = $keys[$Path]
+        if ($key.ValueCount -ne $values.Count) {
+            throw "Неполная или старая регистрация HKCU\$Path. Удалите её исходной сборкой."
+        }
         if ($values.Contains($marker) -and $key.GetValue($marker) -ne $uri) {
             throw "В HKCU\$Path уже есть другая регистрация. Изменения не внесены."
         }
@@ -56,7 +73,9 @@ function Test-PackageKey([string] $Path) {
         }
         foreach ($entry in $key.GetValueNames()) {
             if (!$values.Contains($entry)) { throw "Незнакомое значение в HKCU\$Path." }
-            if ($entry -ne 'LoadBehavior' -and $key.GetValue($entry) -ne $values[$entry]) {
+            $kind = if ($entry -eq 'LoadBehavior') { 'DWord' } else { 'String' }
+            if ($key.GetValueKind($entry).ToString() -cne $kind -or
+                ($entry -ne 'LoadBehavior' -and $key.GetValue($entry) -cne $values[$entry])) {
                 throw "Значение в HKCU\$Path отличается от этой сборки."
             }
         }
@@ -79,7 +98,21 @@ try {
         Write-Host "Разделов этой сборки в HKCU: $($found.Count) из $($keys.Count)."
         return
     }
+    if ($Action -eq 'Uninstall' -and $found.Count -and $found.Count -ne $keys.Count) {
+        throw 'Регистрация неполна. Удаление отменено.'
+    }
     if ($Action -eq 'Install') {
+        $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        try {
+            foreach ($path in $prog,$cls,$paneProg,$paneCls,$addin) {
+                $existing = $machine.OpenSubKey($path, $false)
+                if ($null -ne $existing) {
+                    $existing.Dispose()
+                    throw "Занят раздел HKLM\$path."
+                }
+            }
+        } finally { $machine.Dispose() }
         if ($found.Count -ne 0) { throw 'Эта сборка уже зарегистрирована полностью или частично. Проверьте Status.' }
         foreach ($required in 'FormulaWeave.Word.dll','WebView2Loader.dll','Microsoft.Web.WebView2.Core.dll',
                 'Microsoft.Web.WebView2.WinForms.dll','web\index.html') {
@@ -100,22 +133,60 @@ try {
     }
     if (!$PSCmdlet.ShouldProcess("HKCU, $progId", $Action)) { return }
     if ($Action -eq 'Uninstall') {
+        foreach ($path in $found) {
+            if (!(Test-PackageKey $path)) { throw "Изменилась регистрация $path." }
+        }
         Remove-PackageKeys $found
         Write-Host 'Регистрация FormulaWeave удалена. Файлы сборки и профиль редактора сохранены.'
         return
     }
+    if (!('FormulaWeave.SetupExclusiveKey' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
+namespace FormulaWeave {
+    public static class SetupExclusiveKey {
+        [DllImport("advapi32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+        static extern int RegCreateKeyExW(SafeRegistryHandle parent, string path, uint reserved,
+            IntPtr name, uint options, int access, IntPtr security, out SafeRegistryHandle key, out uint disposition);
+        public static RegistryKey Create(RegistryKey parent, string path) {
+            SafeRegistryHandle handle;
+            uint disposition;
+            int error = RegCreateKeyExW(parent.Handle, path, 0, IntPtr.Zero, 0, 0x2011f,
+                IntPtr.Zero, out handle, out disposition);
+            if (error != 0) throw new System.ComponentModel.Win32Exception(error);
+            if (disposition != 1) {
+                handle.Dispose();
+                throw new InvalidOperationException("Occupied HKCU key " + path);
+            }
+            return RegistryKey.FromHandle(handle, RegistryView.Registry64);
+        }
+    }
+}
+'@
+    }
     $created = @()
     try {
         foreach ($entry in $keys.GetEnumerator()) {
-            $key = $base.CreateSubKey($entry.Key)
+            $key = [FormulaWeave.SetupExclusiveKey]::Create($base, $entry.Key)
+            $written = [ordered]@{}
             $created += $entry.Key
             try {
                 foreach ($pair in $entry.Value.GetEnumerator()) {
                     $key.SetValue($pair.Key, $pair.Value)
+                    $written[$pair.Key] = $pair.Value
                 }
+            } catch {
+                $keys[$entry.Key] = $written
+                throw
             } finally { $key.Dispose() }
         }
     } catch {
+        foreach ($path in $created) {
+            if (!(Test-PackageKey $path)) { throw "Изменился раздел $path. Откат прерван." }
+        }
         Remove-PackageKeys $created
         throw
     }
