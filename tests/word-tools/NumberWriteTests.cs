@@ -250,6 +250,8 @@ namespace FormulaWeave.Word
             Assert((string)Dict(scan["numbering"])["scheme"] == "h1.dash.left", "Повторное открытие схемы.");
             page.Chapter = false;
             page.EventForScan();
+            Assert((string)client.Post("scan", null, false)["error"] == BatchRules.WrongWindow, "Прежнее окно сохранило доступ.");
+            client = new Client(page);
             scan = client.Scan();
             Assert((string)Dict(scan["numbering"])["schemeError"] != "", "Пропущена неизвестная глава.");
             client.Post("update", new { token = scan["token"] }, false);
