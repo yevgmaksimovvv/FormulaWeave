@@ -10,6 +10,7 @@ export { prepareFormulaExport } from './matrix-export.js';
 export { openDocx } from './document.js';
 export { createDocxService, pageSize } from './service.js';
 export { limits } from './archive.js';
+export { groupNotation } from './notation-groups.js';
 
 function standalone(omml) {
   check(typeof omml === 'string' && omml.length <= limits.formula, 'Проверьте размер формулы OfficeMath.');

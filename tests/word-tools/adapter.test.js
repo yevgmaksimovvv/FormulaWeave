@@ -164,6 +164,7 @@ test('Word разрешает только текущую группу обоз�
     return preview();
   }, {
     ...sampleMath,
+    groupNotation: docx.groupNotation,
     searchOmml() {
       return [{ ...sampleMath.searchOmml()[0], shape: 'fraction', roles: ['denominator'],
         notation: { key: 'T', label: 'T', face: 'Курсив', alphabet: 'Латиница' } }];

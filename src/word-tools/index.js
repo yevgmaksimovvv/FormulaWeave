@@ -1,4 +1,3 @@
-import { groupNotation } from '../docx/notation-groups.js';
 import { isRecord } from '../contracts/input.js';
 
 // The main-story XML and COM objects stay in Word. The editor sees isolated
@@ -131,7 +130,7 @@ function slotFor(item, hit) {
     s.symbol === hit.matched && s.role === hit.role);
 }
 
-export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
+export function createWordTools(request, { searchOmml, planOmml, applyOmml, groupNotation }) {
   let scan = null;
   let token = null;
   let pending = null;
