@@ -23,7 +23,34 @@ export function createEditor(mountField=mountMathField) {
   for (const element of document.querySelectorAll('[data-icon]')) {
     element.outerHTML=element.dataset.icon==='mark'?mark:icon(element.dataset.icon);
   }
-  const session=createSession();
+  const preferenceKey='formulaweave.slash-reading';
+  let preference;
+  try {preference=localStorage.getItem(preferenceKey);} catch { /* Optional storage. */ }
+  const session=createSession(preference);
+  preference=session.current.preference;
+  const samples={fraction:$('readFraction'),slash:$('readSlash')};
+  let shown;
+  function showReadings() {
+    const {readings,draft}=session.current;
+    if(preference!==session.current.preference) {
+      preference=session.current.preference;
+      try {localStorage.setItem(preferenceKey,preference);} catch { /* Keep it in this session. */ }
+    }
+    $('readings').hidden=!readings;
+    for(const [name,button] of Object.entries(samples)) {
+      if(shown!==readings) {
+        const sample=button.querySelector('span');
+        sample.replaceChildren();
+        if(readings) {
+          const math=new DOMParser().parseFromString(readings.samples[name],'application/xml');
+          sample.append(document.importNode(math.documentElement,true));
+        }
+      }
+      button.disabled=session.composing;
+      button.setAttribute('aria-pressed',String(readings?.[name].format===draft.format));
+    }
+    shown=readings;
+  }
   const shell=createShell();
   const field=mountField($('field'),{
     notify:shell.notify,
@@ -165,6 +192,7 @@ export function createEditor(mountField=mountMathField) {
       !['mathml','omml'].includes(draft.format);
     toggle($('reinterpret'),'hidden',!reinterpret);
     if(reinterpret) text($('reinterpret'),'Прочитать исходник как '+formats[view]);
+    showReadings();
     toggle($('restore'),'hidden',!saved);
     toggle($('restore'),'disabled',!session.can('restore'));
     toggle($('sourceOptions'),'hidden',!saved && !reinterpret);
@@ -243,7 +271,7 @@ export function createEditor(mountField=mountMathField) {
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description);
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,
-    checkpoint:binding.checkpoint,load:item=>{session.load(item);update();focus();},
+    checkpoint:binding.checkpoint,load:(item,auto,view)=>{session.load(item,view,auto,view);update();focus();},
   });
 
   const focusTabs=setupPalette(insert);
@@ -325,8 +353,18 @@ export function createEditor(mountField=mountMathField) {
     render();
     source.focus();
   };
+  for(const [name,button] of Object.entries(samples)) {
+    button.onclick=()=>{
+      binding.flush();
+      if(session.chooseReading(name)) { update(); source.focus(); }
+    };
+  }
   $('reinterpret').onclick=()=>{
-    session.edit(session.current.draft.source);
+    binding.flush();
+    const {draft,view,readings}=session.current;
+    const name=Object.keys(samples).find(key=>readings?.[key].format===view);
+    if(name) session.chooseReading(name);
+    else session.edit(draft.source);
     update();
     source.focus();
   };

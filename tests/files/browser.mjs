@@ -625,6 +625,21 @@ await freshProfile(async profile => {
     await click(submit);
     const changed = await readFile(await (await saveCopy).path(),'utf8');
     assert.equal(changed,'% new\r\n'+mixed.replace('^n','^3'));
+    for (const [mode,expected] of [['undo',mixed],['delete',mixed.replace('\r\n% keep','')]]) {
+      await start(ui);
+      await upload(ui,'line.tex',mixed);
+      await find(box).evaluate((area,mode)=>{
+        area.focus();
+        const pos=area.value.indexOf('% keep');
+        area.setSelectionRange(mode==='undo' ? pos : pos-1,mode==='undo' ? pos+7 : pos+6);
+      },mode);
+      await ui.press('Delete');
+      if (mode==='undo') await ui.press('Control+z');
+      await verify(ui,'xn→x');
+      const pending=ui.page.waitForEvent('download');
+      await click(submit);
+      assert.equal(await readFile(await (await pending).path(),'utf8'),expected);
+    }
     const sq = '\\newcommand{\\sq}[1]{#1^2}\n';
     await start(ui);
     await reject(ui,sq+'\\R',/неизвестный макрос.*\\R/i);

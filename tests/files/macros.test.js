@@ -76,3 +76,14 @@ test('Keep interior line endings across insertions and exponent changes',()=>{
   assert.equal(editProject(text,next.replace('^n','^3')),expected);
   assert.equal(editProject(editProject(text,next),next.replace('^n','^3')),expected);
 });
+
+test('Одинаковые строки с разными окончаниями удаляются по выделению',()=>{
+  const header = '\\newcommand{\\R}{x}', last = '\\R^n\\to\\R';
+  const original = header+'\r\n% keep\n% keep\r\n'+last;
+  const field = header+'\n% keep\n'+last;
+  const start = header.length+1;
+  assert.equal(editProject(original,field,{start,end:start+7}),header+'\r\n% keep\r\n'+last);
+  assert.equal(editProject(original,field,{start:start+7,end:start+14}),header+'\r\n% keep\n'+last);
+  assert.equal(editProject(header+'\r\n% keep\n'+last,header+'\n'+last,
+    {start:header.length,end:start+6}),header+'\n'+last);
+});

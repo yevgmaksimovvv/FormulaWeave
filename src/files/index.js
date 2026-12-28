@@ -279,7 +279,7 @@ export function installFormulaFiles(editor, opened) {
       refresh();
     }
     function showProject() {
-      let original = selected ? new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(selected.bytes) : '';
+      const original = selected ? new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(selected.bytes) : '';
       const area = textBox('Исходник проекта LaTeX',selected?.text ?? '');
       area.classList.add('ff-project');
       area.readOnly = false;
@@ -297,16 +297,58 @@ export function installFormulaFiles(editor, opened) {
         say();
         updateButtons();
       }
-      area.oninput = () => {
+      const plain = text => text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+      const history = [original];
+      let at = 0, range, precise = true;
+      area.onbeforeinput = event => {
+        const {selectionStart:start,selectionEnd:end} = area;
+        range = {start,end};
+        if (start === end && event.inputType === 'deleteContentBackward') range.start--;
+        if (start === end && event.inputType === 'deleteContentForward') range.end++;
+      };
+      area.oninput = event => {
         clear();
-        try { original = editProject(original,area.value); }
-        catch (error) { failure(error,'Проверьте размер записи.',true); }
+        const selection = range;
+        range = undefined;
+        const value = area.value;
+        const undo = event.inputType === 'historyUndo', redo = event.inputType === 'historyRedo';
+        if (undo || redo) {
+          const step = undo ? -1 : 1;
+          for (let i=at+step; i>=0 && i<history.length; i+=step) {
+            if (plain(history[i]) === value || history[i] === value) {
+              at = i;
+              precise = true;
+              return;
+            }
+          }
+        }
+        try {
+          if (value === plain(original)) {
+            precise = true;
+            if (undo) { at = 0; return; }
+          } else if (undo || redo || !precise) {
+            throw Error('Не удалось сверить окончания строк после отмены. Вернитесь к исходной записи.');
+          }
+          const prior = history[at];
+          // A BOM pasted into an empty field already belongs to the field.
+          const visibleBom = value.startsWith('\uFEFF');
+          const next = value === plain(original) ? original : editProject(
+            visibleBom ? prior.replace(/^\uFEFF/,'') : prior, value, selection);
+          history.splice(at+1);
+          history.push(next);
+          if (history.length > 65) history.splice(1,1);
+          at = history.length-1;
+        } catch (error) {
+          precise = false;
+          failure(error,'Проверьте размер записи.',true);
+        }
       };
       verify.onclick = () => {
         if (pending || mode !== 'macros' || !area.isConnected || !live()) return;
         clear();
         try {
-          const project = previewProject(editProject(original,area.value));
+          if (!precise) throw Error('Проверьте исходные окончания строк. Сохранение копии остановлено.');
+          const project = previewProject(history[at]);
           view.append(preview(project.tree));
           record = {format:'latex',copy:true,text:project.text,originalName:selected?.name ?? ''};
           say(['В копии останутся исходные вызовы макросов.',...project.warnings].join(' '));

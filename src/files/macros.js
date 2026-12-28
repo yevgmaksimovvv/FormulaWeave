@@ -9,12 +9,30 @@ const tooLarge = 'Превышен предел размера или сложн
 
 // HTML normalizes CRLF and CR to LF. Preserve the BOM and the exact breaks
 // outside an edit, even in a file with mixed line endings.
-export function editProject(original, value) {
+export function editProject(original, value, range) {
   checkString(value);
   const bom = original.startsWith('\uFEFF') ? '\uFEFF' : '';
   const source = original.slice(bom.length);
   const old = source.replace(/\r\n?/g,'\n');
   const breaks = source.match(/\r\n?|\n/g) ?? [];
+  // A text diff alone cannot tell which of two identical lines was removed.
+  // For a known browser selection splice against its original byte spelling.
+  if (range && range.start >= 0 && range.end >= range.start && range.end <= old.length &&
+      !(range.start === 0 && range.end === old.length)) {
+    const {start,end} = range;
+    const tail = value.length - (old.length-end);
+    if (tail >= start && value.startsWith(old.slice(0,start)) && value.endsWith(old.slice(end))) {
+      const offset = n => {
+        const lines = old.slice(0,n).match(/\n/g)?.length ?? 0;
+        return n + breaks.slice(0,lines).filter(line=>line === '\r\n').length;
+      };
+      const left = offset(start), right = offset(end);
+      const insert = value.slice(start,tail);
+      const replacement = left === right ? insert.replace(/\n/g,breaks[0] ?? '\n') :
+        editProject(source.slice(left,right),insert);
+      return bom + source.slice(0,left) + replacement + source.slice(right);
+    }
+  }
   const delta = value.length - old.length;
   let left = 0, right = value.length;
   while (left < right && old[left] === value[left]) left++;
