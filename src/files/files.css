@@ -16,7 +16,7 @@
 .ff-dialog button {min-width:0;white-space:normal}
 .ff-dialog .ff-modes {
   display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-columns:repeat(3,minmax(0,1fr));
   padding:4px;
   gap:4px;
   border-radius:11px;
@@ -154,3 +154,11 @@
 .ff-dialog .ff-digit {width:5em;max-width:100%;padding:8px;border:1px solid var(--muted);border-radius:8px;font:inherit}
 .ff-actions {display:flex;flex-wrap:wrap;gap:6px}
 .ff-actions button {flex:1 1 auto;padding:6px 9px;font-size:13px}
+
+@media (max-width:380px) {
+  .ff-dialog .ff-modes button {overflow-wrap:anywhere;white-space:normal;padding-inline:3px}
+  .ff-dialog .ff-modes .fw-icon {display:none}
+}
+@media (max-width:280px) {
+  .ff-dialog .ff-modes {grid-template-columns:1fr}
+}
