@@ -640,6 +640,22 @@ await freshProfile(async profile => {
       await click(submit);
       assert.equal(await readFile(await (await pending).path(),'utf8'),expected);
     }
+    const collision = '\\newcommand{\\R}{x}\n% keep\r% keep\n\\R^n\\to\\R';
+    await start(ui);
+    await upload(ui,'collision.tex',collision);
+    await find(box).evaluate(area=>{
+      area.focus();
+      const pos=area.value.lastIndexOf('% keep');
+      area.setSelectionRange(pos,pos+6);
+    });
+    await ui.press('Delete');
+    assert.match(await find('.ff-feedback').innerText(),/переноса строки/);
+    await click(check);
+    assert.ok(await find(submit).isDisabled());
+    await find(box).focus();
+    await ui.press('Control+z');
+    await verify(ui,'xn→x');
+    await click(cancel);
     const sq = '\\newcommand{\\sq}[1]{#1^2}\n';
     await start(ui);
     await reject(ui,sq+'\\R',/неизвестный макрос.*\\R/i);

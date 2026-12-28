@@ -312,6 +312,10 @@ export function installFormulaFiles(editor, opened) {
         range = undefined;
         const value = area.value;
         const undo = event.inputType === 'historyUndo', redo = event.inputType === 'historyRedo';
+        if (!precise && (plain(history[at]) === value || history[at] === value)) {
+          precise = true;
+          return;
+        }
         if (undo || redo) {
           const step = undo ? -1 : 1;
           for (let i=at+step; i>=0 && i<history.length; i+=step) {
@@ -331,9 +335,14 @@ export function installFormulaFiles(editor, opened) {
           }
           const prior = history[at];
           // A BOM pasted into an empty field already belongs to the field.
-          const visibleBom = value.startsWith('\uFEFF');
+          const visibleBom = value.startsWith('\uFEFF') || !original.startsWith('\uFEFF');
           const next = value === plain(original) ? original : editProject(
             visibleBom ? prior.replace(/^\uFEFF/,'') : prior, value, selection);
+          // Removing text between a lone CR and LF must not silently
+          // coalesce two displayed line breaks into one.
+          if (plain(next) !== value && next.replace(/\r\n?/g,'\n') !== value) {
+            throw Error('При правке слились два переноса строки. Отмените правку и проверьте границы строк.');
+          }
           history.splice(at+1);
           history.push(next);
           if (history.length > 65) history.splice(1,1);
