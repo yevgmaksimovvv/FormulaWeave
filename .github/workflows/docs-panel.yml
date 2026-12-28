@@ -1,0 +1,29 @@
+name: Docs sidebar model
+on:
+  pull_request:
+    branches: [main]
+    paths: &inputs
+      - '.github/workflows/docs-panel.yml'
+      - 'integrations/docs/**'
+      - 'src/contracts/**'
+      - 'src/core/**'
+      - 'src/session/**'
+      - 'tests/docs/panel*'
+  push:
+    branches: [main]
+    paths: *inputs
+permissions:
+  contents: read
+jobs:
+  sidebar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/node
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/docs/panel.test.js
+      - uses: ./.github/actions/chromium
+      - run: node tests/docs/panel.mjs

@@ -201,6 +201,6 @@ groups[0].forEach((a,i) => {
 });
 summary.FormulaWeaveMinusMathLive = {pairs:20,excluded:20-deltas.length,ms:table(deltas)};
 save(process.argv[3] ?? 'paired-web.json',JSON.stringify(data,null,2)+'\n');
-console.log('Paired environment',JSON.stringify(data.environment),JSON.stringify(data.environment.sha256));
+console.log('Paired environment',JSON.stringify(data.environment));
 for (const [label,group] of Object.entries(summary)) console.log('Paired result',label,JSON.stringify(group));
 if (trials.some(t => !t.ok)) process.exitCode = 1;
