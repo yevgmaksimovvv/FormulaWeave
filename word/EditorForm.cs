@@ -90,21 +90,11 @@ namespace FormulaWeave.Word
 
     internal sealed class EditorForm : Form
     {
-        private readonly WebView2 view;
-        private readonly object application, wordWindow, document;
-        private EditorBridge bridge;
-        private bool active;
-        private readonly OfflineSite site;
-        private bool navigated;
+        private readonly EditorSurface surface;
+        private bool focused;
 
-        internal EditorForm(object application, object window)
+        internal EditorForm(object application, object window, Func<bool> active = null)
         {
-            // Bind before the asynchronous WebView startup. Another Word
-            // window may become active while its controller is starting.
-            this.application = application;
-            wordWindow = window;
-            document = ((dynamic)window).Document;
-            site = new OfflineSite(Path.Combine(WebViewRuntime.PrepareLoader(), "web"));
             Text = "FormulaWeave";
             StartPosition = FormStartPosition.CenterParent;
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -113,27 +103,124 @@ namespace FormulaWeave.Word
             Size = new Size(Math.Min(1180, work.Width - 48), Math.Min(840, work.Height - 48));
             ShowIcon = false;
             ShowInTaskbar = false;
+            surface = new EditorSurface(application, window,
+                () => focused && WindowState != FormWindowState.Minimized && (active == null || active()),
+                active != null);
+            surface.TextChanged += delegate { Text = surface.Text; };
+            Controls.Add(surface);
+            Shown += delegate { surface.Start(); };
+            Activated += delegate { focused = true; };
+            Deactivate += delegate { focused = false; InvalidateTarget(); };
+            Resize += delegate { if (WindowState == FormWindowState.Minimized) InvalidateTarget(); };
+        }
+
+        internal void InvalidateTarget() { surface.ResetTools(); }
+
+        internal void PollSelection()
+        {
+            if (focused && Visible && WindowState != FormWindowState.Minimized)
+                surface.PollSelection();
+        }
+    }
+
+    // One offline editor per lifetime. Never recycle a browser across Word targets.
+    internal sealed class EditorSurface : UserControl
+    {
+        private readonly WebView2 view;
+        private readonly object application, wordWindow, document;
+        private EditorBridge bridge;
+        private readonly Func<bool> active;
+        private readonly bool fixedTarget;
+        internal bool Failed { get; private set; }
+        private bool started;
+        private readonly OfflineSite site;
+        private readonly bool docked;
+        private bool pageLoaded, quickPending;
+        private bool navigated;
+        private ulong initialNavigation;
+
+        internal EditorSurface(object application, object window, Func<bool> active, bool fixedTarget, object expectedDocument = null)
+        {
+            Dock = DockStyle.Fill;
+            this.active = active;
+            this.fixedTarget = fixedTarget;
+            docked = expectedDocument != null;
+            // Bind before the asynchronous WebView startup. Another Word
+            // window may become active while its controller is starting.
+            this.application = application;
+            wordWindow = window;
+            document = expectedDocument ?? (object)((dynamic)window).Document;
+            site = new OfflineSite(Path.Combine(WebViewRuntime.PrepareLoader(), "web"));
             view = new WebView2 { Dock = DockStyle.Fill };
             view.CreationProperties = new CoreWebView2CreationProperties
             {
                 UserDataFolder = WebViewRuntime.BrowserData
             };
             Controls.Add(view);
-            Shown += Initialize;
-            Activated += delegate { active = true; };
-            Deactivate += delegate { active = false; ResetTools(); };
+            view.Leave += delegate { quickPending = false; };
             VisibleChanged += delegate { if (!Visible) ResetTools(); };
-            Resize += delegate { if (WindowState == FormWindowState.Minimized) ResetTools(); };
+        }
+
+        internal bool Matches(object app, object window, object expectedDocument)
+        {
+            return Object.ReferenceEquals(application, app) && Object.ReferenceEquals(wordWindow, window) &&
+                Object.ReferenceEquals(document, expectedDocument);
         }
 
         private bool CurrentPage(CoreWebView2 core)
         {
-            return !IsDisposed && !Disposing && Visible && WindowState != FormWindowState.Minimized &&
+            return !IsDisposed && !Disposing && Visible && !Failed &&
                 !view.IsDisposed && Object.ReferenceEquals(view.CoreWebView2, core) && core.Source == OfflineSite.Entry;
         }
 
-        private void ResetTools()
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        // Focus the control only on the explicit request. A late page
+        // load may initialise the field only if we still own that focus.
+        internal void QuickEdit()
         {
+            if (!docked || !active() || IsDisposed || view.IsDisposed || !Visible) return;
+            int hwnd = (int)((dynamic)wordWindow).Hwnd;
+            if (hwnd == 0 || !active() || GetForegroundWindow() != new IntPtr(hwnd)) return;
+            if (!view.Focus()) return;
+            quickPending = true;
+            if (pageLoaded) DeliverQuick(view.CoreWebView2);
+        }
+
+        private void DeliverQuick(CoreWebView2 core)
+        {
+            if (!quickPending) return;
+            quickPending = false;
+            if (core != null && active() && PanelFocused() && CurrentPage(core))
+                core.PostWebMessageAsJson("{\"action\":\"editor.quick\"}");
+        }
+
+        private bool PanelFocused()
+        {
+            int hwnd = (int)((dynamic)wordWindow).Hwnd;
+            return !IsDisposed && !view.IsDisposed && view.ContainsFocus &&
+                hwnd != 0 && GetForegroundWindow() == new IntPtr(hwnd);
+        }
+
+        private long invalidation;
+
+        internal void PollSelection()
+        {
+            var dispatcher = bridge;
+            if (dispatcher == null || !fixedTarget || IsDisposed || Disposing || !Visible || view.IsDisposed) return;
+            var core = view.CoreWebView2;
+            if (core == null || !CurrentPage(core)) return;
+            dispatcher.PollSelection(delegate {
+                if (bridge == dispatcher && CurrentPage(core))
+                    core.PostWebMessageAsJson("{\"action\":\"selection.changed\"}");
+            });
+        }
+
+        internal void ResetTools()
+        {
+            quickPending = false;
+            invalidation++;
             if (bridge == null) return;
             bridge.ResetTools();
             try
@@ -155,8 +242,10 @@ namespace FormulaWeave.Word
             base.Dispose(disposing);
         }
 
-        private async void Initialize(object sender, EventArgs args)
+        internal async void Start()
         {
+            if (started || IsDisposed || Disposing) return;
+            started = true;
             try
             {
                 HostTrace.Record("webview-starting");
@@ -181,7 +270,7 @@ namespace FormulaWeave.Word
                 core.NavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs e)
                 {
                     if (navigated || e.Uri != OfflineSite.Entry) e.Cancel = true;
-                    else navigated = true;
+                    else { navigated = true; initialNavigation = e.NavigationId; }
                 };
                 core.FrameNavigationStarting += delegate(object s, CoreWebView2NavigationStartingEventArgs e) { e.Cancel = true; };
                 core.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e) { e.Handled = true; };
@@ -191,10 +280,25 @@ namespace FormulaWeave.Word
                 {
                     e.State = CoreWebView2PermissionState.Deny;
                 };
-                bridge = new EditorBridge(application, core, document, wordWindow,
-                    delegate { return active && CurrentPage(core); });
+                var dispatcher = new EditorBridge(application, core, document, wordWindow,
+                    delegate { return CurrentPage(core) && active(); }, fixedTarget: fixedTarget, foreground: PanelFocused);
+                if (IsDisposed || Disposing) { dispatcher.Dispose(); return; }
+                bridge = dispatcher;
                 Text = bridge.Caption;
-                core.ProcessFailed += delegate { if (bridge != null) bridge.Dispose(); };
+                core.ProcessFailed += delegate { Fail(); };
+                core.NavigationCompleted += (s, e) => {
+                    if (e.NavigationId != initialNavigation) return;
+                    if (!e.IsSuccess) { Fail(); return; }
+                    if (!docked || bridge != dispatcher || IsDisposed || Disposing || Failed) return;
+                    try
+                    {
+                        if (core.Source != OfflineSite.Entry) return;
+                        pageLoaded = true;
+                        core.PostWebMessageAsJson("{\"action\":\"navigation.available\"}");
+                        DeliverQuick(core);
+                    }
+                    catch (Exception error) { HostTrace.Record("quick-ready", error); }
+                };
                 core.WebMessageReceived += Message;
                 core.Navigate(OfflineSite.Entry);
                 HostTrace.Record("navigation-started");
@@ -202,13 +306,33 @@ namespace FormulaWeave.Word
             catch (Exception error)
             {
                 HostTrace.Record("webview-failed", error);
-                if (IsDisposed || Disposing) return;
+                Fail();
+            }
+        }
+
+        private void Fail()
+        {
+            if (Failed || IsDisposed || Disposing) return;
+            Failed = true;
+            if (bridge != null) { bridge.Dispose(); bridge = null; }
+            // Leave the WebView callback before destroying its controller.
+            if (!IsHandleCreated) { ShowFailure(); return; }
+            try { BeginInvoke((MethodInvoker)ShowFailure); }
+            catch (InvalidOperationException error) { HostTrace.Record("webview-closed", error); }
+        }
+
+        private void ShowFailure()
+        {
+            if (IsDisposed || Disposing) return;
+            try
+            {
                 view.Dispose();
                 Controls.Add(new Label {
                     AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
                     Text = "Не удалось запустить локальный редактор.\r\nПроверьте установку Microsoft Edge WebView2 Runtime и комплект файлов FormulaWeave."
                 });
             }
+            catch (Exception error) { HostTrace.Record("webview-closed", error); }
         }
 
         private void Resource(object sender, CoreWebView2WebResourceRequestedEventArgs e)
@@ -229,8 +353,10 @@ namespace FormulaWeave.Word
                 var core = view.CoreWebView2;
                 if (bridge == null || core == null || !Object.ReferenceEquals(sender, core) ||
                     e.Source != OfflineSite.Entry || !CurrentPage(core)) return;
-                string result = bridge.Dispatch(sender, e.Source, core.Source, e.WebMessageAsJson);
-                if (result != null && CurrentPage(core))
+                long before = invalidation;
+                var dispatcher = bridge;
+                string result = dispatcher.Dispatch(sender, e.Source, core.Source, e.WebMessageAsJson);
+                if (result != null && bridge == dispatcher && before == invalidation && CurrentPage(core))
                 {
                     core.PostWebMessageAsJson(result);
                     if (bridge != null && Text != bridge.Caption) Text = bridge.Caption;

@@ -32,20 +32,60 @@ namespace FormulaWeave.Word
 
         private readonly object owner, application;
         private readonly Func<bool> active;
+        private readonly bool fixedTarget;
         private readonly Bridge editor;
         private object document, window;
         private WordTools tools;
         private bool busy, closed;
         private long generation, invocation;
+        private bool listening;
+        private Tuple<int, int, int, int, int, bool> observed;
+
+        // Only coordinates and cheap document metadata. A tick never reads
+        // text, serializes WordOpenXML or grants permission to write.
+        private Tuple<int, int, int, int, int, bool> Position()
+        {
+            dynamic selection = ((dynamic)window).Selection;
+            int story = (int)selection.StoryType, type = (int)selection.Type;
+            dynamic range = selection.Range;
+            return Tuple.Create(story, type, (int)range.Start, (int)range.End,
+                (int)((dynamic)document).Content.End, (bool)((dynamic)document).Saved);
+        }
+
+        internal void PollSelection(Action notify)
+        {
+            if (!fixedTarget || !listening || closed || busy) return;
+            busy = true;
+            invocation = ++generation;
+            try
+            {
+                if (!Current()) { observed = null; editor.Reset(); return; }
+                var next = Position();
+                if (!Current()) { observed = null; editor.Reset(); return; }
+                if (next.Equals(observed)) return;
+                editor.Reset();
+                observed = null;
+                notify();
+                if (!closed && invocation == generation) observed = next;
+            }
+            catch
+            {
+                observed = null;
+                editor.Reset();
+                throw;
+            }
+            finally { busy = false; }
+        }
 
         internal EditorBridge(object application, object core, object document, object window,
-            Func<bool> active, IWordSession session = null)
+            Func<bool> active, IWordSession session = null, bool fixedTarget = false, Func<bool> foreground = null)
         {
             owner = core;
             this.application = application;
             this.active = active;
-            editor = new Bridge(session ?? new WordSession(application, Current),
-                delegate { tools.Reset(); }, Rebind, Current);
+            this.fixedTarget = fixedTarget;
+            editor = new Bridge(session ?? new WordSession(application, Current, foreground),
+                delegate { tools.Reset(); }, Rebind, Current, fixedTarget);
             Bind(document, window);
         }
 
@@ -62,7 +102,7 @@ namespace FormulaWeave.Word
 
         private bool Ready()
         {
-            return !closed && busy && invocation == generation && active();
+            return !closed && busy && invocation == generation && active() && invocation == generation;
         }
 
         private bool Current()
@@ -88,6 +128,7 @@ namespace FormulaWeave.Word
                 Describe();
                 return;
             }
+            if (fixedTarget) throw new UserError(Bridge.Changed);
             tools.Reset();
             Bind(doc, view);
         }
@@ -95,6 +136,7 @@ namespace FormulaWeave.Word
         internal void ResetTools()
         {
             generation++;
+            observed = null;
             tools.Reset();
             editor.Reset();
         }
@@ -112,7 +154,17 @@ namespace FormulaWeave.Word
                     Rebind();
                     return tools;
                 });
-                if (response == null && !closed) response = editor.Dispatch(message);
+                if (response == null && !closed)
+                {
+                    listening = true;
+                    var previous = editor.Latest;
+                    response = editor.Dispatch(message);
+                    var target = editor.Latest;
+                    if (fixedTarget && target != null && target.Writable &&
+                        !ReferenceEquals(previous, target) && invocation == generation)
+                        observed = Tuple.Create(1, target.SelectionType, target.SelectionStart,
+                            target.SelectionEnd, target.Length, target.Saved);
+                }
                 return closed ? null : response;
             }
             finally { busy = false; }

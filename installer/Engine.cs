@@ -192,7 +192,7 @@ namespace FormulaWeave.Setup
                     checkpoint("new-link");
                 }
 
-                // During updates leave the seven Word keys untouched, including
+                // During updates leave the fourteen Word keys untouched, including
                 // the LoadBehavior chosen by Word or its user.
                 if (registry.MachineConflict()) throw new Refusal(Registration.Conflict);
                 if (old != null)

@@ -51,7 +51,7 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
     if (state.status === 'closed') return;
     revision = ++nextRevision;
     token = null;
-    if (pending) fail(Error(pending.token ? messages.unknown : messages.refresh));
+    if (pending) fail(Error(pending.write ? messages.unknown : messages.refresh));
     else publish('idle', null, messages.refresh);
   }
 
@@ -60,10 +60,10 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
     const current = pending;
     if (!current || !current.sent || data?.id !== current.id) return;
     const reply = readReply(data, current);
-    if (!reply) return fail(Error(current.token ? messages.unknown : messages.invalid));
+    if (!reply) return fail(Error(current.write ? messages.unknown : messages.invalid));
     let result;
     try {
-      result = decode(reply.body, current.write);
+      result = decode(reply.body, current.write, current.action);
     } catch (error) {
       fail(error);
       return;
@@ -78,7 +78,7 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
     publish(status, result.kind, result.reason);
   }
 
-  async function execute(command, options = {}) {
+  async function execute(command, options = {}, move = null) {
     if (state.status === 'closed') throw Error(messages.unavailable);
     if (pending) throw Error(messages.busy);
     if (typeof command !== 'string' || !Object.hasOwn(supported, command) || !supported[command]) {
@@ -86,9 +86,12 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
     }
     if (!isRecord(options)) throw Error(messages.refresh);
     const writing = command !== 'read';
-    const action = writing ? command : 'selection';
+    const action = move ?? (writing ? command : 'selection');
     let fields = {};
-    if (writing) {
+    if (move !== null) {
+      if (host !== 'word' || writing || !['next','previous','return'].includes(move) ||
+          options.revision !== revision || !address || !token || state.kind !== 'equation') throw Error(messages.refresh);
+    } else if (writing) {
       if (!token || !address || options.revision !== revision ||
           command !== (state.kind === 'caret' ? 'insert' : 'replace')) throw Error(messages.refresh);
       fields = encodeWrite(options, state);
@@ -99,7 +102,7 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
     }
     const id = 'formulaweave.' + host + '.' + (++nextId);
     const bound = fields.refresh ? null : address;
-    const previous = writing ? token : null;
+    const previous = writing || move !== null ? token : null;
     token = null;
     const payload = { version: protocolVersion, id, action, ...bound, ...fields };
     if (previous) payload.token = previous;
@@ -126,7 +129,7 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
     channel.removeEventListener('message', receive);
     if (pending) {
       clearTimeout(pending.timer);
-      pending.reject(Error(pending.token ? messages.unknown : messages.closed));
+      pending.reject(Error(pending.write ? messages.unknown : messages.closed));
       pending = null;
     }
     token = address = null;
@@ -135,7 +138,8 @@ export function createDocumentAdapter({ host, channel, timeoutMs = 15000, onStat
 
   channel.addEventListener('message', receive);
   return Object.freeze({
-    execute, invalidate, dispose,
+    execute:(command, options) => execute(command, options), invalidate, dispose,
+    ...(host === 'word' ? {navigate:(action, revision) => execute('read', {revision}, action)} : {}),
     get capabilities() { return state.status === 'closed' ? capabilities.local : supported; },
     get state() { return state; },
   });

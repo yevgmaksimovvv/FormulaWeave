@@ -72,7 +72,11 @@ function decode(message, writing) {
   const invalid = () => { throw new Error(writing ? unknown : 'Word вернул некорректное выделение. ' + refresh); };
   if (message.ok === false && errors.has(error)) throw new Error(error);
   const fields = ['ok', 'token', 'kind'];
-  if (kind === 'equation') fields.push('omml');
+  if (kind === 'equation') {
+    fields.push('omml', 'equationId');
+    if ('equationId' in message && (typeof message.equationId !== 'string' ||
+        !/^[a-f0-9]{32}$/.test(message.equationId))) invalid();
+  }
   if (kind === 'text') fields.push('text');
   if (kind === 'unsupported') fields.push('reason');
   if (writing) fields.push('outcome'); // Игнорируем. Подтверждение строим только после сверки.
@@ -115,8 +119,14 @@ function encodeWrite(options, state) {
   return { omml, ...(state.kind === 'text' ? { replaceText: true } : {}) };
 }
 
-function readWord(body, write) {
-  const result = decode(body, !!write);
+function readWord(body, write, action) {
+  const {boundary, ...payload} = body;
+  const moving = ['previous','next','return'].includes(action);
+  if ('boundary' in body && (!moving || action === 'return' || boundary !== true)) throw Error(refresh);
+  const result = decode(payload, !!write);
+  if (moving && (result.kind !== 'equation' || !body.equationId)) throw Error(refresh);
+  if (boundary) result.boundary = true;
+  if (body.equationId) result.equationId = body.equationId;
   if (write) {
     const match = wordMatch(write.omml, result.omml);
     if (!match) throw Error(unknown);
@@ -142,6 +152,7 @@ export function createWordClient({ webview = wordWebView(), timeoutMs, onState }
   return Object.freeze({
     get capabilities() { return adapter.capabilities; },
     execute: adapter.execute,
+    navigate: adapter.navigate,
     selection: options => adapter.execute('read', options),
     insert: options => adapter.execute(adapter.state.kind === 'caret' ? 'insert' : 'replace', options),
     invalidate: adapter.invalidate, dispose: adapter.dispose,

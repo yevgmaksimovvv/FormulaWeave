@@ -72,19 +72,25 @@ namespace FormulaWeave.Word
         Target Insert(Target target, string package);
     }
 
-    internal sealed class WordSession : IWordSession, IDocsSession
+    internal interface IWordNavigation
+    {
+        Target Navigate(Target target, string action, out bool boundary);
+    }
+
+    internal sealed class WordSession : IWordSession, IDocsSession, IWordNavigation
     {
         private const string UndoName = "FormulaWeave";
         private readonly dynamic app;
-        private readonly Func<bool> editorActive;
+        private readonly Func<bool> editorActive, panelFocused;
 
-        internal WordSession(object application, Func<bool> editorActive = null)
+        internal WordSession(object application, Func<bool> editorActive = null, Func<bool> panelFocused = null)
         {
             app = application;
             this.editorActive = editorActive;
+            this.panelFocused = panelFocused;
         }
 
-        private static string Digest(string text)
+        internal static string Digest(string text)
         {
             using (var hash = SHA256.Create())
                 return Convert.ToBase64String(hash.ComputeHash(Encoding.Unicode.GetBytes(text ?? "")));
@@ -193,6 +199,80 @@ namespace FormulaWeave.Word
             // Старый Range остаётся живым и сам по себе не подтверждает выбор.
             if (!SelectionCurrent(snapshot)) throw new UserError(Bridge.Changed);
             return snapshot;
+        }
+
+        private static bool Navigable(object value)
+        {
+            dynamic range = value;
+            return (int)range.StoryType == 1 && !(bool)range.Information[12] && SafeRange(value);
+        }
+
+        private Target ReadNavigation(Target target)
+        {
+            if (!Active(target) || (bool)app.UndoRecord.IsRecordingCustomRecord)
+                throw new UserError(Bridge.Changed);
+            return Capture(false, false, target);
+        }
+
+        private Target CheckOrigin(Target target)
+        {
+            Target fresh = ReadNavigation(target);
+            if (!target.Matches(fresh) || (bool)app.UndoRecord.IsRecordingCustomRecord ||
+                !SelectionCurrent(target) || panelFocused == null || !panelFocused())
+                throw new UserError(Bridge.Changed);
+            return fresh;
+        }
+
+        public Target Navigate(Target target, string action, out bool boundary)
+        {
+            boundary = false;
+            if (!SelectionCurrent(target) || panelFocused == null || !panelFocused()) throw new UserError(Bridge.Changed);
+            if (action == "return")
+            {
+                dynamic pane = ((dynamic)target.Window).ActivePane;
+                CheckOrigin(target);
+                pane.Activate();
+                Target same = ReadNavigation(target);
+                if (!target.Matches(same)) throw new UserError(Bridge.Changed);
+                return same;
+            }
+
+            // OMaths is ordered and one-based. Never skip a neighbour.
+            dynamic maths = ((dynamic)target.Document).Content.OMaths;
+            int count = (int)maths.Count, lo = 1, hi = count;
+            while (lo <= hi)
+            {
+                int index = lo + (hi - lo) / 2;
+                dynamic origin = maths[index].Range;
+                int position = (int)origin.Start;
+                if (position < target.Start) { lo = index + 1; continue; }
+                if (position > target.Start) { hi = index - 1; continue; }
+                if ((int)origin.End != target.End || !Navigable((object)origin))
+                    throw new UserError(Bridge.Changed);
+                int adjacent = index + (action == "next" ? 1 : -1);
+                if (adjacent < 1 || adjacent > count)
+                {
+                    boundary = true;
+                    return CheckOrigin(target);
+                }
+                dynamic range = maths[adjacent].Range;
+                int start = (int)range.Start, end = (int)range.End;
+                if (start < 0 || end <= start || end >= target.Length || end - start > EquationXml.Limit ||
+                    (action == "next" ? start < target.End : end > target.Start) || !Navigable((object)range))
+                    throw new UserError(Bridge.Changed);
+                string expected = EquationXml.Extract(ReadXml((object)range));
+                if ((int)range.Start != start || (int)range.End != end || (int)maths.Count != count)
+                    throw new UserError(Bridge.Changed);
+                CheckOrigin(target);
+                range.Select();
+                Target result = ReadNavigation(target);
+                if (result.Kind != "equation" || result.Start != start || result.End != end ||
+                    result.SelectionStart != start || result.SelectionEnd != end || result.Value != expected ||
+                    result.Length != target.Length || result.Stamp != target.Stamp || result.Saved != target.Saved ||
+                    !Navigable((object)range) || !SelectionCurrent(result)) throw new UserError(Bridge.Changed);
+                return result;
+            }
+            throw new UserError(Bridge.Changed);
         }
 
         private bool Active(Target target)
@@ -380,6 +460,23 @@ namespace FormulaWeave.Word
         private readonly IWordSession session;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { RecursionLimit = 4, MaxJsonLength = 2 * 1024 * 1024 };
         private Target current;
+        internal Target Latest { get { return current; } }
+        // Opaque local identities let the panel recognize a return to the
+        // same equation. A fresh single-use token is still required to write.
+        private readonly bool trackEquations;
+        private readonly Dictionary<Tuple<int, int, string, string, string>, string> addresses =
+            new Dictionary<Tuple<int, int, string, string, string>, string>();
+        internal string EquationId(Target target)
+        {
+            var key = Tuple.Create(target.Start, target.End, target.Stamp, target.Appearance, WordSession.Digest(target.Value));
+            string id;
+            if (addresses.TryGetValue(key, out id)) return id;
+            if (addresses.Count >= 128) addresses.Clear();
+            id = Guid.NewGuid().ToString("N");
+            addresses.Add(key, id);
+            return id;
+        }
+
         private long lastRequest;
         private bool addressIssued;
         private string documentId = Guid.NewGuid().ToString("N"), windowId = Guid.NewGuid().ToString("N");
@@ -387,9 +484,10 @@ namespace FormulaWeave.Word
         private readonly Action beforeInsert, rebind;
         private readonly Func<bool> active;
 
-        internal Bridge(IWordSession session, Action beforeInsert = null, Action rebind = null, Func<bool> active = null)
+        internal Bridge(IWordSession session, Action beforeInsert = null, Action rebind = null, Func<bool> active = null, bool trackEquations = false)
         {
             this.session = session;
+            this.trackEquations = trackEquations;
             this.beforeInsert = beforeInsert;
             this.rebind = rebind;
             this.active = active;
@@ -415,6 +513,7 @@ namespace FormulaWeave.Word
         internal void ChangeAddress(string mark)
         {
             Reset();
+            addresses.Clear();
             documentId = Guid.NewGuid().ToString("N") + "." + mark;
             windowId = Guid.NewGuid().ToString("N") + "." + mark;
         }
@@ -452,7 +551,11 @@ namespace FormulaWeave.Word
                 {"ok", true}, {"token", target.Token}, {"kind", target.Kind}
             };
             if (target.Kind == "text") response.Add("text", target.Value);
-            if (target.Kind == "equation") response.Add("omml", target.Value);
+            if (target.Kind == "equation")
+            {
+                response.Add("omml", target.Value);
+                if (trackEquations) response.Add("equationId", EquationId(target));
+            }
             if (target.Kind == "unsupported" && target.Value != null) response.Add("reason", target.Value);
             current = target;
             addressIssued = true;
@@ -473,6 +576,21 @@ namespace FormulaWeave.Word
                 return Success(session.Capture());
             }
             RequireActive();
+            if (action == "previous" || action == "next" || action == "return")
+            {
+                var navigator = session as IWordNavigation;
+                if (!trackEquations || navigator == null || request.Count != 3) throw new UserError(Invalid);
+                Target origin = current;
+                if (origin == null || origin.Token != Field(request, "token") || !origin.Writable ||
+                    (action != "return" && origin.Kind != "equation")) throw new UserError(Changed);
+                current = null;
+                if (beforeInsert != null) beforeInsert();
+                RequireActive();
+                bool boundary;
+                var result = Success(navigator.Navigate(origin, action, out boundary));
+                if (boundary) result.Add("boundary", true);
+                return result;
+            }
             object flag;
             bool hasFlag = request.TryGetValue("replaceText", out flag);
             if (request.Count != (hasFlag ? 5 : 4) || (hasFlag && !(flag is bool))) throw new UserError(Invalid);
@@ -507,7 +625,8 @@ namespace FormulaWeave.Word
                 if (key.Length == 0 || key.Length > 128 || key.Any(Char.IsControl)) throw new UserError(Invalid);
                 id = key;
                 string verb = Field(request, "action");
-                if (verb != "selection" && verb != "insert" && verb != "replace")
+                if (verb != "selection" && verb != "insert" && verb != "replace" &&
+                    verb != "previous" && verb != "next" && verb != "return")
                     throw new UserError("Команда не поддерживается надстройкой Word.");
                 action = verb;
                 ValidateEnvelope(request, id, action);
