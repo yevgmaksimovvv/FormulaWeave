@@ -261,6 +261,9 @@ export function parseLinear(source, format, warn, emptyRowEnds, trace) {
       rawGroup();
       warn('Настройки выравнивания столбцов array опущены.');
     }
+    if (name === 'aligned' && input[token()?.start] === '[') {
+      error('Параметр положения aligned не поддерживается. Для обычной скобки в начале строки используйте группу.');
+    }
     if (['split', 'smallmatrix'].includes(name)) warn('В таблице не перенесены интервалы и выравнивание.');
     const body = matrixBody(['\\end'], ['&'], ['\\\\'], name === 'gathered' ? 'equations' : 'matrix', name === 'aligned');
     expect('\\end');

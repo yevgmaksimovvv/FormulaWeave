@@ -86,11 +86,17 @@ export function attachTransformations({session,checkpoint,open,update,source}) {
       lines.value=latex.text;
       if(draft.tree?.aligned && latex.text.trim().startsWith(begin) && latex.text.trim().endsWith(end)) {
         const rows=rowsOf(latex.text.trim().slice(begin.length,-end.length));
-        lines.value=rows.map(r=>r.line.trim()).join('\n');
+        // A physical source break is ordinary whitespace within one TeX row.
+        // Never reinterpret it as an additional alignment row.
+        if (rows.some(row=>row.line.includes('%'))) throw Error('Для строк с комментариями используйте точечную правку файла.');
+        lines.value=rows.map(r=>r.line.trim().replace(/\r\n?|\n/g,' ')).join('\n');
         sign.value='manual';
       }
       error.textContent=latex.warnings.join(' ');
-    } catch (failure) {error.textContent=failure.message;}
+    } catch (failure) {
+      error.textContent=failure.message;
+      $('transformApply').disabled=true;
+    }
     lines.focus();
     $('transformApply').onclick=()=>{
       if(!current() || view!==session.current.view) {

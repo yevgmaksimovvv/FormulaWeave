@@ -60,3 +60,17 @@ test('Проекция с потерей выравнивания предупр
     assert.deepEqual(draft.tree,block(rows));
   }
 });
+
+test('Параметр положения aligned не попадает в математическое выражение',()=>{
+  const session=createSession();
+  for (const option of ['t','b','c']) {
+    const source='\\begin{aligned}['+option+']x&=1\\\\y&=2\\end{aligned}';
+    session.edit(source,false,'latex');
+    assert.equal(session.current.draft.ready,false);
+    assert.equal(session.current.draft.source,source);
+    assert.match(session.current.draft.error,/положения aligned/);
+  }
+  const literal=part('\\begin{aligned}{[t]x}&=1\\\\y&=2\\end{aligned}');
+  assert.equal(literal.aligned,true);
+  assert.deepEqual(part(serializeFormula(literal,'latex').text),literal);
+});

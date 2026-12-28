@@ -68,5 +68,11 @@ export async function transformations(browser,browserPage) {
   await sign.selectOption('=');
   await apply();
   assert.deepEqual(tree(await source()),expected('='));
+  await fill('\\begin{aligned}x&=a+b\n+c\\\\y&=d+e\\end{aligned}');
+  await open();
+  assert.equal((await lines.inputValue()).split('\n').length,2);
+  await sign.selectOption('+');
+  await apply();
+  assert.deepEqual(tree(await source()),tree('\\begin{aligned}x=a&+b +c\\\\y=d&+e\\end{aligned}'));
   await finish();
 }
