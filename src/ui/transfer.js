@@ -41,9 +41,19 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     const partial=allowSelection && field.selectionKind()==='fragment';
     if(explicit && selector.value==='original') {
       if(partial) throw Error('Для точной копии выделите нужный текст в исходнике и нажмите Ctrl + C.');
-      const source=draft.appearance?.base.source ?? draft.source;
+      const base=draft.appearance?.base ?? draft;
+      const source=base.source;
       if(!source) throw Error('У формулы нет текстового исходника.');
-      return {text:source,target:'original',label:'Исходник',warnings:[],details:[]};
+      const warnings=[];
+      if(allowSelection) {
+        let matches=false;
+        try {
+          const check=makeDraft(source,base.format);
+          matches=check.ready && JSON.stringify(check.tree)===JSON.stringify(base.tree);
+        } catch { /* The imported text may be a caption, not mathematical notation. */ }
+        if(!matches) warnings.push('Исходная запись не воспроизводит показанную формулу. Проверьте текст перед копированием.');
+      }
+      return {text:source,target:'original',label:'Исходник',warnings,details:warnings};
     }
     const item=partial ? decorate(field.readSelection(
       unique(draft.provenance??[],draft.previewWarnings)

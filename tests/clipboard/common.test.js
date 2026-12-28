@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as core from '../../src/core/index.js';
 import { prepareFormulaCopy } from '../../src/clipboard/index.js';
+import { createDocsModel } from '../../src/hosts/docs-model.js';
+import { createWordClient } from '../../src/word/client.js';
+import { Channel } from '../word/channel.js';
 import { makeDraft } from '../../src/ui/model.js';
 import { prepareCommon, writeCommon, fillCopyEvent } from '../../src/ui/common-copy.js';
 
@@ -84,7 +87,7 @@ test('Событие сохраняет чужие данные и допуск�
   assert.throws(()=>fillCopyEvent(event('text/plain'),plan),/denied/);
 });
 
-test('Модель получателя выбирает одно из представлений общей записи',async()=>{
+test('Модель получателя выбирает одно из представлений общей записи',async t=>{
   let copied;
   const result=await writeCommon(plan,{write:([entry])=>{copied=entry.values;}},Item);
   assert.equal(result,'both');
@@ -96,7 +99,26 @@ test('Модель получателя выбирает одно из пред�
   const omml=core.serializeFormula(fromMarkup,'omml');
   assert.deepEqual(core.parseFormula(omml.text,'omml').tree,draft.tree);
   assert.match(text,/^\\\(.+\\\)$/);
-  assert.deepEqual(core.parseFormula(text.slice(2,-2),'latex').tree,draft.tree);
+  const docText='до '+text+' после';
+  const docsChannel=new Channel(),wordChannel=new Channel();
+  const docs=createDocsModel({channel:docsChannel});
+  const word=createWordClient({webview:wordChannel});
+  t.after(()=>{docs.dispose();word.dispose();});
+  const read=docs.execute('read');
+  docsChannel.reply({ok:true,token:'selection.1',formula:{version:1,
+    source:docText.slice('до '.length,-' после'.length),format:'latex',warnings:[]}});
+  const selection=await read;
+  assert.equal(selection.source,text);
+  assert.deepEqual(core.parseFormula(selection.source,selection.format).tree,draft.tree);
+  assert.equal(docs.capabilities.insert,false);
+  const position=word.execute('read');
+  wordChannel.select('caret');
+  const {revision}=await position;
+  const apply=word.execute('insert',{revision,omml:omml.text});
+  assert.equal(wordChannel.sent.at(-1).omml,omml.text);
+  wordChannel.select('equation',{omml:omml.text});
+  const inserted=await apply;
+  assert.equal(inserted.outcome.receiver.check,'readback');
   assert.ok(plan.routes.every(route=>route.outcome.receiver===null));
 });
 

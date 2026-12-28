@@ -41,6 +41,10 @@ function installClipboardMock() {
   // is allowed to read or write the host clipboard during these tests.
   for(const name of ['copy','cut','paste']) window.addEventListener(name,event=>{
     if(event.isTrusted) {
+      if(name==='copy' && event.target.id==='source') {
+        const input=event.target;
+        window.copiedSelection=input.value.slice(input.selectionStart,input.selectionEnd);
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
     }
@@ -336,6 +340,13 @@ async function editing(browser,width,height,dpr,virtual) {
     return data;
   }
   const first=await common(1,inDocs,tree);
+  const plainText=await page.evaluate(([formats])=>{
+    const receiver=document.createElement('textarea');
+    receiver.value='до  после';
+    receiver.setRangeText(formats['text/plain'],3,3,'end');
+    return receiver.value;
+  },first);
+  assert.equal(plainText,'до '+inDocs+' после');
   assert.ok(!await id('dialog').isVisible());
   await click('copyAs');
   assert.deepEqual(await writes(),[first,inWord]);
@@ -349,6 +360,16 @@ async function editing(browser,width,height,dpr,virtual) {
   await press('ArrowRight','Alt+2');
   assert.equal(await focused(),'source');
   assert.deepEqual(await observe('source'),{pass:true,types:[],text:'',html:''});
+  const plainSelection=await id('source').evaluate(input=>{
+    const start=input.value.indexOf('x');
+    input.setSelectionRange(start,start+3);
+    return input.value.slice(start,start+3);
+  });
+  assert.equal(plainSelection,'x+1');
+  await press('Control+c');
+  assert.equal(await page.evaluate(()=>window.copiedSelection),'x+1');
+  assert.equal((await writes()).length,5);
+  await press('ArrowRight');
   assert.ok(await paste({'text/plain':'ordinary text'},true));
   await page.evaluate(()=>{navigator.clipboard.deny=true;});
   await click('copy');

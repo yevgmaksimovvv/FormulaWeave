@@ -334,6 +334,10 @@ test('Внешний обработчик не может подтвердить
   transfer.setPasteReader(() => ({ source: 'подпись', format: 'latex', warnings: [claim], tree: draft.tree }));
   dispatch(field, 'paste');
   assert.equal(session.current.draft.source, 'подпись');
+  transfer.setTarget('original');
+  assert.equal(explicit(transfer).values.size, 0);
+  assert.match(dialogs.pop().warnings[0], /не воспроизводит/);
+  transfer.setTarget('word');
   assert.doesNotMatch(JSON.stringify(session.current.draft), /вставлено/);
   transfer.setCopyProvider((_, target) => ({ version: 2, target, text: 'a', warnings: [] }));
   assert.equal(dispatch(field, 'copy').values.size, 0);
