@@ -59,7 +59,7 @@ export function attachDocx(editor, opened) {
     $('save').disabled = busy || !doc || !!doc.readOnly || selected.size > 0;
     $('apply').disabled = busy || !plan;
     $('continue').disabled = busy;
-    $('all').disabled = busy || !results?.available || results.available > limits.edits;
+    $('all').disabled = !batch || busy || !results?.available || results.available > limits.edits;
     const stage = opening?.stage || lock || update?.stage;
     clearTimeout(indicator);
     const stoppable = service?.mode === 'worker' && (exporting || update?.preview);
@@ -219,6 +219,9 @@ export function attachDocx(editor, opened) {
     page = 0;
     selected.clear();
     plan = results = null;
+    $('rows').replaceChildren();
+    message('warning');
+    message('hint');
     message('alert');
     batch = false;
     return render();
@@ -267,6 +270,8 @@ export function attachDocx(editor, opened) {
   function hint({ applied, available, groupCount, matchCount }) {
     if (applied) return 'Изменения готовы. Сохраните копию DOCX или продолжите поиск.';
     if (!groupCount) return '';
+    if (results.notation === 'repeats') return 'Сравните структуру формул. Замена повторов недоступна.';
+    if (results.notation && !batch) return 'Выберите группу, чтобы проверить отдельные вхождения перед заменой.';
     if (!batch) return fields.kind.value === 'formula'
       ? 'Введите символ для групповой замены. Карандаш открывает формулу в редакторе.' : '';
     const notes = [];
@@ -296,8 +301,11 @@ export function attachDocx(editor, opened) {
         const query = filters.query();
         const found = await request('search', { query });
         if (update !== job) return;
-        results = { ...found, style: query.style };
-        batch = !!(query.symbol || query.style);
+        results = { ...found, style: query.style, notation: query.notation };
+        if (query.notation) filters.groups(found.notationGroups, query.notationGroup);
+        batch = query.notation
+          ? query.notation === 'symbols' && !!query.notationGroup && fields.notationGroup.value === query.notationGroup
+          : !!(query.symbol || query.style);
       }
       const { searchId } = results;
       if (all) {
@@ -357,7 +365,7 @@ export function attachDocx(editor, opened) {
     list.classList.toggle('dw-review', !!committed);
     list.classList.toggle('dw-browse', !committed && !batch);
     const changes = new Map(visible.changes.map(change => [change.objectId, change]));
-    const opts = { selected, toggle, batch, review: !!committed, edit: bridge.edit };
+    const opts = { selected, toggle, batch, notation: results?.notation, review: !!committed, edit: bridge.edit };
     $('rows').replaceChildren(...visible.groups.map(group => resultRow(group, changes.get(group[0].objectId), opts)));
     $('columns').hidden = !groupCount;
     paginate(groupCount);
@@ -418,6 +426,7 @@ export function attachDocx(editor, opened) {
     bridge.expire();
     message('alert');
     plan = null;
+    filters.groups();
     if (!review) return search();
     results = review;
     if (matchMedia('(max-width: 760px)').matches) filters.fold(true);

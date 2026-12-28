@@ -1,6 +1,7 @@
 import { check, limits } from './archive.js';
 import { openDocx } from './document.js';
 import { discardPlan } from './edit.js';
+import { groupNotation } from './notation-groups.js';
 import { reviewPlan } from './review.js';
 
 export const pageSize = 12;
@@ -37,6 +38,10 @@ function results(hits, review = null) {
 function occurrence(hit, id, first) {
   const { objectId, role, roles, shape, matched, readOnly, canReplace, canReplaceFragment } = hit;
   const entry = { id, objectId, role, roles, shape, matched, readOnly, canReplace, canReplaceFragment };
+  if (hit.notation) {
+    const { label, face, alphabet } = hit.notation;
+    entry.notation = { label, face, alphabet };
+  }
   const { part, story, place, paragraph, note, table, row, column, sectionId, section, context,
     kind, field, number, ordinal, omml, text, formulaRestriction } = hit;
   return { ...entry, ...(hit.style ? { style: hit.style } : {}), part, story, place, paragraph, note, table, row, column, sectionId, section, context,
@@ -84,7 +89,7 @@ export function createDocxService(core) {
 
   function bind({ targetId, scope }) {
     const hit = target(targetId);
-    check(!hit.style, 'Для замены откройте формулу вне режима оформления.');
+    check(!hit.style && !hit.notation, 'Для правки целой формулы откройте её в обычном поиске.');
     check(scope === 'formula' || scope === 'fragment', staleTarget);
     const omml = scope === 'formula' ? hit.omml : hit.fragmentOmml;
     const restriction = scope === 'formula' ? hit.formulaRestriction : hit.fragmentRestriction;
@@ -127,6 +132,7 @@ export function createDocxService(core) {
           'По совпадению можно заменить только символ. Для правки формулы откройте её в редакторе.');
         const hit = target(targetId);
         check(!hit.style, 'Оформление нельзя совмещать с заменой.');
+        check(!hit.notation || found.groupSelected, 'Сначала выберите группу обозначений.');
         changes.push({ target: hit, text });
       }
     }
@@ -193,15 +199,32 @@ export function createDocxService(core) {
         return { ...version, hit: { ...item, context:'', text:'', matched:'',
           omml: hit.kind === 'formula' && !hit.readOnly ? item.omml : null } };
       }
-      case 'search':
+      case 'search': {
         cancel();
+        const previous = found?.notationContext;
         found = null;
-        found = results(doc.search(command.query));
+        if (command.query?.notation) {
+          const { notation, notationGroup, ...filters } = command.query;
+          const signature = JSON.stringify([notation,Object.keys(filters).sort().map(key=>[key,filters[key]])]);
+          const context = notationGroup ? previous : { prefix:uniqueId() + ':', signature };
+          check(context && context.signature === signature &&
+            (!notationGroup || (typeof notationGroup === 'string' && notationGroup.startsWith(context.prefix))), staleTarget);
+          const choice = notationGroup ? notationGroup.slice(context.prefix.length) : '';
+          check(!notationGroup || !!choice, staleTarget);
+          const { hits, groups } = groupNotation(doc.search(command.query), notation, choice);
+          found = results(hits);
+          found.notationContext = context;
+          found.groupSelected = notation === 'symbols' && !!choice;
+          if (!found.groupSelected) found.summary.available = 0;
+          found.summary.notationGroups = groups.map(({value,label})=>({value:context.prefix + value,label}));
+        } else found = results(doc.search(command.query));
         return { ...version, ...found.summary };
+      }
       case 'page':
       case 'all':
         check(found && found.summary.searchId === command.searchId, staleTarget);
         if (type === 'page') return { ...version, searchId: command.searchId, ...page(command) };
+        check(found.groupSelected !== false, 'Сначала выберите группу обозначений.');
         check(found.summary.available <= limits.edits, 'Выберите до 5000 совпадений.');
         return { ...version, targetIds: [...found.targets].filter(([, hit]) => selectable(hit)).map(([id]) => id) };
       case 'bind':
