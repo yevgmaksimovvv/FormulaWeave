@@ -1,6 +1,6 @@
 import { el, glyph, options } from '../docx/panel-view.js';
 import { comparison, expression, position, title } from '../docx/results.js';
-import { count, roles, shapes } from '../docx/vocabulary.js';
+import { roles, shapes } from '../docx/vocabulary.js';
 
 const paths = {
   refresh: 'M20 5v6h-6m6 0a8 8 0 0 0-14-4M4 19v-6h6m-6 0a8 8 0 0 0 14 4',
@@ -78,8 +78,10 @@ export function makeView(editor) {
                   <button class="primary" id="wt-apply" aria-describedby="wt-policy wt-problem wt-count" disabled>Применить замены</button>
                 </div>
               </div>
+              <p id="wt-scope">Только основной текст и таблицы. Колонтитулы и сноски ищите в копии DOCX. Для полей, рисунков и OLE Word передаёт только количество.</p>
               <p id="wt-hint" hidden></p>
               <p id="wt-problem" role="status" hidden></p>
+              <div id="wt-nav" class="dw-nav" role="group" aria-label="Навигация по результатам" hidden></div>
               <div id="wt-page" hidden></div>
               <div class="wt-columns" id="wt-columns">
                 <label><input id="wt-all" type="checkbox" aria-label="Выбрать все доступные совпадения на странице"><span>Все</span></label>
@@ -224,15 +226,4 @@ export function linkRow(target, selected, choose, go) {
   label.append(wrap, location(item, caption), expression(item, 'Цель ссылки'));
   row.append(label, jump(item, go));
   return row;
-}
-
-export function showSkips(box, scan) {
-  const missing = scan.items.filter(item => !item.omml);
-  const notes = missing.map(item => position(item) + '. ' + item.readOnly);
-  if (scan.pictures) notes.push(count(scan.pictures, 'рисунок', 'рисунка', 'рисунков') + '. Формулы на изображениях пропущены.');
-  if (scan.embedded) notes.push('Объектов OLE — ' + scan.embedded + '. У них нет редактируемой структуры Office Math.');
-  box.hidden = !notes.length;
-  box.open = false;
-  box.querySelector('summary').textContent = 'Пропущенные объекты · ' + (missing.length + scan.pictures + scan.embedded);
-  box.querySelector('ul').replaceChildren(...notes.map(note => el('li', '', note)));
 }
