@@ -14,7 +14,7 @@ const roots={before:resolve(process.argv[2]),after:resolve('dist')};
 const corrupt=expressions(200);
 corrupt.at(-1).source='\\frac{x}{}';
 const profiles={empty:null,large:await encodeLibrary(expressions(200,true)),damaged:await encodeLibrary(corrupt)};
-const rounds=10;
+const rounds=20;
 const attempts=[];
 
 function observe() {
@@ -140,7 +140,7 @@ async function pairMember(browser,build,profile,round) {
       });
       assert.equal(activation.items,profile==='large'?12:0);
       assert.equal(activation.shown,activation.items);
-      if(build==='after') assert.equal(activation.dormant,0);
+      assert.equal(activation.dormant,activation.items);
       attempt.ms={firstOpen:activation.firstOpen,focus:data.ready,key:data.key,queue:data.queue,visible:data.visible,
         afterKey:data.visible-data.key,library:data.library,fontStart:data.fontStart ?? (request-data.origin)};
       assert.ok(Object.values(attempt.ms).every(Number.isFinite), JSON.stringify(attempt));

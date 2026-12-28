@@ -9,12 +9,11 @@ export function mountMathField(container, {notify,atLimit}) {
   MathfieldElement.fontsDirectory=null;
   MathfieldElement.soundsDirectory=null;
   MathfieldElement.locale='ru';
-  const field=new MathfieldElement({mathVirtualKeyboardPolicy:'manual',maxMatrixCols:maxVisualMatrixCells});
+  const field=new MathfieldElement({mathVirtualKeyboardPolicy:'manual',smartFence:true,maxMatrixCols:maxVisualMatrixCells});
   field.id='editor';
   field.setAttribute('aria-label','Формула');
   container.append(field);
   field.menuItems=[];
-  field.smartFence=true;
   const setDescription=linkDescription(field);
   const setFieldAppearance=installFieldAppearance(field);
   const sink=field.shadowRoot?.querySelector('[part~="keyboard-sink"]');
