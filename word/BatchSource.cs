@@ -89,7 +89,7 @@ namespace FormulaWeave.Word
             return el == null ? null : (string)el.Attribute(W + "val");
         }
 
-        private static bool Heading(XElement p, Dictionary<string, XElement> styles)
+        private static int Heading(XElement p, Dictionary<string, XElement> styles)
         {
             var props = p.Element(W + "pPr");
             string id = null;
@@ -97,14 +97,14 @@ namespace FormulaWeave.Word
             {
                 int level;
                 if (Int32.TryParse(Value(props.Element(W + "outlineLvl")), out level))
-                    return level >= 0 && level <= 8;
+                    return level >= 0 && level <= 8 ? level + 1 : 0;
                 if (i == 0) id = Value(props.Element(W + "pStyle"));
                 XElement style;
                 if (id == null || !styles.TryGetValue(id, out style)) break;
                 id = Value(style.Element(W + "basedOn"));
                 props = style.Element(W + "pPr") ?? new XElement(W + "pPr");
             }
-            return false;
+            return 0;
         }
 
         private static bool Concealed(XElement element)
@@ -258,13 +258,28 @@ namespace FormulaWeave.Word
             bool hiddenDefault = styles != null && (styles.Elements(W + "docDefaults").Any(Concealed) ||
                 styles.Elements(W + "style").Where(s =>
                     new[] { "1", "true", "on" }.Contains((string)s.Attribute(W + "default"))).Any(Concealed));
-            int volume = 0, sectionStart = 1;
+            int volume = 0, sectionStart = 1, total1 = 0, total2 = 0, chapter1 = 0, chapter2 = 0;
             ParagraphCount = paragraphs.Count;
             for (int i = 0; i < paragraphs.Count; i++)
             {
                 var p = paragraphs[i];
                 var table = p.Ancestors(W + "tbl").FirstOrDefault();
-                bool heading = table == null && SafeAncestor(p) && Heading(p, byId);
+                int level = table == null ? Heading(p, byId) : 0;
+                bool heading = level != 0 && SafeAncestor(p);
+                // Count heading occurrences, never the displayed title. A higher
+                // level closes the previous subsection even before the next H2.
+                if (level == 1 || level == 2)
+                {
+                    bool known = heading && !hiddenDefault && !underField.Contains(p) && !MaskedStyle(p, byId) &&
+                        !Concealed(p) && !p.Descendants().Any(n => n.Name == W + "fldSimple" || n.Name == W + "fldChar") &&
+                        p.Elements(W + "r").Elements(W + "t").Any(t => !String.IsNullOrWhiteSpace(t.Value));
+                    if (level == 1)
+                    {
+                        chapter1 = known ? ++total1 : 0;
+                        chapter2 = 0;
+                    }
+                    else chapter2 = known ? ++total2 : 0;
+                }
                 if (heading || boundaryKey != null)
                 {
                     sectionStart = i + 1;
@@ -280,7 +295,7 @@ namespace FormulaWeave.Word
                     BatchRules.Require(Items.Count < MaxEquations, BatchRules.TooLarge);
                     var entry = new BatchEntry {
                         Ordinal = Items.Count + 1, Paragraph = i + 1, Section = title, SectionId = "s" + sectionStart,
-                        SectionKey = sectionKey, SectionStart = sectionStart,
+                        SectionKey = sectionKey, SectionStart = sectionStart, Chapter1 = chapter1, Chapter2 = chapter2,
                         Display = raw.Parent.Name == M + "oMathPara"
                     };
                     Items.Add(entry);
@@ -326,6 +341,7 @@ namespace FormulaWeave.Word
                 int paragraph = old.Paragraph + (addedAfter > 0 && old.Paragraph > addedAfter ? 1 : 0);
                 int start = old.SectionStart + (addedAfter > 0 && old.SectionStart > addedAfter ? 1 : 0);
                 if (item.Paragraph != paragraph || item.SectionStart != start || item.SectionKey != old.SectionKey ||
+                    item.Chapter1 != old.Chapter1 || item.Chapter2 != old.Chapter2 ||
                     item.Table != old.Table || item.Row != old.Row || item.Column != old.Column ||
                     item.Omml != old.Omml || item.Display != old.Display) return false;
             }

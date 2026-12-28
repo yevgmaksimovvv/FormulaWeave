@@ -175,7 +175,7 @@ namespace FormulaWeave.Word
             });
         }
 
-        private bool Number(BatchState before, string action, string target)
+        private bool Number(BatchState before, string action, string target, string scheme)
         {
             BatchRules.Require(before.Numbers != null, before.NumberError);
             int position = -1;
@@ -196,14 +196,22 @@ namespace FormulaWeave.Word
                 reference = before.Numbers.Find(before.Source, target);
                 position = before.Start;
             }
-            else if (before.Numbers.Stale == 0) return false;
+            var book = before.Numbers;
+            var format = scheme == null ? book.Plan.Scheme : NumberScheme.Parse(scheme);
+            bool switching = format.Key != book.Plan.Scheme.Key;
+            BatchRules.Require(!switching || action == "tools.update" || book.Equations.Length == 0,
+                "Сначала обновите существующие номера по выбранной схеме.");
+            var numbering = new NumberPlan(format, before.Source, book.Equations,
+                action == "tools.number" ? before.Selected : null);
+            BatchRules.Require(numbering.Error == "", numbering.Error);
+            if (action == "tools.update" && (book.Equations.Length == 0 || !switching && book.Stale == 0)) return false;
 
             string foreign = NumberBook.FieldStamp(document, before.Numbers);
-            string expected = before.Numbers.Predict(document, position, display, reference);
+            string expected = before.Numbers.Predict(document, position, display, reference, numbering);
             string added = position < 0 ? null : (reference == null ? "FWEqu" : "FWRef") + BatchRules.Ticket();
             string bookmark = reference == null ? null : reference.Name;
             var proof = new BatchProof(document, window, before, action, equations);
-            var mutation = new NumberBook.Mutation(document, before, proof, position, display, added, bookmark);
+            var mutation = new NumberBook.Mutation(document, before, proof, position, display, added, bookmark, numbering);
             Record(before, proof, "FormulaWeave — номера и ссылки", delegate(BatchWrite write) {
                 mutation.Run(write);
                 BatchRules.Require(BatchRules.Hash((string)((dynamic)document).Content.Text) == expected, NumberBook.Invalid);
@@ -270,7 +278,9 @@ namespace FormulaWeave.Word
             Consume();
             string target = null;
             if (action == "tools.goto" || action == "tools.reference") target = StringField(request, "target");
-            BatchRules.Require(request.Count == (target == null ? 3 : 4), BatchRules.Invalid);
+            string scheme = (action == "tools.update" || action == "tools.number") && request.ContainsKey("scheme")
+                ? StringField(request, "scheme") : null;
+            BatchRules.Require(request.Count == (target == null && scheme == null ? 3 : 4), BatchRules.Invalid);
             if (action == "tools.goto")
             {
                 var state = Fresh(original);
@@ -288,7 +298,7 @@ namespace FormulaWeave.Word
             }
             BatchRules.Require(action == "tools.number" || action == "tools.reference" || action == "tools.update",
                 BatchRules.Invalid);
-            bool changed = Number(Fresh(original), action, target);
+            bool changed = Number(Fresh(original), action, target, scheme);
             return new { id = id, ok = true, changed = changed };
         }
 

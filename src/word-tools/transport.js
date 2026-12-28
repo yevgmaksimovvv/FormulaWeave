@@ -1,7 +1,7 @@
 // A separate channel for the visible Word panel. No clipboard payloads,
 // document packages, coordinates or arbitrary XML are sent to the host.
 import { isRecord } from '../contracts/input.js';
-import { knownToolsReply } from './index.js';
+import { knownToolsReply, validScheme } from './index.js';
 import { wordWebView } from '../word/client.js';
 
 const failure = 'Не удалось сверить ответ Word. Обновите список формул.';
@@ -17,8 +17,12 @@ const count = n => Number.isInteger(n) && n >= 0 && n <= 500000;
 const label = (value, limit) => typeof value === 'string' && value.length <= limit && !/[\p{Cc}\p{Cs}]/u.test(value);
 
 function validRequest(action, data) {
-  const keys = actions.get(action);
+  let keys = actions.get(action);
   if (!keys || !isRecord(data)) return false;
+  if ((action === 'tools.number' || action === 'tools.update') && Object.hasOwn(data, 'scheme')) {
+    if (!validScheme(data.scheme)) return false;
+    keys = [...keys, 'scheme'];
+  }
   const names = Object.keys(data);
   if (action === 'tools.scan' && names.length === 1) return names[0] === 'refresh' && data.refresh === true;
   if (keys.length !== names.length || keys.some(k => !Object.hasOwn(data, k))) return false;
@@ -59,7 +63,8 @@ function validInventory(data) {
     count(n.stale) && count(n.references) && [null, 'below', 'inline'].includes(n.placement) &&
     (n.selected == null || ids.has(n.selected)) &&
     new Set(n.targets.map(t => t.target)).size === n.targets.length &&
-    n.targets.every(t => ids.has(t.target) && [t.number, t.expected].every(v => /^\d{1,6}$/.test(v)));
+    n.targets.every(t => ids.has(t.target) && [t.number, t.expected].every(v =>
+      typeof v === 'string' && /^\d{1,6}(?:[.-]\d{1,3})?$/.test(v)));
 }
 
 export function createToolsTransport({ webview, active, onInvalidate, timeout = 60000, win = window }) {

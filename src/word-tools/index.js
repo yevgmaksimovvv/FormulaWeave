@@ -17,12 +17,24 @@ function listOf(items, limit, valid = knownRecord) {
   return true;
 }
 
+export const validScheme = value => typeof value === 'string' &&
+  /^(?:continuous\.dot|h[12]\.(?:dot|dash))\.(?:left|right)$/.test(value);
+
+function validChapters(row) {
+  return ['chapter1', 'chapter2'].every(k => !Object.hasOwn(row, k) ||
+    (Number.isInteger(row[k]) && row[k] >= 0 && row[k] <= 500000));
+}
+
 export function knownToolsReply(action, data) {
   if (!knownRecord(data)) return false;
   if (data.ok !== true) return true;
   if (action === 'tools.scan') {
-    return listOf(data.items, 512, item => knownRecord(item) && listOf(item.slots, 128)) &&
-      knownRecord(data.numbering) && listOf(data.numbering.targets, data.items.length);
+    const n = data.numbering;
+    return listOf(data.items, 512, item => knownRecord(item) && validChapters(item) && listOf(item.slots, 128)) &&
+      knownRecord(n) && listOf(n.targets, data.items.length) &&
+      (!Object.hasOwn(n, 'scheme') || validScheme(n.scheme)) &&
+      (!Object.hasOwn(n, 'schemeError') || (typeof n.schemeError === 'string' &&
+        n.schemeError.length <= 1024 && !/[\p{Cc}\p{Cs}]/u.test(n.schemeError)));
   }
   return action !== 'tools.prepare' || listOf(data.changes, 128);
 }
@@ -44,6 +56,34 @@ function fileLabel(name) {
   return name;
 }
 
+function location(placement, scheme) {
+  if (placement === 'inline') return 'В той же строке справа от формулы.';
+  if (placement !== 'below') return '';
+  return 'Под формулой ' + (scheme.endsWith('.left') ? 'слева' : 'справа') + ', в отдельном абзаце с привязкой к формуле.';
+}
+
+// Preview only. Word verifies the saved scheme and derives the numbers again.
+export function numberingPlan(scan, scheme = scan.numbering.scheme) {
+  requireValue(validScheme(scheme));
+  const n = scan.numbering;
+  const changed = scheme !== n.scheme;
+  const item = scan.items.find(row => row.id === n.selected);
+  const [source, separator] = scheme.split('.');
+  const chapter = row => source === 'continuous' ? 1 : source === 'h1' ? row.chapter1 : row.chapter2;
+  const missing = 'Не определена глава. Проверьте заголовок перед формулой или выберите другую схему.';
+  const problem = (!changed && n.schemeError) || (n.targets.some(t => !chapter(t.item)) ? missing : '');
+  const addError = n.addError || problem || (item && !chapter(item) ? missing : '');
+  function value(row) {
+    const prefix = source === 'continuous' ? '' : chapter(row) + (separator === 'dot' ? '.' : '-');
+    return prefix + (1 + n.targets.filter(t =>
+      t.item.ordinal < row.ordinal && chapter(t.item) === chapter(row)).length);
+  }
+  const proposed = item && !addError ? value(item) : null;
+  const sample = problem ? [] : n.targets.slice(0, 3).map(t => value(t.item));
+  if (!sample.length && proposed) sample.push(proposed);
+  return { changed, problem, addError, item, proposed, sample, location: location(n.placement, scheme) };
+}
+
 function inventory(reply) {
   const sections = new Map();
   const items = reply.items.map(item => {
@@ -60,11 +100,10 @@ function inventory(reply) {
     requireValue(item?.omml);
     return Object.freeze({ ...target, item });
   });
+  const scheme = reply.numbering.scheme ?? 'continuous.dot.right';
   const numbering = Object.freeze({
-    ...reply.numbering, targets: Object.freeze(targets),
-    location: reply.numbering.placement === 'below' ?
-      'Под формулой справа, в отдельном абзаце с привязкой к формуле.' :
-      reply.numbering.placement === 'inline' ? 'В той же строке справа от формулы.' : '',
+    schemeError: '', ...reply.numbering, scheme, targets: Object.freeze(targets),
+    location: location(reply.numbering.placement, scheme),
   });
   return Object.freeze({
     name: fileLabel(reply.name), items: Object.freeze(items), sections: Object.freeze([...sections.values()]), numbering,
@@ -228,18 +267,25 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
       requireValue(scan?.items.includes(item) && item.omml);
       return finish('goto', { target: item.id });
     },
-    async number() {
+    async number(scheme) {
       requireValue(scan && !scan.numbering.addError, scan?.numbering.addError || stale);
-      return finish('number', {});
+      const plan = numberingPlan(scan, scheme);
+      requireValue(!plan.changed || !scan.numbering.targets.length, 'Сначала нажмите «Обновить номера».');
+      requireValue(!plan.addError, plan.addError);
+      return finish('number', scheme === undefined ? {} : { scheme });
     },
     async reference(target) {
       requireValue(scan?.numbering.targets.includes(target));
       requireValue(!scan.numbering.linkError, scan.numbering.linkError);
+      const { problem } = numberingPlan(scan);
+      requireValue(!problem, problem);
       return finish('reference', { target: target.target });
     },
-    async update() {
+    async update(scheme) {
       requireValue(scan && !scan.numbering.updateError, scan?.numbering.updateError || stale);
-      return finish('update', {});
+      const { problem } = numberingPlan(scan, scheme);
+      requireValue(!problem, problem);
+      return finish('update', scheme === undefined ? {} : { scheme });
     },
   });
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWordTools } from '../../src/word-tools/index.js';
+import { createWordTools, validScheme, numberingPlan } from '../../src/word-tools/index.js';
 import * as docx from '../../src/docx/index.js';
 import { checkAdapter } from './adapter.mjs';
 
@@ -16,6 +16,51 @@ function snapshot(name = 'Задача.docx') {
     numbering: { targets: [{ target: 'm1', number: '1' }] },
   };
 }
+
+test('Схема, порядок формул и граница смены при добавлении', async () => {
+  for (const side of ['left', 'right']) {
+    assert.ok(validScheme('continuous.dot.' + side));
+    for (const level of ['h1', 'h2']) for (const sep of ['dot', 'dash']) {
+      assert.ok(validScheme([level, sep, side].join('.')));
+    }
+  }
+  for (const value of [null, 1, [], ['h1.dot.left'], 'continuous.dash.left', 'h3.dot.right',
+    'h1.dot.left\n', 'h2.dot.center', 'h1.dot.right.extra']) assert.ok(!validScheme(value));
+  const data = snapshot();
+  const base = data.items[0];
+  data.items = [1, 1, 2, 2].map((chapter1, i) => ({
+    ...base, id: 'm' + (i + 1), ordinal: i + 1, chapter1, chapter2: 0, slots: [],
+    number: i === 1 ? null : String(i < 1 ? 1 : i),
+  }));
+  Object.assign(data.numbering, {
+    scheme: 'continuous.dot.right', schemeError: '', selected: 'm2', placement: 'below',
+    addError: '', updateError: '', targets: data.items.filter(x => x.number).map(x =>
+      ({ target: x.id, number: x.number, expected: x.number })),
+  });
+  const writes = [];
+  const client = createWordTools((action, payload) => {
+    if (action === 'tools.scan') return data;
+    writes.push({ action, payload });
+    return { ok: true, changed: true };
+  }, {});
+  const scan = await client.refresh();
+  assert.equal(numberingPlan(scan).proposed, '2');
+  const plan = numberingPlan(scan, 'h1.dot.right');
+  assert.ok(plan.changed);
+  assert.deepEqual(plan.sample, ['1.1', '2.1', '2.2']);
+  assert.equal(plan.proposed, '1.2');
+  assert.ok(numberingPlan(scan, 'h2.dot.right').problem);
+  await assert.rejects(client.number('h1.dot.right'));
+  assert.equal(writes.length, 0);
+  await client.refresh();
+  await client.update('h1.dot.right');
+  assert.deepEqual(writes, [{ action: 'tools.update', payload: { token: 'origin', scheme: 'h1.dot.right' } }]);
+  data.numbering.targets = [];
+  for (const item of data.items) item.number = null;
+  await client.refresh();
+  await client.number('h1.dash.left');
+  assert.equal(writes[1].payload.scheme, 'h1.dash.left');
+});
 
 const sampleMath = {
   searchOmml() { return [{ id: 'o.0', matched: 'T', role: 'denominator', canReplace: true }]; },

@@ -81,7 +81,7 @@ namespace FormulaWeave.Word
         internal int Ordinal, Paragraph, Table, Row, Column, Start, End;
         internal bool Display, CanNumber, HiddenNumber;
         internal string SectionId, Section, SectionKey, Omml, Number, Reason = "";
-        internal int SectionStart;
+        internal int SectionStart, Chapter1, Chapter2;
         internal readonly List<BatchSlot> Slots = new List<BatchSlot>();
         internal string Id { get { return "m" + Ordinal; } }
 
@@ -90,6 +90,7 @@ namespace FormulaWeave.Word
             return new {
                 id = Id, ordinal = Ordinal, paragraph = Paragraph, table = Table, row = Row, column = Column,
                 place = Table == 0 ? "main" : "table", sectionId = SectionId, section = Section,
+                chapter1 = Chapter1, chapter2 = Chapter2,
                 omml = Omml, number = Number, readOnly = Reason, display = Display,
                 slots = Slots.Select(s => s.Public()).ToArray()
             };

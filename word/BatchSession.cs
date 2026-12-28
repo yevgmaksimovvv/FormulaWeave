@@ -26,13 +26,13 @@ namespace FormulaWeave.Word
             return name;
         }
 
-        internal static string Appearance(object value)
+        internal static string Appearance(object value, int? alignment = null)
         {
             dynamic span = value, font = span.Font;
             return BatchRules.Hash(String.Join("\u001F", new object[] { font.Name, font.Size, font.Color,
                 font.Bold, font.Italic, font.Underline, font.Hidden, font.StrikeThrough, font.DoubleStrikeThrough,
                 font.Subscript, font.Superscript, font.SmallCaps, font.AllCaps, span.HighlightColorIndex,
-                span.ParagraphFormat.Alignment }));
+                alignment ?? (int)span.ParagraphFormat.Alignment }));
         }
 
         internal static void Writable(object document, object window)
@@ -178,6 +178,8 @@ namespace FormulaWeave.Word
                 id = id, ok = true, token = token, name = Name, items = Source.Items.Select(i => i.Public()).ToArray(),
                 fields = Source.FieldCount, pictures = Source.Pictures, embedded = Source.Embedded,
                 numbering = new {
+                    scheme = Numbers == null ? NumberScheme.Default : Numbers.Plan.Scheme.Key,
+                    schemeError = Numbers == null ? "" : Numbers.Plan.Error,
                     selected = Selected == null ? null : Selected.Id,
                     placement = Selected == null ? null : Selected.Display ? "below" : "inline",
                     addError = AddError, linkError = LinkError, updateError = NumberError,

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -9,7 +8,8 @@ namespace FormulaWeave.Word
 {
     internal sealed class NumberMark
     {
-        internal string Name, Target, Current, Expected, Appearance, Instruction, Prefix;
+        internal string Name, Target, Current, Expected, Appearance, Instruction = "SEQ FormulaWeave", Prefix;
+        internal int Alignment;
         internal int Start, End, Ordinal;
         internal bool IsReference { get { return Target != null; } }
 
@@ -17,7 +17,7 @@ namespace FormulaWeave.Word
 
         internal bool Matches(NumberMark other)
         {
-            return Name == other.Name && Start == other.Start && End == other.End && Prefix == other.Prefix &&
+            return Name == other.Name && Start == other.Start && End == other.End && Prefix == other.Prefix && Alignment == other.Alignment &&
                 Instruction == other.Instruction && Target == other.Target && Current == other.Current &&
                 Appearance == other.Appearance;
         }
@@ -29,7 +29,6 @@ namespace FormulaWeave.Word
         internal const string Duplicate = "В абзаце уже есть номер, поле или ещё одна формула. Выберите отдельную ненумерованную формулу.";
         internal const string Select = "Выделите одну формулу целиком или поставьте курсор внутри неё и обновите список.";
         internal const string Caret = "Поставьте курсор в обычном тексте Word для ссылки и обновите список.";
-        private const string Sequence = "SEQ FormulaWeave";
         private const string Reference = @"\AREF (FWEqu[0-9a-f]{32}) \\h\z";
         private const string SuffixPackage =
             "<pkg:package xmlns:pkg=\"http://schemas.microsoft.com/office/2006/xmlPackage\">" +
@@ -45,7 +44,9 @@ namespace FormulaWeave.Word
 
         private readonly NumberMark[] marks;
         internal readonly NumberMark[] Equations;
-        internal int Stale { get { return marks.Count(m => m.Current != m.Expected); } }
+        internal readonly NumberPlan Plan;
+        internal int Stale { get { return Plan.Error == "" ? marks.Count(m => m.Current != m.Expected ||
+            !m.IsReference && m.Instruction.Trim(' ') != Plan.Codes[m.Name]) : 0; } }
         internal int References { get { return marks.Length - Equations.Length; } }
         internal bool Touches(int cp) { return marks.Any(m => cp >= m.Start - 2 && cp <= m.End); }
 
@@ -56,7 +57,7 @@ namespace FormulaWeave.Word
 
         internal static bool Reserved(string instruction)
         {
-            return Regex.IsMatch(instruction, "^\\s*SEQ\\s+\"?FormulaWeave\\b",
+            return Regex.IsMatch(instruction, "^\\s*SEQ\\s+\"?FormulaWeave(?:Left|H[12][LR])?\\b",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
@@ -66,7 +67,8 @@ namespace FormulaWeave.Word
             string code = instruction.Trim(' ');
             if (name.StartsWith("FWEqu", StringComparison.Ordinal))
             {
-                BatchRules.Require(code == Sequence && type == 12, Invalid);
+                BatchRules.Require(type == 12, Invalid);
+                NumberScheme.FromCode(code);
                 return null;
             }
             Match target = Regex.Match(code, Reference);
@@ -82,18 +84,27 @@ namespace FormulaWeave.Word
                 marks.Select(m => m.Name).Distinct().Count() == marks.Length && marks.Length == source.Marks.Count, Invalid);
             int last = -1;
             var numbers = new Dictionary<string, string>();
+            var scheme = Equations.Length == 0 ? NumberScheme.Parse(NumberScheme.Default) :
+                NumberScheme.FromCode(Equations[0].Instruction);
             foreach (var mark in marks)
             {
                 BatchRules.Require(mark.Start > last && mark.End > mark.Start &&
-                    Regex.IsMatch(mark.Current ?? "", @"\A[0-9]{1,6}\z"), Invalid);
+                    Regex.IsMatch(mark.Current ?? "", @"\A[0-9]{1,6}(?:[.-][0-9]{1,3})?\z"), Invalid);
                 last = mark.End;
+                BatchRules.Require((scheme.Level == 0) == !mark.Current.Any(c => c == '.' || c == '-'), Invalid);
                 if (mark.IsReference) continue;
+                BatchRules.Require(NumberScheme.FromCode(mark.Instruction).Key == scheme.Key,
+                    "Найдены разные схемы FormulaWeave. Проверьте поля и историю отмены Word.");
                 var entry = source.Items.SingleOrDefault(i => i.End + 2 == mark.Start);
                 BatchRules.Require(entry != null && entry.Omml != null && !entry.HiddenNumber, Invalid);
                 mark.Ordinal = entry.Ordinal;
                 entry.Number = mark.Current;
                 entry.CanNumber = false;
-                mark.Expected = (numbers.Count + 1).ToString(CultureInfo.InvariantCulture);
+            }
+            Plan = new NumberPlan(scheme, source, Equations);
+            foreach (var mark in Equations)
+            {
+                mark.Expected = Plan.Error == "" ? Plan.Labels[mark.Name] : mark.Current;
                 numbers.Add(mark.Name, mark.Expected);
             }
             foreach (var link in marks.Where(m => m.IsReference))
@@ -150,7 +161,7 @@ namespace FormulaWeave.Word
                 (int)code.Fields.Count == 0 && (int)result.Fields.Count == 0 &&
                 ValidCodeSpan(document, start + 1, (int)code.End, instruction, target) &&
                 (int)result.Start == (int)code.End + 1 &&
-                (int)result.Start + digits.Length == end - 1 && Regex.IsMatch(digits, @"\A[0-9]{0,6}\z") &&
+                (int)result.Start + digits.Length == end - 1 && Regex.IsMatch(digits, @"\A(?:[0-9]{1,6}(?:[.-][0-9]{1,3})?)?\z") &&
                 (int)result.Font.Hidden == 0 && start >= 2 && end < (int)doc.Content.End &&
                 (string)doc.Range(end, end + 1).Text == ")", Invalid);
             string prefix = (string)doc.Range(start - 2, start).Text;
@@ -158,6 +169,7 @@ namespace FormulaWeave.Word
             return new NumberMark {
                 Name = name, Target = target, Start = start, End = end, Current = digits,
                 Prefix = prefix, Instruction = instruction,
+                Alignment = prefix == "\r(" ? (int)scope.ParagraphFormat.Alignment : 0,
                 Appearance = BatchState.Appearance((object)result)
             };
         }
@@ -219,31 +231,18 @@ namespace FormulaWeave.Word
             return match;
         }
 
-        private Dictionary<string, string> OrderedValues(int position, bool sequence)
-        {
-            var expected = new Dictionary<string, string>();
-            int inserted = Equations.Count(m => m.Start < position) + 1;
-            for (int i = 0; i < Equations.Length; ++i)
-            {
-                int value = i + 1 + (sequence && i + 1 >= inserted ? 1 : 0);
-                expected.Add(Equations[i].Name, value.ToString(CultureInfo.InvariantCulture));
-            }
-            return expected;
-        }
-
         // Predict visible results in document order. Only content digests
         // survive the call. Word CPs include field codes, so they cannot be
         // used as UTF-16 offsets directly in the visible main-story string.
-        internal string Predict(object document, int position, bool display, NumberMark reference)
+        internal string Predict(object document, int position, bool display, NumberMark reference, NumberPlan plan)
         {
             dynamic doc = document;
             string text = (string)doc.Content.Text;
-            var expected = OrderedValues(position, position >= 0 && reference == null);
-            int inserted = Equations.Count(m => m.Start < position) + 1;
+            var expected = plan.Labels;
             var edits = new List<Tuple<int, string, string>>();
             if (position >= 0)
             {
-                string number = reference == null ? inserted.ToString(CultureInfo.InvariantCulture) : expected[reference.Name];
+                string number = expected[reference == null ? "" : reference.Name];
                 edits.Add(Tuple.Create(position, "", (display ? "\r(" : " (") + number + ")"));
             }
             foreach (var mark in marks)

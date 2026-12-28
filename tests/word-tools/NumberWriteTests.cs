@@ -34,7 +34,8 @@ namespace FormulaWeave.Word
                 Updates++;
                 if (Type == 3 && (owner.Sequence.Mark == null ||
                     !CodeText.Contains(owner.Sequence.Mark))) owner.OrphanUpdates++;
-                Value = Type == 12 ? "1" : owner.Sequence.Value;
+                var picture = Regex.Match(CodeText, @"\\r ([0-9]+) \\# ""'([0-9]+[.-])'0""");
+                Value = Type == 3 ? owner.Sequence.Value : picture.Success ? picture.Groups[2].Value + picture.Groups[1].Value : "1";
                 owner.Event(this == owner.Created ? "compute" : Type == 12 ? "sequence" : "reference");
             }
         }
@@ -99,8 +100,10 @@ namespace FormulaWeave.Word
             public override object Bookmarks { get { return new PageMarks(this); } }
             public override object OMaths { get { return new One(RatioAt(start, 1, 1, Shape, false, Below)); } }
 
-            internal Labels(string operation, string digits = "9")
+            internal bool Chapter;
+            internal Labels(string operation, string digits = "9", bool chapter = false)
             {
+                Chapter = chapter;
                 Below = operation == "below";
                 IsNumber = operation == "number" || Below;
                 Forward = operation == "forward";
@@ -132,18 +135,19 @@ namespace FormulaWeave.Word
                     story.Append('\u0013').Append(field.CodePositions).Append('\u0014').Append(field.Value).Append('\u0015');
                     if (field.Mark != null) body.Append("<w:bookmarkStart w:id=\"" + Order.Count +
                         "\" w:name=\"" + field.Mark + "\"/>");
-                    body.Append("<w:fldSimple w:instr=\"" + field.CodeText + "\">" + Text(field.Value) + "</w:fldSimple>");
+                    body.Append("<w:fldSimple w:instr=\"" + field.CodeText.Replace("\"", "&quot;") + "\">" + Text(field.Value) + "</w:fldSimple>");
                     if (field.Mark != null) body.Append("<w:bookmarkEnd w:id=\"" + Order.Count + "\"/>");
                 }
                 story.Append(')');
                 body.Append(Text(")"));
             }
 
+            internal void EventForScan() { Layout(); Select(0, 0); }
             private void Layout()
             {
                 Order.Clear();
                 if (Below) { DisplayLayout(); return; }
-                var story = new StringBuilder(Context);
+                var story = new StringBuilder(Chapter ? "Расчёт\r" : "").Append(Context);
                 var body = new StringBuilder(Text(Context));
                 if (Forward) AddLabel(story, body, Link, Brackets);
                 story.Append(' ');
@@ -156,9 +160,16 @@ namespace FormulaWeave.Word
                 if (!Forward && !IsNumber) AddLabel(story, body, Link, Brackets);
                 AddLabel(story, body, Other, false);
                 raw = story.Append('\r').ToString();
-                xml = Flat(Paragraph(body.ToString()));
+                xml = Flat((Chapter ? Heading : "") + Paragraph(body.ToString()));
             }
 
+            internal override void Change(WriteSpan span, string value)
+            {
+                Assert(span.Start == Sequence.Code.Start && span.End == Sequence.Code.End && !Sequence.Locked,
+                    "Чужое или защищённое поле.");
+                Sequence.CodeText = value;
+                Event("code");
+            }
             internal override string Xml(WriteSpan span)
             {
                 return span.Start == start && span.End == start + 3 ? Flat(Paragraph(Ratio(Top))) : xml;
@@ -210,8 +221,62 @@ namespace FormulaWeave.Word
             page.CheckRecord();
         }
 
+        private static void TestNumberSchemes()
+        {
+            var h2 = Heading.Replace("val=\"0\"", "val=\"1\"");
+            var source = BatchSource.Parse(Flat(Heading + Paragraph(Ratio("a")) + h2 + Paragraph(Ratio("b")) +
+                Heading + Paragraph(Ratio("c"))));
+            var first = new NumberMark { Name = "a", Ordinal = 1 };
+            var last = new NumberMark { Name = "c", Ordinal = 3 };
+            var scheme = NumberScheme.Parse("h1.dot.right");
+            var plan = new NumberPlan(scheme, source, new[] { last, first }, source.Items[1]);
+            Assert(plan.Labels["a"] == "1.1" && plan.Labels[""] == "1.2" && plan.Labels["c"] == "2.1" &&
+                source.Items[1].Chapter2 == 1 && source.Items[2].Chapter2 == 0, "Границы глав и одноимённые заголовки.");
+            first.Ordinal = 3;
+            last.Ordinal = 1;
+            plan = new NumberPlan(scheme, source, new[] { first, last });
+            Assert(plan.Labels["a"] == "2.1" && plan.Labels["c"] == "1.1", "Перестановка целей.");
+            Reject(delegate { NumberScheme.FromCode(plan.Codes["a"] + @" \h"); });
+            Assert(NumberBook.Reserved("seq FormulaWeaveH2L") && !NumberBook.Reserved("SEQ FormulaWeaveH2Log"), "Защита имён.");
+
+            var page = new Labels("update", "1", true);
+            var client = new Client(page);
+            var scan = client.Scan();
+            client.Post("update", new { token = scan["token"], scheme = "h1.dash.left" });
+            page.CheckRecord();
+            Assert(page.Sequence.Value == "1-1" && page.Sequence.CodeText.Trim() == @"SEQ FormulaWeaveH1L \r 1 \# ""'1-'0""" &&
+                page.Link.Value == "1-1" && page.Other.Updates == 0 && page.Other.Value == "1", "Номер, ссылка и стороннее поле.");
+            scan = new Client(page).Scan();
+            Assert((string)Dict(scan["numbering"])["scheme"] == "h1.dash.left", "Повторное открытие схемы.");
+            page.Chapter = false;
+            page.EventForScan();
+            scan = client.Scan();
+            Assert((string)Dict(scan["numbering"])["schemeError"] != "", "Пропущена неизвестная глава.");
+            client.Post("update", new { token = scan["token"] }, false);
+            Assert(page.UndoRecord.Starts == 1, "Начата запись без заголовка.");
+            client.Post("update", new { token = client.Scan()["token"], scheme = "continuous.dot.right" });
+            Assert(page.Sequence.CodeText.Trim() == "SEQ FormulaWeave" && page.Link.Value == "1" && page.Other.Updates == 0,
+                "Возврат к прежней схеме.");
+
+            var conflict = new Labels("update", "1", true);
+            conflict.Interrupt = step => { if (step == "code") conflict.Sequence.Locked = true; };
+            var interrupted = new Client(conflict);
+            var result = interrupted.Post("update", new { token = interrupted.Scan()["token"], scheme = "h1.dot.right" }, false);
+            conflict.CheckRecord();
+            Assert((string)result["error"] == WordRecord.Unknown && conflict.Sequence.Updates == 0 &&
+                conflict.Link.Updates == 0 && conflict.Other.Updates == 0, "Продолжение записи при потере цели.");
+
+            var below = new Labels("below");
+            var editor = new Client(below);
+            editor.Post("number", new { token = editor.Scan()["token"], scheme = "continuous.dot.left" });
+            Assert(below.Alignment(below.Sequence.At) == 0, "Номер слева под формулой.");
+            editor.Post("update", new { token = editor.Scan()["token"], scheme = "continuous.dot.right" });
+            Assert(below.Alignment(below.Sequence.At) == 2, "Выравнивание уже созданного номера.");
+        }
+
         private static void TestNumberWrites()
         {
+            TestNumberSchemes();
             foreach (string operation in new[] { "reference", "forward" })
             foreach (string digits in new[] { "1", "123" })
             {
