@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 export async function reviewLosses(browser,browserPage,inspectAccessibility) {
   const {id,page,mode,fill,click,press,source,writes,focused,shot,setTarget,finish}=
     await browserPage(browser,1120,810,1,false,null,'loss-review');
-  const panel=id('lossReview'), speech=id('lossAnnouncement'), action=id('lossSource');
+  const panel=id('lossReview'), speech=id('editorAlert'), action=id('lossSource');
   const mark=kind=>id('lossItems').locator('li[data-kind="'+kind+'"] mark').first();
   async function cleared() {
     assert.ok(await panel.isHidden());
@@ -15,12 +15,14 @@ export async function reviewLosses(browser,browserPage,inspectAccessibility) {
   await fill('\\sum_{j=2}^6 x^3');
   assert.ok(await panel.isVisible());
   assert.equal(await focused(),'source');
-  assert.equal(await speech.getAttribute('role'),'status');
+  assert.equal(await speech.getAttribute('role'),'alert');
+  await speech.filter({hasText:/слагаем/i}).waitFor({state:'attached'});
   assert.match(await action.getAttribute('aria-describedby'),/\blossItems\b/);
   assert.match(await speech.textContent(),/слагаем/i);
   assert.match(await mark('scope').textContent(),/x/);
   await fill('\\sum_{j=2}^6 z^3');
   assert.match(await mark('scope').textContent(),/z/);
+  await speech.filter({hasText:/z/}).waitFor({state:'attached'});
   assert.match(await speech.textContent(),/z/);
   assert.doesNotMatch(await speech.textContent(),/x/);
   await setTarget('word');

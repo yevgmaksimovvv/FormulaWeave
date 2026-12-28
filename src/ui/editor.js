@@ -140,7 +140,7 @@ export function createEditor(mountField=mountMathField) {
   alertText.setAttribute('aria-live','assertive');
   alertText.setAttribute('aria-relevant','additions text');
   $('editorPanel').prepend(alertText);
-  let alertTimer, pendingAlert='';
+  let alertTimer, pendingAlert='', lossMessage='';
   function deliverWarning() {
     clearTimeout(alertTimer);
     if(shell.getPanel()!=='editor') {
@@ -150,7 +150,8 @@ export function createEditor(mountField=mountMathField) {
     if(!pendingAlert || alertText.textContent===pendingAlert) return;
     alertTimer=setTimeout(()=>{
       if(shell.getPanel()==='editor' && !document.querySelector('dialog[open]') &&
-          !$('warning').hidden && $('warning').textContent===pendingAlert) {
+          (lossMessage ? !$('lossReview').hidden && lossMessage===pendingAlert :
+            !$('warning').hidden && $('warning').textContent===pendingAlert)) {
         const live=document.createElement('span');
         live.textContent=pendingAlert;
         alertText.replaceChildren(live);
@@ -210,7 +211,7 @@ export function createEditor(mountField=mountMathField) {
     const warning=kind==='slots'
       ? field.disabled ? unique(draft.previewWarnings,field.warning).join('\n') : ''
       : error || copyError || unique(warnings,hints).join('\n');
-    showLossReview(lossReview(draft,output,projection,view),!session.composing && !!draft.source);
+    lossMessage=showLossReview(lossReview(draft,output,projection,view),!session.composing && !!draft.source);
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
     toggle($('copy'),'disabled',session.composing || !ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);
@@ -249,10 +250,10 @@ export function createEditor(mountField=mountMathField) {
     if(box.getAttribute('role')!==role) box.setAttribute('role',role);
     toggle(box,'hidden',!warning);
     if(box.textContent!==warning) box.scrollTop=0;
-    const live=role==='alert'?'off':'polite';
+    const live=role==='alert' || lossMessage?'off':'polite';
     if(box.getAttribute('aria-live')!==live) box.setAttribute('aria-live',live);
     text(box,warning);
-    announceWarning(role==='alert'?warning:'');
+    announceWarning(lossMessage || (role==='alert'?warning:''));
     toggle(box,'className',statusKind);
     if(!warning) box.removeAttribute('tabindex');
     const status=$('status');
@@ -324,6 +325,7 @@ export function createEditor(mountField=mountMathField) {
   const assist=attachLatexAssist(source,format,commitSource,shell.notify);
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>{
     const error=$('warning');
+    if(lossMessage) return lossMessage+' '+description;
     if (!error.hidden && error.getAttribute('role')==='alert' && !description.includes(error.textContent)) {
       return error.textContent+' '+description;
     }

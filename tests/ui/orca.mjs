@@ -187,9 +187,10 @@ try {
   await pause(1500);
   const lossStart=(await log()).length;
   await page.locator('#source').fill('\\sum_{j=2}^6 x^3');
-  const announcement=page.locator('#lossAnnouncement');
+  const announcement=page.locator('#editorAlert');
   const cause=/слагаемое\s+может\s+оказаться\s+вне\s+суммы/iu;
   await page.locator('#lossReview').filter({hasText:cause}).waitFor({timeout:5000});
+  await announcement.filter({hasText:cause}).waitFor({state:'attached',timeout:5000});
   assert.match(await announcement.textContent(),cause);
   let lossSpoken=false;
   for(let i=0;i<30;i++) {
@@ -199,7 +200,16 @@ try {
     if(cause.test(speech)) {lossSpoken=true;break;}
     await pause(500);
   }
+  if(!lossSpoken) {
+    const lines=(await log()).slice(lossStart).split('\n').filter(l=>/SPEECH DISPATCHER: Speaking/i.test(l));
+    console.log('Sum dispatch count, relevant words',lines.length,lines.join(' ').match(/слагаемое|может|оказаться|вне|суммы/giu));
+  }
   assert.ok(lossSpoken,'Orca missed the risk to the summand');
+  await keys('Alt+4');
+  await page.locator('#structureDescription').waitFor();
+  assert.match(await page.locator('#structureDescription').textContent(),cause);
+  await keys('Escape');
+  await page.locator('#dialog').waitFor({state:'hidden'});
   await page.locator('#source').fill('\\frac{x}{7}');
   await page.locator('#lossReview').waitFor({state:'hidden',timeout:5000});
   assert.equal(await announcement.textContent(),'');

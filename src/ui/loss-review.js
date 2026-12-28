@@ -136,10 +136,7 @@ export function lossReview(draft,output,projection,view) {
 
 export function showLossReview(items,canSelect) {
   const list=document.getElementById('lossItems');
-  const announcement=document.getElementById('lossAnnouncement');
   const first=items[0];
-  const message=first ? first.fragment+'. '+first.reason : '';
-  if(announcement.textContent!==message) announcement.textContent=message;
   list.replaceChildren(...items.map(({kind,fragment,reason})=>{
     const row=document.createElement('li'), mark=document.createElement('mark');
     row.dataset.kind=kind;
@@ -149,4 +146,5 @@ export function showLossReview(items,canSelect) {
   }));
   document.getElementById('lossSource').disabled=!canSelect;
   document.getElementById('lossReview').hidden=!first;
+  return first ? first.reason+' '+first.fragment : '';
 }
