@@ -2,6 +2,7 @@ import {button, element, labelButton, preview} from '../library/components.js';
 import {formats} from '../ui/model.js';
 import {types, readLocalFile, previewFile, previewExport} from './model.js';
 import {editProject, previewProject} from './macros.js';
+import {projectSearch} from '../ui/project-search.js';
 import {openEquation} from './equation.js';
 import {FileProblem, chooseFormula, saveFormula} from './io.js';
 
@@ -35,7 +36,8 @@ function controls() {
   const open = button('Открыть', '', 'upload');
   const save = button('В файл', '', 'download');
   const macros = button('Макросы','ff-macros');
-  modes.append(open, macros, save);
+  const search = button('Поиск','ff-search');
+  modes.append(open, macros, search, save);
 
   const input = element('div', 'ff-input');
   const choose = button('Выбрать файл', 'primary');
@@ -56,7 +58,7 @@ function controls() {
   const submit = button('', 'primary');
   footer.append(cancel, submit);
   dialog.append(header, modes, input, picker, output, feedback, footer);
-  return {dialog, close, open, macros, save, input, choose, supported, picker, select, output, feedback, cancel, submit};
+  return {dialog, close, open, macros, search, save, input, choose, supported, picker, select, output, feedback, cancel, submit};
 }
 
 export function installFormulaFiles(editor, opened) {
@@ -141,14 +143,14 @@ export function installFormulaFiles(editor, opened) {
     }
     function updateButtons() {
       const busy = !!pending;
-      ui.macros.disabled = ui.open.disabled = ui.choose.disabled = ui.select.disabled = busy;
+      ui.search.disabled = ui.macros.disabled = ui.open.disabled = ui.choose.disabled = ui.select.disabled = busy;
       ui.save.disabled = busy || !snapshot.ready;
       ui.close.disabled = ui.cancel.disabled = !!pending?.committing;
       if (consent) consent.disabled = busy;
       ui.submit.disabled = busy || !record || !!consent && !consent.checked;
-      ui.output.inert = busy && (!!equation || mode === 'macros');
+      ui.output.inert = busy && (!!equation || mode === 'macros' || mode === 'search');
       ui.submit.textContent = equation || mode === 'macros' ? 'Сохранить копию .tex' : mode === 'open' ? 'Открыть в редакторе' : 'Сохранить файл';
-      ui.submit.hidden = mode === 'open' && !selected;
+      ui.submit.hidden = mode === 'search' || mode === 'open' && !selected;
       ui.output.setAttribute('aria-busy',String(busy));
     }
     function begin(message) {
@@ -372,6 +374,7 @@ export function installFormulaFiles(editor, opened) {
       record = consent = null;
       say();
       try {
+        if (mode === 'search') return projectSearch(ui.output,say,runFile);
         if (mode === 'macros') return showProject();
         if (mode === 'open' && !selected) return;
         equation = !asFragment && mode === 'open' ? openEquation(selected) : null;
@@ -456,7 +459,8 @@ export function installFormulaFiles(editor, opened) {
       if (mode === 'macros') ui.supported.textContent = 'Проект .tex в UTF-8. Выберите файл или введите текст ниже.';
       ui.open.setAttribute('aria-pressed',String(mode === 'open'));
       ui.save.setAttribute('aria-pressed',String(mode === 'save'));
-      ui.input.hidden = mode === 'save';
+      ui.search.setAttribute('aria-pressed',String(mode === 'search'));
+      ui.input.hidden = mode === 'save' || mode === 'search';
       pickFormats(mode === 'save' ? Object.keys(types) : [], saving);
       reveal();
       dialog.scrollTop = 0;
@@ -466,6 +470,7 @@ export function installFormulaFiles(editor, opened) {
       if (mode === 'save') saving = ui.select.value;
       reveal();
     };
+    ui.search.onclick = () => setMode('search');
     ui.macros.onclick = () => setMode('macros');
     ui.open.onclick = () => setMode('open');
     ui.save.onclick = () => setMode('save');
@@ -531,9 +536,19 @@ export function installFormulaFiles(editor, opened) {
         }
         return;
       }
-      const request = begin('Готовим файл…');
+      return runFile(null,true,data);
+    };
+    async function runFile(task,save=false,data) {
+      const request = begin(save ? 'Готовим файл…' : 'Ищем в выбранных файлах…');
       if (!request) return;
+      let verifying = !!task;
       try {
+        if (task) {
+          data = await task();
+          check(request);
+          if (!save) return data;
+          verifying = false;
+        }
         const result = await saveFormula(data, () => check(request), () => {
           check(request);
           request.committing = true;
@@ -546,12 +561,13 @@ export function installFormulaFiles(editor, opened) {
         dispose();
         editor.notify(result);
       } catch (error) {
-        failure(error,'Сохранение не подтверждено. Проверьте файл и повторите с новым именем.');
+        if (verifying) failure(error,'Не удалось проверить файлы. Повторите выбор.',true);
+        else failure(error,'Сохранение не подтверждено. Проверьте файл и повторите с новым именем.');
       } finally {
         complete(request);
-        if (active === session) ui.submit.focus();
+        if (active === session && !task) ui.submit.focus();
       }
-    };
+    }
 
     setMode(snapshot.ready && !chooseAgain ? 'save' : 'open');
     document.body.append(dialog);

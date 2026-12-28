@@ -51,9 +51,10 @@ function newTarget(file, suffix) {
 export async function saveFormula(record, check, committing) {
   const {text,format} = record;
   const {suffix,name} = types[format];
-  const source = record.copy ? record.originalName.toLowerCase() : null;
-  const filename = record.copy ? (source === 'formulaweave-copy.tex' ? 'FormulaWeave-copy-2.tex' : 'FormulaWeave-copy.tex') :
-    'FormulaWeave-' + name + suffix;
+  const normalized = value => value.normalize('NFC').toLowerCase();
+  const reserved = new Set(record.copy ? [record.originalName, ...(record.reservedNames ?? [])].map(normalized) : []);
+  let filename = record.copy ? 'FormulaWeave-copy.tex' : 'FormulaWeave-' + name + suffix;
+  for (let n = 2; reserved.has(normalized(filename)); n++) filename = 'FormulaWeave-copy-' + n + '.tex';
   const bytes = new TextEncoder().encode(text);
   check();
   if (hosted()) {
@@ -66,7 +67,7 @@ export async function saveFormula(record, check, committing) {
     const first = await handle.getFile();
     check();
     newTarget(first, suffix);
-    if (source === first.name.toLowerCase()) throw new FileProblem(occupied);
+    if (reserved.has(normalized(first.name))) throw new FileProblem(occupied);
     if (handle.name && handle.name !== first.name) throw new FileProblem(occupied);
     const stream = await handle.createWritable();
     try {

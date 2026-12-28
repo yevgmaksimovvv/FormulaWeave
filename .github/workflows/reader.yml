@@ -25,7 +25,7 @@ jobs:
       - name: Prepare disposable Linux accessibility session
         run: |
           sudo apt-get -q update
-          sudo apt-get -q install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng at-spi2-core dbus-x11 xvfb xauth
+          sudo apt-get -q install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng at-spi2-core dbus-x11 xvfb xauth openbox libatk-adaptor
           npx --no-install playwright install chromium
       - name: Test keyboard and screen reader on a virtual display
         shell: bash
@@ -34,13 +34,17 @@ jobs:
           export FW_READER_LOG="$RUNNER_TEMP/reader.log"
           export XDG_RUNTIME_DIR="$(mktemp -d "$RUNNER_TEMP/atspi.XXXXXXXX")"
           xvfb-run -a dbus-run-session -- bash -eu <<'SHELL'
-          export NO_AT_BRIDGE=0
+          export NO_AT_BRIDGE=0 GTK_MODULES=gail:atk-bridge ACCESSIBILITY_ENABLED=1
+          openbox --sm-disable > "$RUNNER_TEMP/window-manager" 2>&1 &
+          manager=$!
+          sleep 1
+          kill -0 "$manager"
           gsettings set org.gnome.desktop.interface toolkit-accessibility true
           orca --version
-          orca --help
-          orca --replace --disable=braille --debug-file="$FW_READER_LOG" > "$RUNNER_TEMP/orca-output" 2>&1 &
+          export PYTHONUNBUFFERED=1
+          orca --replace --disable=braille --debug --debug-file="$FW_READER_LOG" > "$RUNNER_TEMP/orca-output" 2>&1 &
           reader=$!
-          trap 'kill "$reader" 2>/dev/null || true' EXIT
+          trap 'kill "$reader" "$manager" 2>/dev/null || true' EXIT
           sleep 4
           if ! kill -0 "$reader"; then
             grep -Ei 'error|exception|invalid|unrecognized' "$RUNNER_TEMP/orca-output" | head -8 || true

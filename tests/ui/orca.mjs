@@ -1,6 +1,7 @@
 // Run only on an ephemeral GitHub-hosted Linux VM under a fresh Xvfb display.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {resolve,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
@@ -45,6 +46,8 @@ try {
   assert.equal(first,'\\frac{x}{y2}');
   const log=()=>readFile(env.FW_READER_LOG,'utf8').catch(()=>'');
   const offset=(await log()).length;
+  const seen = execFileSync('orca',['--list-apps'],{encoding:'utf8',timeout:12000});
+  console.log('Orca startup trace size',offset,'sees browser',/chrom(e|ium)/i.test(seen));
   await keys('Alt+5');
   await page.locator('#paletteQuery').waitFor();
   await page.keyboard.type('in',{delay:120});
@@ -58,6 +61,8 @@ try {
   await pause(800);
   const trace=(await log()).slice(offset);
   // Report only counts and fixed synthetic strings, never session logs.
+  const output=await readFile(env.RUNNER_TEMP+'/orca-output','utf8').catch(()=>'');
+  console.log('Reader diagnostics',output.length,'bytes, errors',output.split(/error|exception|traceback/i).length-1,'palette events',output.split('Принадлежит').length-1);
   const relevant=trace.split('\n').filter(line=>line.includes('Принадлежит'));
   const spoken=relevant.filter(line=>/speak|speech|voice|utterance|present/i.test(line));
   console.log('Orca events after opening the palette',trace.length,'characters, matched option',relevant.length,'presentation',spoken.length);
