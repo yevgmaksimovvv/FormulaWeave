@@ -48,7 +48,7 @@ function peakRss(pid) {
   if (process.platform === 'win32') {
     return Number(execFileSync('powershell.exe', ['-NoProfile','-NonInteractive','-Command',
       '(Get-Process -Id ' + pid + ' -ErrorAction Stop).PeakWorkingSet64'],
-    { encoding:'utf8', windowsHide:true, timeout:30000 }));
+    { encoding:'utf8', windowsHide:true, stdio:['ignore','pipe','ignore'], timeout:30000 }));
   }
   if (process.platform === 'linux') {
     const status = readFileSync('/proc/' + pid + '/status', 'utf8');
