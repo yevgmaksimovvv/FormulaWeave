@@ -81,6 +81,10 @@ namespace FormulaWeave.Word
     {
         [DispId(10)]
         void OpenEditor([MarshalAs(UnmanagedType.IDispatch)] object control);
+#if !PANE_PROOF
+        [DispId(11)]
+        void SwitchSide([MarshalAs(UnmanagedType.IDispatch)] object control);
+#endif
     }
 
 #if !PANE_PROOF
@@ -91,7 +95,9 @@ namespace FormulaWeave.Word
     {
         private object application;
         private object connection;
+#if PANE_PROOF
         private EditorForm editor;
+#endif
         private Control dispatcher;
 
         public void OnConnection(object application, int mode, object addIn, ref Array custom)
@@ -137,8 +143,12 @@ namespace FormulaWeave.Word
             HostTrace.Record("release");
             ribbon = null;
             EndDocs(Off);
+#if PANE_PROOF
             if (editor != null && !editor.IsDisposed) editor.Dispose();
             editor = null;
+#else
+            ReleasePanes();
+#endif
             application = null;
             if (connection != null)
             {
@@ -163,7 +173,11 @@ namespace FormulaWeave.Word
                 @"                    <button id=""FormulaWeaveEditor"" label=""Открыть редактор"" size=""large""" + "\r\n" +
                 @"                      imageMso=""EquationInsert"" onAction=""OpenEditor""" + "\r\n" +
                 @"                      screentip=""Редактор FormulaWeave""" + "\r\n" +
-                @"                      supertip=""Вставьте новую формулу или откройте выделенное уравнение для правки."" />" + "\r\n" +
+                @"                      supertip=""Покажите или сверните редактор у края документа."" />" + "\r\n" +
+#if !PANE_PROOF
+                @"                    <button id=""FormulaWeaveSide"" label=""Сменить сторону"" onAction=""SwitchSide""" + "\r\n" +
+                @"                      supertip=""Закрепите открытую панель у другого края документа."" />" + "\r\n" +
+#endif
                 @"                  </group>" + "\r\n" +
                 @"                  <group id=""FormulaWeaveExchange"" label=""Google Документы"">" + "\r\n" +
                 @"                    <toggleButton id=""FormulaWeaveDocs"" label=""Обмен с Docs""" + "\r\n" +
@@ -176,6 +190,7 @@ namespace FormulaWeave.Word
                 @"            </customUI>";
         }
 
+#if PANE_PROOF
         public void OpenEditor(object control)
         {
             HostTrace.Record("command");
@@ -214,6 +229,7 @@ namespace FormulaWeave.Word
             }
         }
 
+#endif
         private sealed class Owner : IWin32Window
         {
             internal Owner(int hwnd) { Handle = new IntPtr(hwnd); }

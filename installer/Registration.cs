@@ -38,6 +38,11 @@ namespace FormulaWeave.Setup
         internal const string Prog = @"Software\Classes\" + ProgId;
         internal const string Cls = @"Software\Classes\CLSID\" + Id;
         internal const string Server = Cls + @"\InprocServer32";
+        internal const string PaneId = "{00ACF476-49C7-482B-8CB2-5B971C928A48}";
+        internal const string PaneProgId = "FormulaWeave.EditorPane";
+        internal const string PaneProg = @"Software\Classes\" + PaneProgId;
+        internal const string PaneCls = @"Software\Classes\CLSID\" + PaneId;
+        internal const string PaneServer = PaneCls + @"\InprocServer32";
         internal const string Addin = @"Software\Microsoft\Office\Word\Addins\" + ProgId;
         internal const string Arp = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\FormulaWeave";
         internal const string ShortcutHash = "FormulaWeaveShortcutSHA256";
@@ -45,9 +50,11 @@ namespace FormulaWeave.Setup
         internal const string Identity = "FormulaWeave.Word, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
         internal const string Conflict = "Обнаружена другая или неполная регистрация FormulaWeave. " +
             "Удалите её исходным установщиком и повторите.";
-        internal static readonly string[] Roots = { Prog, Cls, Addin, Arp };
+        internal static readonly string[] Roots = { Prog, Cls, PaneProg, PaneCls, Addin, Arp };
         internal static readonly string[] Paths = { Prog, Prog + @"\CLSID", Cls, Cls + @"\ProgID",
-            Server, Server + @"\1.0.0.0", Addin, Arp };
+            Server, Server + @"\1.0.0.0",
+            PaneProg, PaneProg + @"\CLSID", PaneCls, PaneCls + @"\ProgID",
+            PaneServer, PaneServer + @"\1.0.0.0", PaneCls + @"\Control", Addin, Arp };
 
         internal static ProductKey[] Describe(string app, Catalog catalog, string linkHash, int load)
         {
@@ -57,13 +64,22 @@ namespace FormulaWeave.Setup
                 { "Class", "FormulaWeave.Word.AddIn" }, { "Assembly", Identity },
                 { "RuntimeVersion", "v4.0.30319" }, { "CodeBase", codebase }
             };
+            var pane = new ProductKey(PaneServer + @"\1.0.0.0", identity);
+            pane["Class"] = "FormulaWeave.Word.EditorPaneControl";
             return new[] {
-                new ProductKey(Prog) { { Marker, codebase }, { "", "FormulaWeave" } },
+                new ProductKey(Prog) { { Marker, codebase }, { "FormulaWeavePane", PaneId }, { "", "FormulaWeave" } },
                 new ProductKey(Prog + @"\CLSID") { { "", Id } },
                 new ProductKey(Cls) { { Marker, codebase }, { "", "FormulaWeave" } },
                 new ProductKey(Cls + @"\ProgID") { { "", ProgId } },
                 new ProductKey(Server, identity) { { "", "mscoree.dll" }, { "ThreadingModel", "Both" } },
                 identity,
+                new ProductKey(PaneProg) { { Marker, codebase }, { "", PaneProgId } },
+                new ProductKey(PaneProg + @"\CLSID") { { "", PaneId } },
+                new ProductKey(PaneCls) { { Marker, codebase }, { "", PaneProgId } },
+                new ProductKey(PaneCls + @"\ProgID") { { "", PaneProgId } },
+                new ProductKey(PaneServer, pane) { { "", "mscoree.dll" }, { "ThreadingModel", "Both" } },
+                pane,
+                new ProductKey(PaneCls + @"\Control"),
                 new ProductKey(Addin) {
                     { Marker, codebase }, { "FriendlyName", "FormulaWeave" },
                     { "Description", "Редактор формул FormulaWeave" }, { "LoadBehavior", load }

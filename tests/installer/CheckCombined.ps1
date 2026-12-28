@@ -102,7 +102,13 @@ $prog = 'Software\Classes\FormulaWeave.WordAddin'
 $cls = 'Software\Classes\CLSID\{055B0F36-1EF3-4158-810B-11EBECE63B25}'
 $server = "$cls\InprocServer32"
 $addin = 'Software\Microsoft\Office\Word\Addins\FormulaWeave.WordAddin'
-$keys = $prog, "$prog\CLSID", $cls, "$cls\ProgID", $server, "$server\1.0.0.0", $addin
+$paneId = '{00ACF476-49C7-482B-8CB2-5B971C928A48}'
+$paneProgId = 'FormulaWeave.EditorPane'
+$paneProg = "Software\Classes\$paneProgId"
+$paneCls = "Software\Classes\CLSID\$paneId"
+$paneServer = "$paneCls\InprocServer32"
+$keys = $prog, "$prog\CLSID", $cls, "$cls\ProgID", $server, "$server\1.0.0.0", $addin,
+    $paneProg, "$paneProg\CLSID", $paneCls, "$paneCls\ProgID", $paneServer, "$paneServer\1.0.0.0", "$paneCls\Control"
 $uri = ([Uri]::new((Join-Path $word 'FormulaWeave.Word.dll'))).AbsoluteUri
 
 function Assert-Registration([int] $Expected) {
@@ -114,15 +120,18 @@ function Assert-Registration([int] $Expected) {
         try {
             $count++
             if ($Expected -eq 0) { throw "Occupied HKCU\$path." }
-            if ($path -in $server, "$server\1.0.0.0") {
+            if ($path -in $paneServer, "$paneServer\1.0.0.0") {
+                if ($key.GetValue('Class') -cne 'FormulaWeave.Word.EditorPaneControl') { throw 'Wrong pane class.' }
+            }
+            if ($path -in $server, "$server\1.0.0.0", $paneServer, "$paneServer\1.0.0.0") {
                 if ($key.GetValue('CodeBase') -cne $uri) { throw "Wrong CodeBase in HKCU\$path." }
             }
             if ($path -eq $addin -and $key.GetValue('LoadBehavior') -ne 3) { throw 'Wrong LoadBehavior.' }
         }
         finally { $key.Dispose() }
     }
-    if ($count -ne $Expected) { throw "Expected $Expected/7 HKCU keys, found $count/7." }
-    Write-Host "HKCU $count/7"
+    if ($count -ne $Expected) { throw "Expected $Expected/14 HKCU keys, found $count/14." }
+    Write-Host "HKCU $count/14"
 }
 
 $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
@@ -132,7 +141,7 @@ try {
     # Setup.ps1 rolls back its own partial writes if Install throws.
     & $setup Install -Confirm:$false | Out-Host
     try {
-        Assert-Registration 7
+        Assert-Registration 14
     }
     finally {
         & $setup Uninstall -Confirm:$false | Out-Host

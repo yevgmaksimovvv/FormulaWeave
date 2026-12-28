@@ -50,6 +50,20 @@ namespace FormulaWeave.Word
             Assert(a.EndsWith(" · Case.docx") && !a.Contains("private"), "Без пути и управляющих символов.");
             first.ActiveDocument = other.ActiveDocument;
             first.ActiveWindow = other.ActiveWindow;
+            using (var fixedPane = new EditorBridge(first, core, originalDoc, home, () => visible, fixedTarget: true))
+            {
+                Func<object, Dictionary<string, object>> paneSend = data =>
+                    Dict(Json.DeserializeObject(fixedPane.Dispatch(core, Client.Page, Client.Page, Json.Serialize(data))));
+                Assert(!(bool)paneSend(refresh())["ok"], "Панель не должна следовать за чужим окном.");
+                Assert(!(bool)paneSend(new { id = "fixed", action = "tools.scan", refresh = true })["ok"],
+                    "Список формул не должен привязываться к другому окну.");
+                first.ActiveDocument = originalDoc;
+                first.ActiveWindow = home;
+                Assert((string)paneSend(refresh())["text"] == "A", "Исходное окно доступно при возврате.");
+                fixedPane.ResetTools();
+                first.ActiveDocument = other.ActiveDocument;
+                first.ActiveWindow = other.ActiveWindow;
+            }
             var secondWindow = send(refresh());
             Assert((bool)secondWindow["ok"] && a != session.Caption && session.Caption.EndsWith(" · Case.docx"),
                 "У одинаковых имён разные метки.");

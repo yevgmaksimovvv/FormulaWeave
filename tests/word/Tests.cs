@@ -527,6 +527,12 @@ namespace FormulaWeave.Tests
                 Ribbon();
                 DocsRead();
                 DocsActions();
+                Check(PaneLayout.Width(330, 1920, 96) == 330 && PaneLayout.Width(330, 800, 192) == 150,
+                    "pane retains document area when moving to a narrower high-DPI screen");
+                Check(PaneLayout.Width(-1, 1440, 0) == 330 && PaneLayout.Width(1400, 3840, 96) == 720 &&
+                    PaneLayout.Width(401, 1366, 144) == 341, "pane width and corrupt settings");
+                Check(PaneLayout.Side(0) == 0 && PaneLayout.Side(2) == 2 && PaneLayout.Side(4) == 2,
+                    "pane restored to a docked side");
                 ServiceTests();
                 Console.WriteLine("OK: {0} checks. No Word, registry writes or WebView startup.", checks);
                 if (args.Length == 1 && args[0] == "--live") LiveWord.Run();

@@ -32,6 +32,7 @@ namespace FormulaWeave.Word
 
         private readonly object owner, application;
         private readonly Func<bool> active;
+        private readonly bool fixedTarget;
         private readonly Bridge editor;
         private object document, window;
         private WordTools tools;
@@ -39,11 +40,12 @@ namespace FormulaWeave.Word
         private long generation, invocation;
 
         internal EditorBridge(object application, object core, object document, object window,
-            Func<bool> active, IWordSession session = null)
+            Func<bool> active, IWordSession session = null, bool fixedTarget = false)
         {
             owner = core;
             this.application = application;
             this.active = active;
+            this.fixedTarget = fixedTarget;
             editor = new Bridge(session ?? new WordSession(application, Current),
                 delegate { tools.Reset(); }, Rebind, Current);
             Bind(document, window);
@@ -88,6 +90,7 @@ namespace FormulaWeave.Word
                 Describe();
                 return;
             }
+            if (fixedTarget) throw new UserError(Bridge.Changed);
             tools.Reset();
             Bind(doc, view);
         }
