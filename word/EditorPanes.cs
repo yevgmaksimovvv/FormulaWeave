@@ -116,20 +116,38 @@ namespace FormulaWeave.Word
             finally { routing = false; }
         }
 
+        internal static void RefreshEditors<T>(KeyValuePair<int, T>[] snapshot, Func<bool> connected,
+            Func<T, bool> refresh, Action<T> invalidate, Action<int, T> remove)
+        {
+            foreach (var pair in snapshot)
+            {
+                if (!connected()) return;
+                try
+                {
+                    if (!refresh(pair.Value) && connected()) remove(pair.Key, pair.Value);
+                }
+                catch (Exception error)
+                {
+                    HostTrace.Record("pane-refresh", error);
+                    try { if (connected()) invalidate(pair.Value); }
+                    catch (Exception reset) { HostTrace.Record("pane-reset", reset); }
+                }
+            }
+        }
+
         private void RefreshPanes(Control owner)
         {
             if (routing || dispatcher != owner) return;
             routing = true;
             try
             {
-                foreach (var pair in editors.ToArray())
-                {
-                    if (dispatcher != owner) return;
-                    if (pair.Value.Refresh()) continue;
-                    if (dispatcher != owner) return;
-                    editors.Remove(pair.Key);
-                    pair.Value.Dispose();
-                }
+                RefreshEditors(editors.ToArray(), () => dispatcher == owner, entry => entry.Refresh(),
+                    entry => entry.Invalidate(), (key, entry) =>
+                    {
+                        editors.Remove(key);
+                        entry.Dispose();
+                    });
+                if (dispatcher != owner) return;
                 if (editors.Count == 0 && paneTimer != null)
                 {
                     paneTimer.Dispose();
@@ -218,16 +236,19 @@ namespace FormulaWeave.Word
                 catch (Exception error) { HostTrace.Record("pane-layout", error); }
             }
 
+            internal void Invalidate()
+            {
+                active = false;
+                if (surface != null && !surface.IsDisposed) surface.InvalidateTarget();
+                if (form != null && !form.IsDisposed) form.InvalidateTarget();
+            }
+
             internal bool Refresh()
             {
                 if (closed || !IsWindow(new IntPtr(hwnd))) return false;
                 if (task == null && (form == null || form.IsDisposed)) return false;
                 bool now = task == null ? Current() : Eligible();
-                if (active && !now)
-                {
-                    if (surface != null && !surface.IsDisposed) surface.InvalidateTarget();
-                    if (form != null && !form.IsDisposed) form.InvalidateTarget();
-                }
+                if (active && !now) Invalidate();
                 active = now;
                 if (task != null)
                 {

@@ -463,6 +463,38 @@ namespace FormulaWeave.Tests
             Check(OfflineSite.Policy.Contains("connect-src 'none'") && OfflineSite.Policy.Contains("script-src 'self';"), "CSP");
         }
 
+        private static void IsolatedPanels()
+        {
+            var windows = new[] {
+                new KeyValuePair<int, string>(1, "first"),
+                new KeyValuePair<int, string>(2, "second")
+            };
+            foreach (bool resetFailed in new[] { false, true })
+            {
+                var visited = new List<string>();
+                AddIn.RefreshEditors(windows, () => true, entry =>
+                {
+                    visited.Add(entry);
+                    if (entry == "first") throw new COMException("Synthetic failure reading Visible");
+                    return false;
+                }, entry => {
+                    visited.Add("invalidate:" + entry);
+                    if (resetFailed) throw new COMException("Synthetic failure invalidating first pane");
+                }, (key, entry) => visited.Add("remove:" + key + ":" + entry));
+                Check(visited.SequenceEqual(new[] { "first", "invalidate:first", "second", "remove:2:second" }),
+                    "one failed pane cannot block the next or lose its draft");
+            }
+            bool connected = true;
+            int attempts = 0;
+            AddIn.RefreshEditors(windows, () => connected, entry =>
+            {
+                attempts++;
+                connected = false;
+                return false;
+            }, entry => attempts++, (key, entry) => attempts++);
+            Check(attempts == 1, "stale timer cannot dispose panes on reconnect");
+        }
+
         private static void Ribbon()
         {
             var configuration = typeof(AddIn).Assembly.GetCustomAttributes(
@@ -551,6 +583,7 @@ namespace FormulaWeave.Tests
                     PaneLayout.Width(401, 1366, 144) == 341, "pane width and corrupt settings");
                 Check(PaneLayout.Side(0) == 0 && PaneLayout.Side(2) == 2 && PaneLayout.Side(4) == 2,
                     "pane restored to a docked side");
+                IsolatedPanels();
                 ServiceTests();
                 Console.WriteLine("OK: {0} checks. No Word, registry writes or WebView startup.", checks);
                 if (args.Length == 1 && args[0] == "--live") LiveWord.Run();
