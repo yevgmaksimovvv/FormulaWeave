@@ -1,0 +1,29 @@
+name: Transfer trials
+on:
+  pull_request:
+    branches: [main]
+    paths: &paths
+      - '.github/workflows/transfer.yml'
+      - 'tests/transfer/**'
+      - 'docs/transfer-matrix.md'
+  push:
+    branches: [main]
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/node
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare disposable Math and Writer profiles
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -q install -y --no-install-recommends libreoffice-writer libreoffice-math python3-uno fonts-liberation
+          libreoffice --version
+      - run: node tests/transfer/routes.mjs
