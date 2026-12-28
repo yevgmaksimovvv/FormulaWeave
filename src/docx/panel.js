@@ -234,6 +234,7 @@ export function attachDocx(editor, opened) {
     target?.focus({ preventScroll: true });
   }
   function summarize(groupCount) {
+    if (results?.applied && $('filters').dataset.mode === 'style') return 'Формул с новым цветом — ' + results.applied;
     if (results?.applied) return `Применено замен — ${results.applied}`;
     if (fields.kind.value !== 'formula') return 'Найдено объектов — ' + groupCount;
     return `Найдено ${groupCount} из ${total} ${plural.select(total) === 'one' ? 'формулы' : 'формул'}`;
@@ -263,6 +264,7 @@ export function attachDocx(editor, opened) {
     if (!batch) return fields.kind.value === 'formula'
       ? 'Введите символ для групповой замены. Карандаш открывает формулу в редакторе.' : '';
     const notes = [];
+    if (results.style) notes.push('Отметьте формулы для сравнения с образцом ' + results.style + '.');
     if (available > limits.edits) notes.push('Сузьте поиск или отметьте до 5000 совпадений вручную.');
     else if (groupCount > pageSize) notes.push('Общий флажок выбирает доступные совпадения на всех страницах.');
     if (matchCount !== available) notes.push('Только для просмотра — ' + (matchCount - available) + '.');
@@ -288,8 +290,8 @@ export function attachDocx(editor, opened) {
         const query = filters.query();
         const found = await request('search', { query });
         if (update !== job) return;
-        results = found;
-        batch = !!query.symbol;
+        results = { ...found, style: query.style };
+        batch = !!(query.symbol || query.style);
       }
       const { searchId } = results;
       if (all) {
@@ -299,9 +301,9 @@ export function attachDocx(editor, opened) {
       }
       let prepared = move ? previous : null;
       if (!move && selected.size) {
-        const text = fields.replace.value.trim();
+        const edit = results.style ? { scope: 'style', color: results.style } : { text: fields.replace.value.trim() };
         try {
-          prepared = await request('prepare', { edits: Array.from(selected, targetId => ({ targetId, text })) });
+          prepared = await request('prepare', { edits: Array.from(selected, targetId => ({ targetId, ...edit })) });
           if (update !== job) return;
           message('warning', prepared.warnings.join(' '));
         } catch (error) {
@@ -332,14 +334,15 @@ export function attachDocx(editor, opened) {
 
   function draw(visible, prepared, step) {
     const { available = 0, groupCount = 0, applied: committed } = results ?? {};
-    message('hint', [prepared && 'Формул для замены в копии — ' + prepared.affectedFormulas + '.',
+    message('hint', [prepared && (results.style ? 'Формул для смены цвета — ' : 'Формул для замены в копии — ') + prepared.affectedFormulas + '.',
       hint(results ?? {})].filter(Boolean).join(' '));
     const all = $('all');
     all.checked = available > 0 && selected.size === available;
     all.indeterminate = selected.size > 0 && !all.checked;
     all.parentElement.hidden = !batch;
     $('apply').hidden = !batch;
-    $('apply').textContent = selected.size ? 'Применить ' + editCount(selected.size) : 'Применить замены';
+    $('apply').textContent = results?.style ? 'Изменить цвет (' + selected.size + ')'
+      : selected.size ? 'Применить ' + editCount(selected.size) : 'Применить замены';
     $('continue').hidden = !committed;
     $('count').textContent = summarize(groupCount);
     $('first').textContent = batch || committed ? 'До' : 'Содержимое';

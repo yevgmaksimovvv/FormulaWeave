@@ -332,3 +332,11 @@
 @media(forced-colors:active) {
   :is(.dw-row,.wt-row)[aria-current=true] {border-inline-start:3px solid Highlight}
 }
+
+.dw-mode {flex-wrap:wrap}
+.dw-mode button {flex:1 1 43%;white-space:normal;overflow-wrap:anywhere}
+#dw-style {grid-column:1/-1;min-width:0}
+#dw-style p,.dw-color {color:var(--muted);font-size:13px;overflow-wrap:anywhere;margin-top:6px}
+#dw-style button {margin-top:8px;max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:13px;color:var(--accent-strong);background:var(--tint)}
+#dw-style input {padding:3px;cursor:pointer}
+.dw-color {text-align:center}
