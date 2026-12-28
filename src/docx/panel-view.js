@@ -95,10 +95,20 @@ export function createPanel(editor) {
             <button type="button" id="dw-fold" aria-expanded="true">Свернуть</button>
             ${action('reset', 'reset', 'Сбросить фильтры')}
           </div>
-          <div class="dw-mode" role="group" aria-label="Искать по">
+          <div class="dw-mode" role="group" aria-label="Режим работы">
             <button type="button" data-mode="symbol" aria-pressed="true">Символ</button>
             <button type="button" data-mode="fragment" aria-pressed="false">Выражение</button>
             <button type="button" data-mode="text" aria-pressed="false">Текст</button>
+            <button type="button" data-mode="style" aria-pressed="false">Оформление</button>
+          </div>
+          <div id="dw-style" hidden>
+            <label class="dw-field">Цвет символов
+              <input type="color" id="dw-color" value="#2855a5" aria-describedby="dw-sample">
+            </label>
+            <p>Меняется только цвет символов. Начертание, индексы и структура сохраняются.</p>
+            <button type="button" id="dw-remember">Сохранить образец</button>
+            <button type="button" id="dw-restore" hidden></button>
+            <p id="dw-sample" role="status"></p>
           </div>
           <div class="dw-pair">
             <label class="dw-field"><span id="dw-find-label">Найти</span><input name="find" autocomplete="off" spellcheck="false"></label>

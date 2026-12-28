@@ -29,7 +29,7 @@ export function reviewPlan(plan) {
     views[at + 1] = after;
   }
   return {
-    total: plan.total,
+    total: plan.total, styled: !!plan.changes[0]?.after.color,
     has: hit => !!views[hit.ordinal * 2],
     comparison({ ordinal, objectId }) {
       const before = views[ordinal * 2];
