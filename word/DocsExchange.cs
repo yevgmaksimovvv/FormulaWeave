@@ -17,7 +17,7 @@ namespace FormulaWeave.Word
         private const string Stale = "Документ, выделение или буфер изменились. Повторите команду с нужным выделением.";
         private const string NoLink = "Нет связи с редактором. Включите обмен заново и повторите вставку.";
         private const string Risk = "При обычной вставке Word может потерять структуру. " +
-            "Вставьте исходник LaTeX в редактор или откройте оригинал DOCX в Word. Для обычной вставки выключите «Обмен с Docs».";
+            "Вставьте исходник LaTeX в редактор или откройте оригинал DOCX в Word. Для обычной вставки выключите «Обмен формулами».";
 
         private const int CommandMs = 8000;
         private static readonly Stopwatch Clock = Stopwatch.StartNew();
@@ -28,7 +28,7 @@ namespace FormulaWeave.Word
             internal readonly string Id = Guid.NewGuid().ToString("N");
             internal Target Target;
             internal string Token;
-            internal bool Paste;
+            internal bool Paste, Formula;
             internal string Reconstruction;
             internal uint Sequence;
             internal int Generation;
@@ -45,6 +45,7 @@ namespace FormulaWeave.Word
         private Command applying;
         // null — защиты нет. Ноль — замена не подтверждена, исходный номер неизвестен.
         private uint? guardedSequence;
+        private Func<bool> focus;
         private bool stopped;
         private bool busy;
         private int generation;
@@ -54,6 +55,7 @@ namespace FormulaWeave.Word
         internal string Status { get; private set; }
         internal string Advice { get; private set; }
         internal bool Waiting { get { return !stopped && (!Ready || pending != null); } }
+        internal bool Focused { get { return focus == null || focus(); } }
         internal bool GuardingCopy { get { return guardedSequence.HasValue; } }
         internal int Generation { get { return generation; } }
 
@@ -133,12 +135,13 @@ namespace FormulaWeave.Word
 
         private bool Active(int order)
         {
-            return Ready && active() && generation == order && now() < CommandDeadline;
+            return Ready && active() && generation == order && now() < CommandDeadline &&
+                (focus == null || focus());
         }
 
         private bool Current(int order, uint sequence)
         {
-            return Active(order) && clipboard.Sequence == sequence;
+            return Active(order) && clipboard.Sequence == sequence && Active(order);
         }
 
         private bool StillSelected(Target target, bool paste, int order, uint sequence)
@@ -157,7 +160,16 @@ namespace FormulaWeave.Word
             return true;
         }
 
-        internal bool Begin(bool paste)
+        internal void CancelCommand()
+        {
+            if (!Ready || !busy && pending == null) return;
+            generation++;
+            pending = null;
+            Status = Connected;
+            Advice = null;
+        }
+
+        internal bool Begin(bool paste, bool automatic = false, Func<bool> focused = null)
         {
             if (!active()) return false;
             // При повторном входе запись ещё может держать буфер открытым.
@@ -180,7 +192,7 @@ namespace FormulaWeave.Word
                 bool copying = pending != null && !pending.Paste || applying != null && !applying.Paste;
                 Reject(true, copying ?
                     "Копирование ещё идёт. Дождитесь сообщения «Скопировано для Google Docs» и повторите Ctrl+V." :
-                    "Новая копия не подтверждена. Скопируйте нужную формулу заново или выключите «Обмен с Docs».");
+                    "Новая копия не подтверждена. Скопируйте нужную формулу заново или выключите «Обмен формулами».");
                 return true;
             }
             if (!Ready)
@@ -192,6 +204,7 @@ namespace FormulaWeave.Word
                 }
                 return false;
             }
+            focus = focused;
             int order = ++generation;
             pending = null; // и обычная команда отменяет прошлый незавершённый запрос
             CommandDeadline = deadline;
@@ -206,8 +219,20 @@ namespace FormulaWeave.Word
             if (!paste) guardedSequence = 0;
             try
             {
+                if (!Active(order)) return CancelStale(paste, order);
                 sequence = clipboard.Sequence;
                 if (!paste && GuardingCopy) guardedSequence = sequence;
+                if (!paste && automatic)
+                {
+                    // Word сохраняет собственные форматы. Пока номер не изменился,
+                    // быстрый Ctrl+V после неудачи не должен вставить старое.
+                    bool whole;
+                    try { whole = session.WholeSelection(); }
+                    catch (Exception) { whole = false; }
+                    if (!Current(order, sequence)) return CancelStale(false, order);
+                    if (!whole) guardedSequence = previousGuard;
+                    return false;
+                }
                 if (paste)
                 {
                     bool browser = clipboard.HasBrowserData();
@@ -226,6 +251,7 @@ namespace FormulaWeave.Word
                 }
                 if (sequence == 0) return CancelStale(paste, order);
 
+                string formula = null;
                 DocsSlice slice = null;
                 if (paste)
                 {
@@ -243,7 +269,14 @@ namespace FormulaWeave.Word
                     // Даже отказ чтения мог пропустить смену выделения. Только
                     // прежней цели разрешаем штатную вставку или запрос клиенту.
                     if (!StillSelected(target, true, order, sequence)) return CancelStale(true, order);
-                    if (slice == null)
+                    if (read == DocsReadResult.Refused || read == DocsReadResult.Formula &&
+                        (String.IsNullOrEmpty(value) || value.Length > 1024 * 1024))
+                    {
+                        Reject(true, Risk);
+                        return true;
+                    }
+                    if (read == DocsReadResult.Formula) formula = value;
+                    else if (slice == null)
                     {
                         if (!structured) return false;
                         Reject(true, Risk);
@@ -251,11 +284,12 @@ namespace FormulaWeave.Word
                     }
                 }
                 var command = new Command { Target = target, Token = target.Token, Paste = paste,
-                    Sequence = sequence, Generation = order };
+                    Formula = formula != null, Sequence = sequence, Generation = order };
                 if (slice != null) command.Reconstruction = slice.Reconstruction;
                 var id = command.Id;
                 var token = command.Token;
-                string message = paste ?
+                string message = formula != null ?
+                    json.Serialize(new { id, token, kind = "paste", formula }) : paste ?
                     json.Serialize(new { id, token, kind = "paste", spacers = slice.Spacers, commands = slice.Commands }) :
                     json.Serialize(new { id, token, kind = "copy", omml = target.Value });
                 if (!Current(order, sequence)) return CancelStale(paste, order);
@@ -263,7 +297,7 @@ namespace FormulaWeave.Word
                 sending = true;
                 post(message);
                 if (order != generation) return true;
-                Status = paste ? "Проверка формулы из Docs…" : "Подготовка. Не вставляйте до «Скопировано».";
+                Status = command.Formula ? "Проверка формулы из FormulaWeave…" : paste ? "Проверка формулы из Docs…" : "Подготовка. Не вставляйте до «Скопировано».";
                 return true;
             }
             catch (Exception)
@@ -340,7 +374,7 @@ namespace FormulaWeave.Word
                     // Итоговое чтение WordOpenXML может пропустить другую команду.
                     // Запись уже выполнена. При утрате подтверждения не повторяем её.
                     if (!Current(command)) throw new UserError(WordRecord.Unknown);
-                    Status = "Формула из Docs вставлена";
+                    Status = command.Formula ? "Формула из FormulaWeave вставлена" : "Формула из Docs вставлена";
                     Advice = command.Reconstruction;
                     if (normalized) Advice = "Word сохранил математический знак ∗ как *. Сверьте запись при обратном переносе." +
                         (Advice == null ? "" : " " + Advice);

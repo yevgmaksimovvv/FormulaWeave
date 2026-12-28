@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installExchange } from '../../src/word/exchange.js';
+import * as core from '../../src/core/index.js';
 import { parseFormula } from '../../src/core/index.js';
+import { prepareFormulaCopy } from '../../src/clipboard/index.js';
 import { Channel, omml } from './channel.js';
 
 const entry = 'https://formulaweave.invalid/word-exchange.html';
@@ -88,4 +90,24 @@ test('Из проверенных позиций получается одна �
   }
   channel.reply({ kind: 'paste', token, spacers, commands, external: 'private' }, id);
   assert.equal(channel.sent.pop().kind, 'decline');
+});
+
+test('Одна дробь из общей копии и отказ при расхождении представлений', () => {
+  const tree = parseFormula('\\frac{x}{7}', 'latex').tree;
+  const html = prepareFormulaCopy(tree, 'word', core).text;
+  const text = prepareFormulaCopy(tree, 'latex', core).text;
+  const channel = connected();
+  const send = value => {
+    channel.reply({kind:'paste', token, formula:JSON.stringify(value)}, id);
+    return channel.sent.pop();
+  };
+  for (const plain of [text, '\\(' + text + '\\)']) {
+    const reply = send({html,text:plain});
+    assert.equal(reply.kind, 'paste');
+    assert.equal(reply.value, omml('\\frac{x}{7}'));
+  }
+  for (const copy of [{html, text:'z'}, {html:html+html,text}, {html,text,extra:1},
+    {html:html.replace('<mi>', '<mi onclick="x">'),text}, {html:'<img>',text}]) {
+    assert.equal(send(copy).kind,'decline');
+  }
 });

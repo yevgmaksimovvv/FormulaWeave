@@ -47,10 +47,10 @@ namespace FormulaWeave.Word
             Enabled = false;
         }
 
-        internal void Enable()
+        internal void Enable(bool docsCopy = true)
         {
             Enabled = true;
-            Requested = true;
+            Requested = docsCopy;
             Queue();
         }
     }
@@ -81,6 +81,7 @@ namespace FormulaWeave.Word
 
         internal bool Ready { get { return session.Ready; } }
         internal bool Waiting { get { return session.Waiting; } }
+        internal bool Focused { get { return session.Focused; } }
         internal string Status { get { return session.Status; } }
         internal string Advice { get { return session.Advice; } }
         internal int Generation { get { return session.Generation; } }
@@ -142,15 +143,22 @@ namespace FormulaWeave.Word
             changed(this);
         }
 
+        internal void CancelCommand()
+        {
+            if (disposed || !session.Ready) return;
+            session.CancelCommand();
+            Disarm();
+        }
+
         // true означает, что Word должен отменить штатную команду. Никогда
         // не сохраняем команду на время подключения и не воспроизводим её.
-        internal bool Begin(bool paste)
+        internal bool Begin(bool paste, bool automatic = false, Func<bool> focused = null)
         {
             if (disposed || !active()) return false;
             bool available = Live() && session.Ready;
             if (!available && !session.GuardingCopy) return false;
             int previous = session.Generation;
-            bool handled = session.Begin(paste);
+            bool handled = session.Begin(paste, automatic, focused);
             if (disposed || !active()) return handled;
             if (!session.Ready) CloseChannel();
             else if (session.Generation != previous)

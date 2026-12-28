@@ -6,6 +6,11 @@ namespace FormulaWeave.Word
 {
     public partial interface IRibbonCommands
     {
+        [DispId(48)]
+        [return: MarshalAs(UnmanagedType.VariantBool)]
+        bool AutoEnabled([MarshalAs(UnmanagedType.IDispatch)] object control);
+        [DispId(49)]
+        void ToggleAuto([MarshalAs(UnmanagedType.IDispatch)] object control, [MarshalAs(UnmanagedType.VariantBool)] bool pressed);
         [DispId(40)]
         void DocsLoad([MarshalAs(UnmanagedType.IDispatch)] object ui);
         [DispId(41)]
@@ -28,6 +33,38 @@ namespace FormulaWeave.Word
         void DocsPaste([MarshalAs(UnmanagedType.IDispatch)] object control, [In, Out, MarshalAs(UnmanagedType.VariantBool)] ref bool cancelDefault);
     }
 
+    // Called only by Word's own Copy/Paste command. No global hook.
+    internal static class WordShortcut
+    {
+        [DllImport("user32.dll")] private static extern short GetKeyState(int key);
+        [DllImport("user32.dll")] private static extern IntPtr GetFocus();
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder result, int size);
+
+        internal static bool Matches(bool paste, Func<Keys, bool> down)
+        {
+            return down(Keys.ControlKey) && down(paste ? Keys.V : Keys.C) &&
+                !down(Keys.ShiftKey) && !down(Keys.Menu) && !down(Keys.LWin) && !down(Keys.RWin);
+        }
+
+        internal static Func<bool> Capture(bool paste, bool automatic)
+        {
+            if (automatic && !Matches(paste, key => GetKeyState((int)key) < 0)) return null;
+            IntPtr frame = GetForegroundWindow(), focus = GetFocus();
+            var name = new System.Text.StringBuilder(64);
+            if (frame == IntPtr.Zero || !IsChild(frame, focus) ||
+                GetClassName(focus, name, name.Capacity) == 0 || name.ToString() != "_WwG") return null;
+            return () => frame == GetForegroundWindow() && focus == GetFocus() && IsChild(frame, focus);
+        }
+
+        internal static bool Foreground(object window)
+        {
+            return new IntPtr((int)((dynamic)window).Hwnd) == GetForegroundWindow();
+        }
+    }
+
     public sealed partial class AddIn
     {
         private const string Off = "Обмен выключен";
@@ -39,14 +76,14 @@ namespace FormulaWeave.Word
         private string notice = Off;
 
         public void DocsLoad(object ui) { ribbon = ui; }
-        public string DocsStatus(object control) { return DocsEnabled(control) ? notice : Off; }
+        public string DocsStatus(object control) { return AutoEnabled(control) ? notice : Off; }
 
         public string DocsDiagnostics(object control)
         {
-            bool enabled = DocsEnabled(control);
-            string mode = enabled ? "Обмен включён. Перед вставкой проверьте результат копирования." :
-                "Обмен выключен. Копирование и вставка работают как обычно в Word.";
-            string state = !enabled && notice == DocsExchange.Connected ? "Преобразователь подготовлен." : notice;
+            string mode = !AutoEnabled(control) ? "Обмен выключен. Копирование и вставка работают как обычно в Word." :
+                DocsEnabled(control) ? "Ctrl+C готовит формулу для Google Документов. Дождитесь подтверждения." :
+                "Ctrl+C копирует средствами Word. Ctrl+V принимает одну формулу из FormulaWeave или Google Документов.";
+            string state = notice;
             return mode + (state == Off ? "" : " Диагностика — " + state);
         }
 
@@ -54,7 +91,12 @@ namespace FormulaWeave.Word
         {
             if (notice == Off || notice == DocsExchange.Loading || notice == DocsExchange.Connected)
                 return "";
-            return DocsEnabled(control) || feedback != null ? notice : "";
+            return AutoEnabled(control) || feedback != null ? notice : "";
+        }
+
+        public bool AutoEnabled(object control)
+        {
+            return dispatcher != null && startup != null && startup.Enabled;
         }
 
         public bool DocsEnabled(object control)
@@ -75,6 +117,7 @@ namespace FormulaWeave.Word
                     try
                     {
                         dynamic ui = ribbon;
+                        ui.InvalidateControl("FormulaWeaveAuto");
                         ui.InvalidateControl("FormulaWeaveDocs");
                         ui.InvalidateControl("FormulaWeaveDocsState");
                     }
@@ -84,7 +127,10 @@ namespace FormulaWeave.Word
             catch (InvalidOperationException) { /* Word закрывает окно. */ }
         }
 
-        public void ToggleDocs(object control, bool pressed)
+        public void ToggleAuto(object control, bool pressed) { SetMode(pressed, false); }
+        public void ToggleDocs(object control, bool pressed) { SetMode(true, pressed); }
+
+        private void SetMode(bool enabled, bool docsCopy)
         {
             var target = dispatcher;
             if (target == null) return;
@@ -93,9 +139,9 @@ namespace FormulaWeave.Word
                 if (target.InvokeRequired)
                     target.BeginInvoke((MethodInvoker)delegate
                     {
-                        if (dispatcher == target) ChangeDocsMode(pressed);
+                        if (dispatcher == target) ChangeDocsMode(enabled, docsCopy);
                     });
-                else ChangeDocsMode(pressed);
+                else ChangeDocsMode(enabled, docsCopy);
             }
             catch (InvalidOperationException) { /* Отключение надстройки. */ }
         }
@@ -115,13 +161,14 @@ namespace FormulaWeave.Word
             }
         }
 
-        private void ChangeDocsMode(bool enabled)
+        private void ChangeDocsMode(bool enabled, bool docsCopy)
         {
             if (dispatcher == null || application == null || startup == null) return;
             if (!enabled) { EndDocs(Off); return; }
             try
             {
-                startup.Enable();
+                if (exchange != null && startup.Requested != docsCopy) exchange.CancelCommand();
+                startup.Enable(docsCopy);
                 Report(exchange == null ? DocsExchange.Loading : exchange.Status);
             }
             catch (Exception error)
@@ -143,7 +190,7 @@ namespace FormulaWeave.Word
                 }
                 DocsService service = null;
                 Func<bool> active = () => dispatcher == owner && exchange == service;
-                service = new DocsService(new WordSession(application, active), new DocsClipboard(owner.Handle),
+                service = new DocsService(new WordSession(application, active, WordShortcut.Foreground), new DocsClipboard(owner.Handle),
                     new DocsWebView(owner), active, DocsChanged, Schedule);
                 exchange = service;
                 Report(service.Status);
@@ -178,7 +225,7 @@ namespace FormulaWeave.Word
         {
             if (exchange != service || dispatcher == null) return;
             // A background startup has no result for the visible document.
-            bool userMode = startup != null && startup.Requested;
+            bool userMode = service.Generation != 0 && startup != null && startup.Enabled;
             if (!service.Enabled)
             {
                 exchange = null;
@@ -212,7 +259,7 @@ namespace FormulaWeave.Word
             {
                 // Две удачные операции могут иметь одинаковый заголовок.
                 // Не показываем отложенную подсказку уже другой формулы.
-                if (dispatcher != source || notice != title || session.Generation != generation ||
+                if (!session.Focused || dispatcher != source || notice != title || session.Generation != generation ||
                     session.Advice != advice || exchange != null && exchange != session) return;
                 try
                 {
@@ -232,19 +279,26 @@ namespace FormulaWeave.Word
         {
             cancelDefault = false;
             var service = exchange;
-            // Подготовка сама по себе не разрешает перехват команд Word.
-            // Begin также сохраняет защиту прежней копии после разрыва связи.
-            if (!DocsEnabled(control) || service == null || dispatcher == null || dispatcher.InvokeRequired ||
+            if (!AutoEnabled(control) || service == null || dispatcher == null || dispatcher.InvokeRequired ||
                 control == null || !Marshal.IsComObject(control)) return;
             try
             {
-                cancelDefault = service.Begin(paste);
+                bool automatic = !DocsEnabled(control);
+                var focused = WordShortcut.Capture(paste, automatic);
+                if (focused == null)
+                {
+                    int prior = service.Generation;
+                    service.CancelCommand();
+                    if (prior != service.Generation) DocsChanged(service);
+                    return;
+                }
+                cancelDefault = service.Begin(paste, automatic, focused);
                 DocsChanged(service);
             }
             catch (Exception error)
             {
                 HostTrace.Record("docs-command", error);
-                EndDocs(Failed);
+                if (exchange == service) EndDocs(Failed);
             }
         }
     }

@@ -182,10 +182,12 @@ namespace FormulaWeave.Word
                 @"                      screentip=""Редактор FormulaWeave""" + "\r\n" +
                 @"                      supertip=""Вставьте новую формулу или откройте выделенное уравнение для правки."" />" + "\r\n" +
                 @"                  </group>" + "\r\n" +
-                @"                  <group id=""FormulaWeaveExchange"" label=""Google Документы"">" + "\r\n" +
-                @"                    <toggleButton id=""FormulaWeaveDocs"" label=""Обмен с Docs""" + "\r\n" +
+                @"                  <group id=""FormulaWeaveExchange"" label=""Обмен"">" + "\r\n" +
+                @"                    <checkBox id=""FormulaWeaveAuto"" label=""Обмен формулами"" getPressed=""AutoEnabled"" onAction=""ToggleAuto""" + "\r\n" +
+                @"                      screentip=""Автоматическая вставка одной формулы по Ctrl+V"" />" + "\r\n" +
+                @"                    <toggleButton id=""FormulaWeaveDocs"" label=""Ctrl+C для Google Документов""" + "\r\n" +
                 @"                      getPressed=""DocsEnabled"" onAction=""ToggleDocs"" imageMso=""Copy""" + "\r\n" +
-                @"                      screentip=""Копировать одну формулу между Word и Google Документами""" + "\r\n" +
+                @"                      screentip=""Копировать формулу как LaTeX для Google Документов""" + "\r\n" +
                 @"                      getSupertip=""DocsDiagnostics"" />" + "\r\n" +
                 @"                    <labelControl id=""FormulaWeaveDocsState"" getLabel=""DocsResult"" />" + "\r\n" +
                 @"                  </group>" + "\r\n" +

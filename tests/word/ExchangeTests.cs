@@ -25,6 +25,7 @@ namespace FormulaWeave.Tests
             internal string Payload = Input, Value;
             internal int Reads, Writes, Versions, Attempts, Probes;
             internal bool Blocked, IgnoredWrite, Unconfirmed;
+            internal DocsReadResult Kind = DocsReadResult.Payload;
             internal MemoryClipboard() { Sequence = 15; }
             public bool HasBrowserData() { Probes++; return Payload != null; }
             public DocsReadResult Read(uint expected, Func<bool> current, out string payload)
@@ -35,7 +36,7 @@ namespace FormulaWeave.Tests
                 if (Blocked || Payload == null) return DocsReadResult.Pass;
                 Reads++;
                 payload = Payload;
-                return DocsReadResult.Payload;
+                return Kind;
             }
             public DocsWrite Write(uint sequence, DocsCopy copy, Action verifyTarget, Func<bool> current, out uint cleared)
             {
@@ -113,8 +114,73 @@ namespace FormulaWeave.Tests
                 flow.App.UndoRecord.Starts == 0, "stale command had effects");
         }
 
+        private static void AutomaticExchange()
+        {
+            Func<string, byte[]> asHtml = fragment => {
+                const string pattern = "Version:1.0\r\nStartFragment:{0:D10}\r\nEndFragment:{1:D10}\r\n";
+                const string before = "<html><body><!--StartFragment-->";
+                int start = Encoding.UTF8.GetByteCount(String.Format(pattern, 0, 0) + before);
+                int end = start + Encoding.UTF8.GetByteCount(fragment);
+                return Encoding.UTF8.GetBytes(String.Format(pattern, start, end) + before + fragment +
+                    "<!--EndFragment--></body></html>\0");
+            };
+            string markup = "<math display=\"inline\"><mi>α</mi></math>";
+            string data;
+            Check(DocsClipboard.ParseFormula(asHtml(markup), () => Encoding.Unicode.GetBytes("α\0"), out data)
+                == DocsReadResult.Formula && data.Contains("α") && !data.Contains("body"),
+                "only the UTF-8 fragment and Unicode text are passed");
+            string payload = data;
+            foreach (string mixed in new[] { "prefix " + markup, markup + "tail", markup + markup, "<img>", "plain" })
+                Check(DocsClipboard.ParseFormula(asHtml(mixed), () => { throw new Exception(); }, out data)
+                    == DocsReadResult.Pass, "mixed or ordinary HTML remains native");
+            Check(DocsClipboard.ParseFormula(asHtml(markup), () => null, out data) == DocsReadResult.Refused,
+                "missing Unicode representation");
+            var native = new ExchangeCase(true);
+            Check(!native.Exchange.Begin(false, true, () => true) && native.Clipboard.Reads == 0 &&
+                native.Clipboard.Writes == 0 && !native.Exchange.Waiting, "Word keeps the native formats");
+            Check(native.Exchange.Begin(true, true, () => true) && native.Clipboard.Reads == 0 &&
+                native.App.ActiveDocument.Writes == 0, "rapid paste blocks the previous copy");
+            native.Clipboard.Sequence++;
+            native.Clipboard.Payload = null;
+            Check(!native.Exchange.Begin(true, true, () => true), "native Word paste after clipboard update");
+            var ordinary = new ExchangeCase(false);
+            ordinary.App.ActiveDocument.Range(0, 4).Select();
+            Check(!ordinary.Exchange.Begin(false, true, () => true) && !ordinary.Exchange.GuardingCopy &&
+                !ordinary.Exchange.Begin(true, true, () => true) && ordinary.Clipboard.Reads == 0,
+                "ordinary selection stays native");
+            foreach (string mode in new[] { "accept", "focus", "clipboard", "cancel", "refused" })
+            {
+                var test = new ExchangeCase(false);
+                bool foreground = true;
+                test.Clipboard.Payload = payload;
+                test.Clipboard.Kind = mode == "refused" ? DocsReadResult.Refused : DocsReadResult.Formula;
+                Check(test.Exchange.Begin(true, true, () => foreground), "consume exactly one formula");
+                if (mode == "refused")
+                {
+                    Check(!test.Exchange.Waiting && test.App.ActiveDocument.Writes == 0, "refusal never writes");
+                    continue;
+                }
+                Check((string)test.Request["formula"] == payload && test.Request.Count == 4, "paired formats only");
+                string response = test.Response(Fraction("r"));
+                if (mode == "focus") foreground = false;
+                if (mode == "clipboard") test.Clipboard.Sequence++;
+                if (mode == "cancel") test.Exchange.CancelCommand();
+                test.Exchange.Receive(response);
+                test.Exchange.Receive(response);
+                Check(test.App.ActiveDocument.Writes == (mode == "accept" ? 1 : 0) &&
+                    test.App.ActiveDocument.Undos == 0 && test.Clipboard.Writes == 0,
+                    "no stale or repeated write " + mode);
+            }
+            var ctrl = System.Windows.Forms.Keys.ControlKey;
+            var v = System.Windows.Forms.Keys.V;
+            Check(WordShortcut.Matches(true, k => k == ctrl || k == v) &&
+                !WordShortcut.Matches(true, k => k == ctrl || k == v || k == System.Windows.Forms.Keys.ShiftKey) &&
+                !WordShortcut.Matches(false, k => k == ctrl || k == v), "only plain Ctrl+C or Ctrl+V");
+        }
+
         private static void DocsActions()
         {
+            AutomaticExchange();
             ArgumentChecks();
             CheckReads();
             CheckScriptChanges();
