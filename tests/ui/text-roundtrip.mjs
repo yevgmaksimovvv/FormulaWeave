@@ -13,7 +13,7 @@ export async function textRoundtrip(browser,browserPage) {
   const displayed=()=>id('editor').evaluate(field=>field.getValue('math-ml'));
   async function checkCopy(expected) {
     const n=(await writes()).length;
-    await click('copy');
+    await click('copyAs');
     const results=await writes();
     assert.equal(results.length,n+1,expected+' · '+await id('warning').innerText());
     assert.deepEqual(parseFormula(results.at(-1),'mathml').tree,latex(expected),expected);
@@ -122,7 +122,7 @@ export async function textRoundtrip(browser,browserPage) {
     await press('Control+Enter','End');
     await type('+z');
     const n=(await writes()).length;
-    await click('copy');
+    await click('copyAs');
     assert.ok(await id('dialog').isVisible(),input);
     assert.equal((await writes()).length,n);
     await press('Escape');

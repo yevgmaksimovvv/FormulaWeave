@@ -105,7 +105,7 @@ export async function reorder(browser,browserPage) {
       for(const format of ['latex','omml']) {
         await setTarget(format);
         const n=(await writes()).length;
-        await click('copy');
+        await click('copyAs');
         const out=(await writes())[n];
         assert.deepEqual(tree(out,format),tree(text));
         copies.push([out,text]);

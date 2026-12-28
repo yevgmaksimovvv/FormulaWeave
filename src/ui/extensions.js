@@ -103,7 +103,9 @@ function createNotifications(navigation,workspace) {
         slot={x:Math.max(0,(viewport.width-natural)/2),y:above?top:bottom,width:natural,height:edgeHeight};
       }
     }
-    frame.style.left=slot.x+'px';
+    // Keep the entire close button in view during the frame between a
+    // narrower viewport and the scheduled recalculation of free space.
+    frame.style.left='clamp(8px,'+slot.x+'px,calc(100% - '+(slot.width+8)+'px))';
     frame.style.top=slot.y+'px';
     frame.style.width=slot.width+'px';
     status.style.maxHeight=slot.height+'px';

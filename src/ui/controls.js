@@ -3,12 +3,12 @@ const $=id=>document.getElementById(id);
 
 export function attachControls({field:port,source,workspace,assist,focus,focusTabs,command,notify,getPanel,updateOverflow}) {
   const field=port.element;
-  for(const name of ['undo','redo','clear','copy']) {
+  for(const name of ['undo','redo','clear','copy','copyAs']) {
     $(name).addEventListener('pointerdown',event=>{
       if(event.pointerType==='mouse') event.preventDefault();
     });
   }
-  for(const name of ['undo','redo','clear','copy','restore']) $(name).onclick=()=>command(name);
+  for(const name of ['undo','redo','clear','copy','copyAs','restore']) $(name).onclick=()=>command(name);
   document.querySelector('.stage').addEventListener('click',event=>{
     if(event.target!==field) focus();
   });

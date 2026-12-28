@@ -161,7 +161,8 @@ export async function appearanceChecks(ui) {
   await click(blue);
   await checkAppearance(ui, 'bold-italic', 'α+Γ+z12');
   await find('#target').selectOption('omml');
-  await press('Alt+1','Home','Shift+ArrowRight','Control+c');
+  await press('Alt+1','Home','Shift+ArrowRight');
+  await click('#copyAs');
   // The verifier can prove the run's OMML properties. Check the actual
   // payload, then ensure the less reliable Word clipboard path still warns.
   const writes = await page.evaluate(() => navigator.clipboard.writes);
@@ -173,7 +174,8 @@ export async function appearanceChecks(ui) {
   assert.equal((part.match(/<m:t>/g) ?? []).length, 1);
   assert.equal(parseFormula(part, 'omml').tree.body.value, 'α');
   await find('#target').selectOption('word');
-  await press('Alt+1','Home','Shift+ArrowRight','Control+c');
+  await press('Alt+1','Home','Shift+ArrowRight');
+  await click('#copyAs');
   await find('#dialog[open]').waitFor();
   assert.match(await find('#dialogBody').innerText(), /Word может заменить жирное начертание/);
   const inline = await find('#dialog textarea').inputValue();

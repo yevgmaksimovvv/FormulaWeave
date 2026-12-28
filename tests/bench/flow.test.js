@@ -29,7 +29,7 @@ function trace(route='FormulaWeave',round=1,first=100) {
   mark('edited',first+10,3);
   if (plain) {
     for (const control of ['menu-toggle','menu-copy','menu-mathml']) click('MATH-FIELD',control);
-  } else click('copy','copy');
+  } else click('copyAs','copyAs');
   const xml = '<mfrac><msqrt><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow></msqrt>' +
     '<mrow><mi>y</mi><mo>-</mo><mn>3</mn></mrow></mfrac>';
   writes.push(plain ? xml : '<math xmlns="http://www.w3.org/1998/Math/MathML">'+xml+'</math>');

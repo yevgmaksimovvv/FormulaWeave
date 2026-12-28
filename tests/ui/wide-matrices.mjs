@@ -41,7 +41,7 @@ export async function wideMatrices(browser,browserPage) {
   }
   async function checkCopy(text,confirm=false) {
     const count=(await writes()).length;
-    await click('copy');
+    await click('copyAs');
     assert.equal(await id('dialog').isVisible(),confirm);
     if(confirm) await button('Скопировать');
     const data=await writes();
@@ -376,7 +376,7 @@ async function matrixEdits(browser,browserPage) {
   await page.locator('.fw-insert').first().click();
   assert.deepEqual(tree(await source()),expected);
   await setTarget('mathml');
-  await click('copy');
+  await click('copyAs');
   // More than one empty cell can require scrolling the warning list.
   const confirm=page.getByRole('button',{name:'Скопировать',exact:true});
   if (await confirm.isDisabled()) {

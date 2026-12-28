@@ -72,7 +72,7 @@ export function createEditor(mountField=mountMathField) {
   const emptyPrompt=empty.cloneNode(true);
   let description='', hintState='';
   populateOptions(format,{auto:'Авто',...formats});
-  populateOptions($('target'),targets);
+  populateOptions($('target'),{...targets,original:'Исходник'});
 
   function focus() {
     if(field.disabled) return source.focus();
@@ -202,7 +202,7 @@ export function createEditor(mountField=mountMathField) {
     }
     let copyError='';
     if(ready) {
-      try {output=transfer.forCopy(false);}
+      try {output=transfer.forCopy(false,true);}
       catch(failure) {copyError=failure.message;}
     }
     const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,field.warning);
@@ -217,7 +217,8 @@ export function createEditor(mountField=mountMathField) {
       : error || copyError || unique(warnings,reason,hints).join('\n');
     lossMessage=showLossReview(losses,!session.composing && !!draft.source);
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
-    toggle($('copy'),'disabled',session.composing || !ready || !!copyError);
+    toggle($('copy'),'disabled',session.composing || !ready);
+    toggle($('copyAs'),'disabled',session.composing || !ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);
     toggle($('redo'),'disabled',!session.canRedo);
     toggle($('clear'),'disabled',!session.can('clear'));
@@ -316,7 +317,7 @@ export function createEditor(mountField=mountMathField) {
   }
   function command(name) {
     if(session.composing) return false;
-    if(name==='copy') return transfer.copy();
+    if(name==='copy' || name==='copyAs') return transfer.copy(undefined,name==='copyAs');
     if(name==='matrix') return showMatrix({session,binding,dialogs,update,focus,field});
     if(name==='reorder') return showReorder({session,binding,dialogs,update,focus});
     binding.flush();
@@ -329,7 +330,10 @@ export function createEditor(mountField=mountMathField) {
   const assist=attachLatexAssist(source,format,commitSource,shell.notify);
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>{
     const error=$('warning');
-    if(lossMessage) return lossMessage+' '+description;
+    if(lossMessage) {
+      const risks=Array.from($('lossItems').children, row=>row.textContent);
+      return unique(risks, !error.hidden && error.textContent, description).join(' ');
+    }
     if (!error.hidden && error.getAttribute('role')==='alert' && !description.includes(error.textContent)) {
       return error.textContent+' '+description;
     }

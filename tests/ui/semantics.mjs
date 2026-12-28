@@ -11,7 +11,7 @@ export async function semantics(browser,browserPage,width,height) {
   await setTarget('mathml');
   async function copyTree() {
     const before=(await writes()).length;
-    await press('Control+c');
+    await click('copyAs');
     const after=await writes();
     assert.equal(after.length,before+1,await id('warning').innerText());
     return read(after.at(-1));
@@ -136,7 +136,7 @@ export async function semantics(browser,browserPage,width,height) {
   assert.deepEqual(await copyTree(),read(original));
   await press('Home','Shift+ArrowRight','Shift+ArrowRight');
   const before=await writes();
-  await press('Control+c');
+  await click('copyAs');
   assert.deepEqual(await writes(),before);
   assert.match(await id('dialogBody').innerText(),/структур/);
   assert.deepEqual(read(await page.locator('#dialog textarea').inputValue()),expected('AB'));
@@ -144,7 +144,7 @@ export async function semantics(browser,browserPage,width,height) {
   await press('Escape','Alt+1','End');
   await page.keyboard.type('+1');
   assert.match(await id('warning').innerText(),/структур/);
-  await press('Control+c');
+  await click('copyAs');
   assert.deepEqual(await writes(),before);
   assert.match(await id('dialogBody').innerText(),/структур/);
   await button('Скопировать');
@@ -189,7 +189,7 @@ export async function semantics(browser,browserPage,width,height) {
     return !f.errors.length && top('p')<top('∑') && top('∑')<top('4') && top('4')<top('h');
   });
   await shot('stacked-limit');
-  await click('copy');
+  await click('copyAs');
   assert.deepEqual(parseFormula((await writes()).at(-1),'omml').tree,expected(stacked));
   await replaceGlyph('h','z');
   const corrected=expected(stacked.replace('ne h','ne z'));
@@ -275,7 +275,7 @@ export async function semantics(browser,browserPage,width,height) {
   const repaired=expected(removable.replace('w','g'));
   assert.deepEqual(expected(await source()),repaired);
   await speech(/Строк 2.*Строка 2[.] g/);
-  await click('copy');
+  await click('copyAs');
   if(await id('dialog').isVisible()) await button('Скопировать');
   const sent=await writes();
   assert.equal(sent.length,beforeDeletionCopy.length+1);
