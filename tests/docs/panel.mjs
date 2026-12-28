@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { DOCS_MIME } from '../../src/clipboard/index.js';
+import { fraction } from '../clipboard/samples.js';
 import { panel } from '../../integrations/docs/build.mjs';
 
 const files = panel();
@@ -22,13 +24,22 @@ assert.deepEqual(JSON.parse(files['appsscript.json']).oauthScopes, [
 function host() {
   const calls = window.calls = [];
   window.mode = 'ok';
+  window.transfers = [];
+  window.locationKey = 'A'.repeat(43);
+  window.kind = 'cursor';
   window.google = { script: {
     host: {
       editor: { focus() { parent.document.querySelector('textarea').focus(); } },
       close() { window.closedPanel = true; },
     },
     run: { withFailureHandler(fail) {
-      return { withSuccessHandler(accept) { return { checkContext(request) {
+      return { withSuccessHandler(accept) { return { checkTransfer(request) {
+        window.transfers.push(request);
+        const reply={...request,ok:true,position:window.locationKey,kind:window.kind};
+        if(window.mode==='deny') return fail(Error('synthetic-private-exception'));
+        if(window.mode==='hold') {window.delayed=()=>accept(reply);return;}
+        setTimeout(()=>accept(reply),10);
+      }, checkContext(request) {
         calls.push(request);
         const reply = { ...request, ok:true };
         if (window.mode === 'deny') return fail(Error('synthetic-private-exception'));
@@ -219,14 +230,92 @@ try {
     assert.equal(await source.inputValue(),sample);
   }
   console.log('Visible source across isolated profiles OK: padded matrix, sum, refused edits and manual changes');
-  await click('close');
-  assert.ok(await frame.evaluate(()=>window.closedPanel));
   assert.equal(await text.inputValue(), 'Абзац для проверки');
   const calls = await frame.evaluate(()=>window.calls);
   assert.ok(calls.length>=6);
   for (const [i,call] of calls.entries()) assert.deepEqual(call, {
     version:1, id:i+1, windowId:'00000000-0000-4000-8000-000000000001', documentId:'doc-tab', target:'paragraph',
   });
+  await frame.locator('#native summary').click();
+  await source.fill('x/7');
+  const locate=async()=>{
+    await click('locate');
+    await frame.waitForFunction(()=>!document.getElementById('prepare').disabled);
+  };
+  const prepare=async()=>{
+    await click('prepare');
+    await frame.waitForFunction(()=>!document.getElementById('locate').disabled);
+  };
+  const selected=()=>el('outgoing').evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd));
+  await locate();
+  await prepare();
+  assert.equal(await selected(),'\\(\\frac{x}{7}\\)');
+  const copied=await selected();
+  // Only the simulated user's paste can change this receiver.
+  const buffer=['Лево ','Уравнение',' и ','Уравнение',' право'];
+  const original=[...buffer];
+  function gesture(index,text) {buffer.splice(index,1,text);}
+  const line=await page.evaluate(text=>{
+    const prose=document.createElement('textarea');
+    prose.value='До  после';
+    prose.setRangeText(text,3,3,'end');
+    return prose.value;
+  },copied);
+  assert.equal(line,'До '+copied+' после');
+  assert.equal(await text.inputValue(),'Абзац для проверки');
+
+  await frame.evaluate(()=>window.kind='equation');
+  await locate();
+  await frame.evaluate(()=>window.locationKey='B'.repeat(43));
+  await prepare();
+  assert.equal(await el('outgoing').inputValue(),'');
+  assert.match(await el('nativeStatus').innerText(),/заново/);
+  assert.deepEqual(buffer,original);
+  await locate();
+  await prepare();
+  gesture(3,await selected());
+  assert.deepEqual(buffer,['Лево ','Уравнение',' и ',copied,' право']);
+  gesture(3,original[3]);
+  assert.deepEqual(buffer,original);
+  await locate();
+  await source.fill('x/8');
+  assert.ok(await el('prepare').isDisabled());
+  await mode('hold');
+  await click('locate');
+  await source.fill('x/9');
+  await frame.evaluate(()=>window.delayed());
+  assert.ok(await el('prepare').isDisabled());
+  await mode('deny');
+  await click('locate');
+  assert.equal(await el('outgoing').inputValue(),'');
+  assert.equal(await source.inputValue(),'x/9');
+  await mode('ok');
+  const paste=async(type,data)=>el('pasteEquation').evaluate((target,[type,data])=>{
+    const clipboardData=new DataTransfer();
+    clipboardData.setData(type,data);
+    return target.dispatchEvent(new ClipboardEvent('paste',{cancelable:true,bubbles:true,clipboardData}));
+  },[type,data]);
+  for(const [type,data] of [['text/plain','same text'],[DOCS_MIME,'bad'],['text/html','<img>']]) {
+    assert.equal(await paste(type,data),false);
+    assert.ok(await el('acceptEquation').isDisabled());
+    assert.equal(await source.inputValue(),'x/9');
+  }
+  assert.equal(await paste(DOCS_MIME,fraction),false);
+  assert.equal(await el('equationReview').inputValue(),'\\(\\frac{m}{4}\\)');
+  await click('keepDraft');
+  assert.equal(await source.inputValue(),'x/9');
+  await paste(DOCS_MIME,fraction);
+  await click('acceptEquation');
+  assert.equal(await source.inputValue(),'\\(\\frac{m}{4}\\)');
+  assert.equal(await el('preview').locator('mfrac').count(),1);
+  assert.equal(await text.inputValue(),'Абзац для проверки');
+  const transfers=await frame.evaluate(()=>window.transfers);
+  assert.equal(transfers.length,9);
+  for(const call of transfers) assert.deepEqual(Object.keys(call).sort(),
+    ['documentId','id','position','target','version','windowId']);
+  await click('close');
+  assert.ok(await frame.evaluate(()=>window.closedPanel));
+  console.log('Synthetic Docs transfer OK: cursor, second equation, denied or changed position, explicit paste and readback');
   assert.deepEqual(errors,[]);
   assert.deepEqual(requests,[]);
   console.log('Offline Docs sidebar model OK: 300 px, fraction twice, focus, selection, stale response, permission denial, no document edits');

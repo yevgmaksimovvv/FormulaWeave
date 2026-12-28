@@ -1,6 +1,8 @@
 import { createSession } from '../../src/session/index.js';
 import { exportDraft } from '../../src/session/projection.js';
 import { serializeFormula } from '../../src/core/index.js';
+import * as core from '../../src/core/index.js';
+import { prepareFormulaCopy, readClipboardData } from '../../src/clipboard/index.js';
 
 const byId = id => document.getElementById(id);
 const editor = byId('editor');
@@ -26,7 +28,28 @@ const transferStatus = byId('transferStatus');
 const prefix = 'FormulaWeave (исходник для правки) ⟦';
 let reviewed = null;
 
+const locate = byId('locate');
+const prepare = byId('prepare');
+const outgoing = byId('outgoing');
+const nativeStatus = byId('nativeStatus');
+const equationReview = byId('equationReview');
+const acceptEquation = byId('acceptEquation');
+let snapshot = null;
+let candidate = null;
+let checking = null;
+let deadline;
+
+function resetNative(message = '') {
+  clearTimeout(deadline);
+  checking = snapshot = candidate = null;
+  prepare.disabled = acceptEquation.disabled = true;
+  locate.disabled = false;
+  outgoing.value = equationReview.value = '';
+  nativeStatus.textContent = message;
+}
+
 function resetReview(message = '') {
+  resetNative();
   reviewed = null;
   apply.disabled = true;
   extracted.value = '';
@@ -240,3 +263,107 @@ window.addEventListener('pagehide', fold);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) fold();
 });
+
+function verifyPlace(previous) {
+  if (!available() || checking !== null) return;
+  const value = source.value;
+  const { draft } = session.current;
+  resetReview();
+  if (!value.trim() || !draft.ready || draft.source !== value ||
+      value.includes(prefix) || (previous && previous.value !== value)) {
+    resetNative('Завершите ввод и проверьте место ещё раз.');
+    return;
+  }
+  let copy;
+  try {
+    copy = prepareFormulaCopy(draft.tree, 'docs', core);
+  } catch {
+    resetNative('Не удалось подготовить запись. Сохраните исходник отдельно.');
+    return;
+  }
+  const id = ++sequence;
+  checking = id;
+  locate.disabled = true;
+  nativeStatus.textContent = 'Проверяем место в документе…';
+  function fail() {
+    if (checking === id) resetNative('Не удалось сверить место. Проверьте доступ, заново выберите место в исходном абзаце и повторите проверку.');
+  }
+  function accept(reply) {
+    if (checking !== id) return;
+    if (!available() || source.value !== value || reply?.ok !== true ||
+        reply.version !== 1 || reply.id !== id || reply.windowId !== windowId ||
+        reply.documentId !== documentId || reply.target !== target ||
+        !['cursor', 'equation'].includes(reply.kind) ||
+        typeof reply.position !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(reply.position) ||
+        (previous && (previous.position !== reply.position || previous.kind !== reply.kind))) {
+      fail();
+      return;
+    }
+    resetNative();
+    const place = reply.kind === 'cursor' ? 'Курсор в строке.' : 'Выделена одна формула. Сохраните оригинал перед заменой.';
+    const notices = [...new Set([...draft.warnings, ...copy.warnings, copy.advisory || copy.hint])].filter(Boolean);
+    if (!previous) {
+      snapshot = { value, position:reply.position, kind:reply.kind };
+      prepare.disabled = false;
+      nativeStatus.textContent = [place, ...notices, 'Сверьте предупреждения и повторно проверьте место.'].join(' ');
+      return;
+    }
+    outgoing.value = copy.text;
+    nativeStatus.textContent = [place, ...notices, 'Запись выделена. Копирование и вставка выполняются вручную. Google может оставить запись текстом.'].join(' ');
+    outgoing.focus();
+    outgoing.select();
+  }
+  deadline = setTimeout(fail, 15000);
+  try {
+    google.script.run.withFailureHandler(fail).withSuccessHandler(accept)
+      .checkTransfer({ version:1, id, windowId, documentId, target, position:previous?.position ?? null });
+  } catch { fail(); }
+}
+
+locate.onclick = () => verifyPlace(null);
+prepare.onclick = () => {
+  if (snapshot) verifyPlace(snapshot);
+};
+
+byId('pasteEquation').onpaste = event => {
+  if (event.defaultPrevented) return;
+  event.preventDefault();
+  if (!available()) return;
+  resetReview();
+  try {
+    const formula = readClipboardData(event.clipboardData, core);
+    if (!formula) throw Error();
+    const value = '\\(' + formula.source + '\\)';
+    if (value.length > source.maxLength) throw Error();
+    const check = createSession();
+    check.edit(value, false, 'auto');
+    const { draft } = check.current;
+    if (!draft.ready || draft.source !== value) throw Error();
+    candidate = { value, previous:source.value };
+    equationReview.value = value;
+    acceptEquation.disabled = false;
+    nativeStatus.textContent = ['Сверьте запись с оригиналом. При восстановлении могут измениться структура и оформление.',
+      formula.advisory, ...formula.warnings, ...draft.warnings].filter(Boolean).join(' ');
+  } catch {
+    resetNative('Не удалось прочитать одну целую формулу. Воспользуйтесь сохранённым исходником. Черновик не изменился.');
+  }
+};
+
+acceptEquation.onclick = () => {
+  if (!available() || !candidate) return;
+  if (candidate.value !== equationReview.value || candidate.previous !== source.value) {
+    resetNative('Запись изменилась. Вставьте формулу повторно.');
+    return;
+  }
+  source.value = candidate.value;
+  render();
+  source.focus();
+  nativeStatus.textContent = 'Черновик заменён. Документ не изменился.';
+};
+
+byId('keepDraft').onclick = () => {
+  if (available()) resetNative('Черновик не изменился.');
+};
+byId('native').ontoggle = event => {
+  if (!event.currentTarget.open) resetNative();
+};
