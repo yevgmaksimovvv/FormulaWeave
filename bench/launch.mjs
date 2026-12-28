@@ -26,7 +26,7 @@ function observe() {
   const input=()=>document.querySelector('#editor');
   const focused=()=>document.activeElement===input() &&
     !!input()?.shadowRoot?.activeElement?.matches('[part~="keyboard-sink"]');
-  const font=()=>[...document.fonts].find(f=>f.family.replace(/["']/g,'')==='KaTeX_Math'&&f.style==='italic');
+  const font=()=>[...document.fonts].find(f=>f.family.replace(/["']/g,'')==='KaTeX_Math'&&f.style==='italic'&&['normal','400'].includes(f.weight));
   function focus() {
     if(focused()) m.ready??=performance.now();
   }
@@ -102,7 +102,7 @@ async function pairMember(browser,build,profile,round) {
       } catch {
         console.log('Missing signal',attempt,await page.evaluate(()=>({
           ...window.timing,source:document.querySelector('#source').value,
-          fonts:[...document.fonts].filter(f=>/Math/.test(f.family)).map(f=>[f.family,f.style,f.status]),
+          fonts:[...document.fonts].filter(f=>/Math/.test(f.family)).map(f=>[f.family,f.style,f.weight,f.status]),
           library:document.querySelector('.fw-info p').textContent,
         })));
         throw Error('A timing signal or input was lost');
@@ -121,7 +121,7 @@ async function pairMember(browser,build,profile,round) {
       attempt.loaded=data.fontAtKey==='loaded';
       attempt.ms={focus:data.ready,key:data.key,queue:data.queue,visible:data.visible,
         afterKey:data.visible-data.key,library:data.library,fontStart:data.fontStart};
-      assert.ok(Object.values(attempt.ms).every(Number.isFinite));
+      assert.ok(Object.values(attempt.ms).every(Number.isFinite), JSON.stringify(attempt));
     }
   } finally { await ctx.close(); }
 }

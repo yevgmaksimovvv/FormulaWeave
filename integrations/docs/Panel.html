@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>FormulaWeave</title>
+<style>
+  body { margin: 12px; color: #17283d; background: white; font: 14px/1.45 system-ui, sans-serif }
+  h1 { font-size: 18px; margin: 0 0 8px }
+  p { margin: 8px 0 }
+  button, textarea { font: inherit; border: 1px solid #63758a; border-radius: 6px; padding: 7px }
+  button { color: #193c66; background: #f3f7fc; margin: 3px 0; cursor: pointer }
+  #resume { color: white; background: #164b88 }
+  textarea, pre { display: block; width: 100%; box-sizing: border-box; font: 16px/1.5 monospace }
+  textarea { margin: 5px 0; resize: vertical }
+  pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em }
+  :focus-visible { outline: 3px solid #955100; outline-offset: 2px }
+  #preview { background: #f3f7fc; border-radius: 8px; overflow-x: auto; font-size: 24px; padding: 8px }
+  #preview:empty { display: none }
+  #warning { color: #823600; overflow-wrap: anywhere }
+  details { margin-top: 12px }
+  summary { cursor: pointer }
+</style>
+</head>
+<body data-window="<?= windowId ?>" data-document="<?= documentId ?>" data-target="<?= target ?>">
+<main>
+<h1>Черновик формулы</h1>
+<p>Документ не изменится. При закрытии панели черновик исчезнет.</p>
+<button type="button" id="resume" aria-expanded="false" aria-controls="editor">Открыть редактор</button>
+<button type="button" id="back">В текст</button>
+<p id="status" role="status">Для начала оставьте курсор в исходном абзаце.</p>
+<section id="editor" aria-label="Редактор формулы" hidden>
+  <label for="source">Быстрый ввод</label>
+  <textarea id="source" rows="3" maxlength="4096" autocomplete="off" autocapitalize="off"
+    spellcheck="false" aria-describedby="hint warning"></textarea>
+  <button type="button" id="fraction">Дробь</button>
+  <p id="hint">Наберите x/y или нажмите «Дробь» и замените a и b. Выделенный текст станет числителем.</p>
+  <div id="preview" tabindex="0" role="region" aria-label="Предпросмотр"></div>
+  <p id="warning" role="status"></p>
+  <strong id="output-label">Результат LaTeX</strong>
+  <pre id="result" aria-labelledby="output-label"></pre>
+</section>
+<button type="button" id="close">Закрыть без сохранения</button>
+<details>
+  <summary>Зачем нужны разрешения</summary>
+  <p>Доступ к интерфейсу Google Документов нужен для показа панели. Доступ к текущему документу позволяет проверить файл, вкладку и абзац с курсором. Это разрешение шире самой проверки.</p>
+  <p>Текст документа в панель не передаётся. Формула обрабатывается в этой панели и не отправляется скрипту.</p>
+</details>
+</main>
+<?!= client ?>
+</body>
+</html>
