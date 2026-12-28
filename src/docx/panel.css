@@ -316,3 +316,19 @@
   #docx .dw-removed {text-decoration:underline dotted}
   #docx .dw-field :focus-visible {outline:3px solid Highlight}
 }
+
+.dw-nav {display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:0 var(--wt-pad,var(--pad)) 12px}
+.dw-nav,.dw-chapter,.dw-access,#dw-skips,#wt-scope {font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.dw-nav button,#dw-skips button {min-height:34px;font-size:13px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.dw-nav button:enabled,#dw-skips button {color:var(--accent-strong);background:var(--tint)}
+.dw-current {padding-inline:4px}
+:is(.dw-row,.wt-row)[aria-current=true] {box-shadow:inset 3px 0 var(--accent);background:var(--tint)}
+#dw-skips {padding:10px var(--pad);border-bottom:1px solid var(--line)}
+#dw-skips summary {cursor:pointer}
+#dw-skips ul {padding-inline-start:18px}
+#dw-skips li {margin-top:6px}
+#wt-scope {padding:0 var(--wt-pad) 10px}
+#wt-search:not(.wt-browse) #wt-scope,#wt-work:has(#wt-search:not(.wt-browse)) #wt-skips[data-fields-only] {display:none}
+@media(forced-colors:active) {
+  :is(.dw-row,.wt-row)[aria-current=true] {border-inline-start:3px solid Highlight}
+}

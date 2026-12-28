@@ -1,3 +1,4 @@
+import { createNavigator } from '../ui/formula-navigator.js';
 import { el, options } from '../docx/panel-view.js';
 import { groupMatches } from '../docx/results.js';
 import { editCount, formulaCount } from '../docx/vocabulary.js';
@@ -12,6 +13,10 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
   let preview, revision = 0, timer, pending = false;
   const visible = () => groups.slice(page * pageSize, (page + 1) * pageSize);
 
+  const navigator = createNavigator($, step => {
+    page += step;
+    draw(step);
+  }, true);
   const bar = $('page');
   const pageText = el('span');
   bar.append(pageText);
@@ -52,7 +57,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     $('apply').disabled = false;
   }
 
-  function draw() {
+  function draw(step) {
     if (!scan) return;
     const active = document.activeElement;
     const focus = active?.dataset.choice;
@@ -85,6 +90,8 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     if (preview) displayPreview();
     if (focus) Array.from(list.querySelectorAll('[data-choice]')).find(box => box.dataset.choice === focus)?.focus({ preventScroll: true });
     paginate();
+    if (batch) navigator.clear();
+    else navigator.draw(bucket.map(group => group[0].item), scan.sections, page * pageSize, groups.length, step);
   }
 
   // Local filters and checkboxes remain editable while Word verifies the
@@ -202,6 +209,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
   function clear(clearFilters) {
     changed();
     scan = null;
+    navigator.clear();
     selected.clear();
     groups = hits = [];
     $('rows').replaceChildren();
@@ -222,11 +230,11 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
   }
   return {
     clear,
-    load(data, section) {
+    load(data) {
       scan = data;
       options($('sectionId'), 'Все разделы', Object.fromEntries(scan.sections.map(s =>
         [s.id, s.title + ' · с абзаца ' + s.paragraph])));
-      if (section && scan.sections.some(s => s.id === section)) $('sectionId').value = section;
+      // Section IDs are paragraph offsets. Never replay one against a new scan.
       filter();
     },
   };

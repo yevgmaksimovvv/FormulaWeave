@@ -1,3 +1,4 @@
+import { checkCopy } from './navigator.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
@@ -981,6 +982,7 @@ try {
   await selection();
   await switchFile();
   await failures();
+  await checkCopy(start, idle);
   await filters();
   await longFormula();
   await single();

@@ -21,13 +21,13 @@ export function setupFilters({ panel, $, fields }, changed, replacement) {
     if (mode !== 'text' && fields.kind.value !== 'formula') fields.kind.value = 'formula';
   }
 
-  function reset(example = false) {
+  function reset(example = false, kind = 'formula') {
     fold(false);
     filters.reset();
     for (const key of Object.keys(values)) delete values[key];
-    fields.kind.value = 'formula';
-    setMode('symbol');
-    $('advanced').open = false;
+    fields.kind.value = kind;
+    setMode(kind === 'formula' ? 'symbol' : 'text');
+    $('advanced').open = kind !== 'formula';
     if (example) {
       fields.find.value = 'T';
       fields.replace.value = 'τ';

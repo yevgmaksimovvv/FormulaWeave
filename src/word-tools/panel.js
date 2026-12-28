@@ -4,7 +4,8 @@ import { title } from '../docx/results.js';
 import { wordWebView } from '../word/client.js';
 import { createWordTools } from './index.js';
 import { createToolsTransport } from './transport.js';
-import { makeView, showSkips } from './view.js';
+import { showSkips } from '../ui/formula-navigator.js';
+import { makeView } from './view.js';
 import { setupSearch } from './search.js';
 import { setupNumbers } from './numbers.js';
 
@@ -19,7 +20,7 @@ export function installWordTools(editor, word) {
   const { panel, $, message } = view;
   const active = () => !closed && !panel.hidden && editor.getPanel() === panel.id && !document.hidden;
   let closed = false, shown = false, busy = '', checking = false, revision = 0, mode = 'search';
-  let scan = null, section = '', file = '', uncertain = false;
+  let scan = null, file = '', uncertain = false;
   const transport = createToolsTransport({ webview, active, onInvalidate: () => { if (shown) invalidate(false); } });
   const tools = createWordTools(transport.request, docx);
   const handlers = { go, commit, preparing, fail };
@@ -41,7 +42,7 @@ export function installWordTools(editor, word) {
     scan = null;
     search.clear(resetFilters);
     numbers.clear();
-    if (resetFilters) file = section = '';
+    if (resetFilters) file = '';
     for (const id of ['name', 'stats', 'outcome', 'failure', 'advice']) $(id).replaceChildren();
     $('skips').querySelector('ul').replaceChildren();
     $('skips').querySelector('summary').replaceChildren();
@@ -97,7 +98,6 @@ export function installWordTools(editor, word) {
   async function refresh(explicit) {
     if (!active() || busy || checking) return;
     const round = ++revision;
-    if (scan) section = $('sectionId').value;
     if (explicit) word.invalidate();
     uncertain = false;
     busy = 'read';
@@ -111,8 +111,11 @@ export function installWordTools(editor, word) {
       scan = data;
       $('name').textContent = scan.name;
       $('stats').textContent = 'Основной текст · ' + formulaCount(scan.items.length);
-      showSkips($('skips'), scan);
-      search.load(data, section);
+      const missing = scan.items.filter(item => !item.omml);
+      $('skips').toggleAttribute('data-fields-only', !missing.length && !scan.pictures && !scan.embedded);
+      showSkips($('skips'), { field: scan.fields, picture: scan.pictures, ole: scan.embedded },
+        { missing, sections: scan.sections });
+      search.load(data);
       numbers.load(data);
       $('state').hidden = true;
       $('work').hidden = false;
@@ -127,7 +130,6 @@ export function installWordTools(editor, word) {
   async function commit(run, summary, move = false) {
     if (!scan || busy || checking || !active()) return;
     const round = ++revision;
-    section = $('sectionId').value;
     busy = move ? 'goto' : 'write';
     word.invalidate();
     const writing = run();

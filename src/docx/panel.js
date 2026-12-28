@@ -1,3 +1,4 @@
+import { createNavigator, showSkips } from '../ui/formula-navigator.js';
 import { createProcessor } from './processor.js';
 import { demoDocx, limits, pageSize } from './index.js';
 import { createDialog, linkEditor } from './editor-link.js';
@@ -13,6 +14,10 @@ export function attachDocx(editor, opened) {
   const view = createPanel(editor);
   const { panel, $, fields } = view;
   const ask = createDialog($);
+  const navigator = createNavigator($, step => {
+    page += step;
+    render({ move: true, step });
+  });
   const selected = new Set();
   let service, doc, results, plan = null, total = 0, page = 0;
   let operation = 0, saved = -1, requested = -1, batch = false;
@@ -42,7 +47,8 @@ export function attachDocx(editor, opened) {
     $('document').setAttribute('aria-busy', String(busy));
     panel.setAttribute('aria-busy', String(busy || !!opening));
     $('filters').inert = !!lock;
-    $('rows').inert = $('page').inert = busy;
+    $('nav').inert = $('rows').inert = $('page').inert = busy;
+    $('skips').inert = busy || selected.size > 0;
     $('single').disabled = $('open').disabled = $('example').disabled = !!lock;
     $('undo').disabled = busy || !doc?.canUndo;
     $('redo').disabled = busy || !doc?.canRedo;
@@ -92,6 +98,8 @@ export function attachDocx(editor, opened) {
     $('start').hidden = false;
     $('document').hidden = $('open').hidden = $('save').hidden = $('history').hidden = true;
     $('rows').replaceChildren();
+    navigator.clear();
+    $('skips').querySelector('ul').replaceChildren();
     controls();
     showError(error);
   }
@@ -146,6 +154,12 @@ export function attachDocx(editor, opened) {
       $('stats').replaceChildren(stats.join(' · '), el('span', 'dw-processor', $('stats').title), copy);
       describeCopy();
       message('reason', [doc.readOnly, ...doc.warnings].filter(Boolean).join(' '));
+      showSkips($('skips'), doc.counts, {
+        browse(kind) {
+          filters.reset(false, kind);
+          fields.kind.focus();
+        },
+      });
       filters.load(doc.sections, example);
       if (!example) opened?.(name);
       requestAnimationFrame(() => {
@@ -258,7 +272,7 @@ export function attachDocx(editor, opened) {
 
   // A new filter or replacement can arrive before an old reply. Only the
   // latest view may publish a plan, warnings or a page of results.
-  async function render({ move, all } = {}) {
+  async function render({ move, all, step } = {}) {
     update?.controller.abort();
     const job = update = {
       controller: new AbortController(),
@@ -301,7 +315,7 @@ export function attachDocx(editor, opened) {
       }
       const visible = await request('page', { searchId, page, planId: prepared?.planId });
       if (update !== job) return;
-      draw(visible, prepared);
+      draw(visible, prepared, step);
       plan = prepared;
       return true;
     } catch (error) {
@@ -316,7 +330,7 @@ export function attachDocx(editor, opened) {
     }
   }
 
-  function draw(visible, prepared) {
+  function draw(visible, prepared, step) {
     const { available = 0, groupCount = 0, applied: committed } = results ?? {};
     message('hint', [prepared && 'Формул для замены в копии — ' + prepared.affectedFormulas + '.',
       hint(results ?? {})].filter(Boolean).join(' '));
@@ -338,6 +352,8 @@ export function attachDocx(editor, opened) {
     $('rows').replaceChildren(...visible.groups.map(group => resultRow(group, changes.get(group[0].objectId), opts)));
     $('columns').hidden = !groupCount;
     paginate(groupCount);
+    if (batch || committed) navigator.clear();
+    else navigator.draw(visible.groups.map(group => group[0]), doc.sections, page * pageSize, groupCount, step);
     const foot = $('foot');
     foot.replaceChildren();
     if (!groupCount) {
