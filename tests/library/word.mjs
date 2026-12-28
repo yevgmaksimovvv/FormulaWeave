@@ -32,7 +32,7 @@ async function copyAfterWarning(ui, target, risk) {
   const writes = () => page.evaluate(() => navigator.clipboard.writes);
   const before = await writes();
   await find('#target').selectOption(target);
-  await press('Alt+1', 'Control+c');
+  await click('#copyAs');
   await find('#dialog[open]').waitFor();
   assert.match(await find('#dialogBody').innerText(), risk);
   assert.deepEqual(await writes(), before);

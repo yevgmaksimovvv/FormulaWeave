@@ -77,7 +77,7 @@ async function formula(page,row) {
   await keyboard.press('Control+y');
   assert.equal(await source(),expected(3));
   row.steps.push('undo-redo');
-  await page.locator('#copy').click();
+  await page.locator('#copyAs').click();
   const writes = await page.evaluate(() => window.capture.writes);
   assert.equal(writes.length,1);
   assert.deepEqual(checkCopy(writes[0]),{standalone:true,correct:true});
@@ -143,7 +143,7 @@ async function run(id,route,width) {
     await page.locator('math-field').waitFor();
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.locator('#source').inputValue(),'');
-    assert.ok(await page.locator('#copy').isDisabled());
+    assert.ok(await page.locator('#copyAs').isDisabled());
     await fits(page);
     row.steps.push('ready');
     return page;

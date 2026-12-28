@@ -35,7 +35,7 @@ await freshProfile(profile => run(profile, async ui => {
   const {find,click,page} = ui;
   await ui.set('sqrt(x+1)/(y-2)');
   await find('#target').selectOption('docs');
-  await click('#copy');
+  await click('#copyAs');
   const writes = await page.evaluate(()=>navigator.clipboard.writes);
   assert.deepEqual(writes,['\\(\\frac{\\sqrt{x+1}}{y-2}\\)']);
   await click('#clear');

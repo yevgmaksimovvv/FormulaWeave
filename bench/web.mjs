@@ -53,7 +53,7 @@ async function checkpoint(page,step) {
   return page.evaluate(async step => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const field = document.querySelector('math-field');
-    const copy = document.querySelector('#copy');
+    const copy = document.querySelector('#copyAs');
     const {events,marks} = window.trial;
     marks[step] = {ms:performance.now(),latex:field.value,count:events.length,writeCount:window.trial.writes.length,
       target:document.querySelector('#target')?.value ?? null,
@@ -116,7 +116,7 @@ async function run(browser,route,round) {
         await page.getByRole('menuitem',{name:/^(Copy|Копировать)$/u}).click();
         await page.getByRole('menuitem',{name:/MathML/u}).click();
       } else {
-        await page.locator('#copy').click();
+        await page.locator('#copyAs').click();
       }
       await page.waitForFunction(() => window.trial.writes.length > 0);
       trace = await checkpoint(page,step);

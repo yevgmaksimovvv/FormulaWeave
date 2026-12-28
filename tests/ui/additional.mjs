@@ -47,7 +47,7 @@ export async function extensions(browser,browserPage) {
   assert.equal((await state()).context,'selection-1');
   assert.equal(await source(),latex);
   await setTarget('docs');
-  await click('copy');
+  await click('copyAs');
   assert.deepEqual(await writes(),['\\('+latex+'\\)']);
   assert.match(await id('notification').innerText(),/Проверьте вставку/);
   await click('clear');
@@ -59,7 +59,7 @@ export async function extensions(browser,browserPage) {
   assert.deepEqual((await state()).tree,tree);
   assert.match(await id('warning').innerText(),/начертание/);
   await setTarget('omml');
-  await click('copy');
+  await click('copyAs');
   assert.ok(await id('dialog').isVisible());
   assert.equal(await page.locator('#dialog textarea').inputValue(),imported.source);
   await press('Escape');
@@ -133,7 +133,7 @@ export async function palette(browser,browserPage) {
       }
       assert.ok(await id('copy').isEnabled(),name+' '+await id('warning').innerText());
       const n=(await writes()).length;
-      await click('copy');
+      await click('copyAs');
       if(await id('dialog').isVisible()) await page.locator('#dialog .primary').click();
       const results=await writes();
       assert.equal(results.length,n+1,name);
