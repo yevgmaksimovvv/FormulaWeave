@@ -726,6 +726,69 @@ async function sourceProtection() {
   await done('Скрытый стиль и исходная структура защищены, точечная правка доступна');
 }
 
+async function styleCopy() {
+  const { page, dw, name, click, upload, download, snapshot, done } = await start();
+  const vector = '<m:r><m:rPr><m:sty m:val="bi"/></m:rPr>' +
+    '<w:rPr><w:color w:val="654321"/></w:rPr><m:t>v</m:t></m:r>';
+  const cell = content => '<w:tc>' + p(formula(content)) + '</w:tc>';
+  const input = sample(basic + '<w:tbl><w:tr>' + cell(vector) + cell(run('x')) +
+    '</w:tr><w:tr><w:trPr><w:del/></w:trPr>' + cell(run('z')) + '</w:tr></w:tbl>');
+  await upload(input);
+  await dw('document').waitFor();
+  await idle(page);
+  await dw('filters').locator('[data-mode=style]').click();
+  await idle(page);
+  await name('place').selectOption('table');
+  await idle(page);
+  const checks = page.locator('.dw-row .dw-check input');
+  assert.equal(await checks.count(), 3);
+  assert.equal(await checks.last().isDisabled(), true);
+  assert.match(await page.locator('.dw-row').last().locator('.dw-restriction').innerText(), /\S/);
+  const described = await checks.last().evaluate(input =>
+    document.getElementById(input.getAttribute('aria-describedby'))?.textContent);
+  assert.ok(described && described.trim());
+  const color = dw('color');
+  assert.equal(await color.inputValue(), '#2855a5');
+  await color.fill('#123456');
+  await idle(page);
+  await click('remember');
+  const stored = await page.evaluate(() => localStorage.getItem('formulaweave.docx.color'));
+  assert.match(stored, /123456/);
+  assert.match(await dw('sample').innerText(), /123456/);
+  await click('all');
+  assert.equal(await page.locator('.dw-check input:checked').count(), 2);
+  await color.fill('#654321');
+  await idle(page);
+  assert.equal(await dw('apply').isDisabled(), true);
+  assert.equal(await page.locator('.dw-check input:checked').count(), 0);
+  assert.equal(await page.locator('.dw-check input:enabled').count(), 1);
+  await click('restore');
+  assert.equal(await color.inputValue(), '#123456');
+  assert.equal(await page.locator('.dw-check input:enabled').count(), 2);
+  await page.emulateMedia({ forcedColors:'active' });
+  await checks.first().focus();
+  await page.keyboard.press('Space');
+  await idle(page);
+  assert.equal(await dw('all').evaluate(el => el.indeterminate), true);
+  assert.equal(await dw('save').isDisabled(), true);
+  const preview = await page.locator('.dw-row').first().locator('.dw-math .dw-color').allInnerTexts();
+  assert.match(preview.join(' '), /654321/);
+  assert.match(preview.join(' '), /123456/);
+  await snapshot('style-partial');
+  await page.emulateMedia({ forcedColors:'none' });
+  await click('apply');
+  assert.match(await dw('copy').innerText(), /изменено формул — 1$/);
+  const { bytes } = await download();
+  const expected = unzipSync(input);
+  expected[main] = strToU8(xmlText(input).replace('654321', '123456'));
+  assert.deepEqual(unzipSync(bytes), expected);
+  const reopened = openDocx(bytes);
+  assert.match(reopened.search({ symbol: 'v' })[0].omml, /123456/);
+  await click('undo');
+  assert.deepEqual(unzipSync((await download()).bytes), unzipSync(input));
+  await done('Образец цвета, часть формул таблицы, защищённая строка, копия и отмена');
+}
+
 async function protectedAreas() {
   const { page, dw, click, name, upload, download, done } = await start(1120, 740);
   const eq = formula(fraction(run('b'), run('T')));
@@ -974,6 +1037,7 @@ try {
   await notificationLayout();
   await sourceProtection();
   await protectedAreas();
+  await styleCopy();
   await unconfirmedDownload();
   await activeDraft();
   await batch();

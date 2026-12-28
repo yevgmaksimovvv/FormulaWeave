@@ -1,5 +1,6 @@
 import { check, limits } from './archive.js';
 import { inventory } from './inventory.js';
+import { stylePatch, verifyStyle } from './style.js';
 import { replacementContent } from './math.js';
 import { preview } from './review.js';
 import { resolve, verifySymbol } from './search.js';
@@ -60,7 +61,11 @@ function collect(index, edits, core, owner, revision) {
   const patches = [];
   const replacements = new Map();
   let volume = 0;
-  for (const { target, text, scope = 'symbol', omml } of edits) {
+  const styling = edits.some(edit => edit.scope === 'style');
+  const styled = new Set();
+  for (const { target, text, scope = 'symbol', omml, color } of edits) {
+    check(!styling || scope === 'style', 'Примените оформление отдельной группой.');
+    check(scope === 'style' || color === undefined, 'Цвет доступен только в режиме оформления.');
     const positions = resolve(target, owner, revision);
     const { objectId, part } = target;
     const record = index.records.get(objectId);
@@ -68,7 +73,19 @@ function collect(index, edits, core, owner, revision) {
     const ns = record.node.namespaceURI;
     let range;
     let to;
-    if (scope === 'symbol') {
+    let appearance;
+    if (scope === 'style') {
+      check(text === undefined && omml === undefined && target.kind === 'formula' &&
+        positions.whole && !styled.has(objectId) && !target.style?.reason &&
+        typeof color === 'string' && target.style?.after === color.toUpperCase(),
+      'Выберите каждую формулу целиком и только один раз.');
+      styled.add(objectId);
+      const result = stylePatch(record, color);
+      check(!result.reason, result.reason);
+      range = result;
+      to = result.to;
+      appearance = { before: result.before, after: result.after };
+    } else if (scope === 'symbol') {
       check(omml === undefined && target.canReplace, 'Для замены символа выберите точное совпадение.');
       verifySymbol(text);
       check(target.matched !== text, 'Новое обозначение совпадает со старым.');
@@ -89,7 +106,7 @@ function collect(index, edits, core, owner, revision) {
     check(from && from !== to, 'Заменяемый фрагмент не изменился.');
     volume += from.length + to.length;
     check(volume <= maxEditBytes, 'Группа правок слишком велика. Разделите её на несколько шагов.');
-    patches.push({ objectId, part, start, end, from, to, scope, targetId: target.id });
+    patches.push({ objectId, part, start, end, from, to, scope, targetId: target.id, appearance });
   }
   return { patches, volume };
 }
@@ -155,11 +172,18 @@ export function prepare(model, index, edits, core, owner, revision) {
   const budget = { units: 0 };
   for (const [id, updates] of group(patches, 'objectId')) {
     const { item, math } = index.records.get(id);
-    const before = preview(item, core, budget);
-    const after = preview(candidate.index.records.get(id).item, core, budget);
+    const next = candidate.index.records.get(id);
+    let before = preview(item, core, budget);
+    let after = preview(next.item, core, budget);
+    const appearance = updates[0].appearance;
+    if (appearance) {
+      verifyStyle(index.records.get(id), next, appearance.after);
+      before = Object.freeze({ ...before, color: appearance.before });
+      after = Object.freeze({ ...after, color: appearance.after });
+    }
     check(budget.units <= maxPreviewUnits, 'Предпросмотр слишком велик. Разделите замену на несколько групп.');
     for (const message of [...before.warnings, ...after.warnings]) warnings.add(message);
-    if (math.formatWarning && updates.some(patch => patch.scope !== 'symbol'))
+    if (math.formatWarning && updates.some(patch => patch.scope === 'formula' || patch.scope === 'fragment'))
       warnings.add('При структурной замене оформление выбранного участка задаёт редактор.');
     changes.push(Object.freeze({
       objectId: id, item, context: item.context, before, after,
