@@ -18,7 +18,78 @@ let pending = null;
 let timer;
 let closed = false;
 
+const portable = byId('portable');
+const incoming = byId('incoming');
+const extracted = byId('extracted');
+const apply = byId('apply');
+const transferStatus = byId('transferStatus');
+const prefix = 'FormulaWeave (исходник для правки) ⟦';
+let reviewed = null;
+
+function resetReview(message = '') {
+  reviewed = null;
+  apply.disabled = true;
+  extracted.value = '';
+  transferStatus.textContent = message;
+}
+
+function available() {
+  return !closed && !editor.hidden && !document.hidden && pending === null;
+}
+
+incoming.oninput = () => resetReview();
+
+byId('inspect').onclick = () => {
+  if (!available()) return;
+  resetReview();
+  const record = incoming.value;
+  if (!record.startsWith(prefix) || !record.endsWith('⟧') ||
+      record.includes(prefix, prefix.length)) {
+    transferStatus.textContent = 'Вставьте одну полную запись с пометкой FormulaWeave и скобками ⟦ ⟧.';
+    return;
+  }
+  const value = record.slice(prefix.length, -1);
+  extracted.value = value;
+  if (value.length > source.maxLength) {
+    transferStatus.textContent = 'Исходник длиннее 4096 знаков. Черновик сохранён в панели.';
+    return;
+  }
+  try {
+    const check = createSession();
+    check.edit(value, false, 'auto');
+    const { draft } = check.current;
+    if (!value.trim() || !draft.ready || draft.source !== value) {
+      transferStatus.textContent = draft.error || 'Проверьте исходник и повторите извлечение.';
+      return;
+    }
+    transferStatus.textContent = ['Связи с формулой нет. Запись могли изменить вручную. Сверьте её с формулой до замены черновика.', ...draft.warnings].join(' ');
+    reviewed = { record, value, previous:source.value };
+    apply.disabled = false;
+  } catch {
+    transferStatus.textContent = 'Не удалось прочитать исходник. Черновик не изменился.';
+  }
+};
+
+byId('apply').onclick = () => {
+  if (!available() || !reviewed) return;
+  if (reviewed.record !== incoming.value || reviewed.value !== extracted.value ||
+      reviewed.previous !== source.value) {
+    resetReview('Текст изменился. Извлеките исходник ещё раз.');
+    return;
+  }
+  source.value = reviewed.value;
+  render();
+  source.focus();
+  transferStatus.textContent = 'Черновик заменён. Документ не изменился.';
+};
+
+byId('cancel').onclick = () => {
+  if (available()) resetReview('Черновик не изменился.');
+};
+
 function render() {
+  resetReview();
+  portable.value = '';
   result.textContent = '';
   preview.replaceChildren();
   warning.textContent = '';
@@ -33,12 +104,17 @@ function render() {
       warning.textContent = [draft.error || 'Завершите ввод формулы.', ...draft.warnings].join(' ');
       return;
     }
+    if (!source.value.includes(prefix)) portable.value = prefix + source.value + '⟧';
     const output = exportDraft(draft, 'latex');
     result.textContent = output.text;
     const math = serializeFormula(draft.tree, 'mathml');
     const node = new DOMParser().parseFromString(math.text, 'application/xml').documentElement;
     if (node.localName === 'math' && node.namespaceURI === 'http://www.w3.org/1998/Math/MathML') {
       preview.append(document.importNode(node, true));
+    }
+    if (!portable.value) {
+      warning.textContent = 'В исходнике уже есть пометка FormulaWeave. Проверьте вложенную запись.';
+      return;
     }
     warning.textContent = [...new Set([...output.warnings, ...math.warnings])].join(' ');
   } catch {
@@ -47,10 +123,13 @@ function render() {
 }
 
 source.oninput = event => {
-  if (!editor.hidden && !event.isComposing) render();
+  if (editor.hidden) return;
+  resetReview();
+  portable.value = '';
+  if (!event.isComposing) render();
 };
 source.oncompositionend = () => {
-  if (!editor.hidden && source.value !== session.current.draft.source) render();
+  if (!editor.hidden && (!portable.value || source.value !== session.current.draft.source)) render();
 };
 
 byId('fraction').onclick = () => {
@@ -92,6 +171,7 @@ function fold() {
   if (!editor.hidden) {
     session.select([source.selectionStart, source.selectionEnd, source.selectionDirection]);
   }
+  resetReview();
   editor.hidden = true;
   resume.setAttribute('aria-expanded', 'false');
   resume.textContent = 'Вернуться к формуле';
@@ -127,7 +207,7 @@ resume.onclick = () => {
     resume.textContent = 'Свернуть';
     status.textContent = 'Черновик открыт. Кнопка «В текст» вернёт фокус документу.';
     const selection = session.current.selection;
-    if (source.value !== session.current.draft.source) render();
+    if (source.value !== session.current.draft.source || (!portable.value && source.value)) render();
     source.focus();
     if (selection) source.setSelectionRange(...selection);
   }
