@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {parseFormula} from '../../src/core/index.js';
+import {freshProfile, run} from '../library/driver.mjs';
+import {installHost} from '../library/word.mjs';
+
+const evidence = process.env.FORMULAWEAVE_EVIDENCE;
+const viewport = {width:320,height:740};
+const formula = n => '\\frac{\\sqrt{x+3}}{' + n + '}';
+const results = [];
+
+async function flow({page,find,press,source,message}, report) {
+  const word = report.mode === 'word-model';
+  const cdp = await page.context().newCDPSession(page);
+  const focus = () => page.evaluate(() => document.activeElement.id || document.activeElement.tagName);
+  const button = async name => {
+    const current = page.getByRole('button',{name,exact:true}).and(find(':focus'));
+    assert.equal(await current.count(),1,name + ' · ' + await focus());
+    assert.ok(await current.evaluate(el => parseFloat(getComputedStyle(el).outlineWidth)>0),name);
+    report.buttons.push(name);
+  };
+  const writes = () => page.evaluate(word => word ?
+    window.chrome.webview.calls.filter(c=>c.action!=='selection') : navigator.clipboard.writes,word);
+  async function check(n) {
+    assert.equal(await source(),formula(n));
+    const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+    const description = nodes.find(a=>a.role?.value==='textbox' && a.name?.value==='Формула')?.description?.value;
+    report.descriptions.push(description);
+    assert.match(description,/Числитель.*Под корнем.*икс плюс 3.*Конец корня.*Конец числителя.*Знаменатель/);
+    assert.ok(description.includes('Знаменатель. '+n+'. Конец знаменателя. Конец дроби.'));
+  }
+
+  assert.equal(await focus(),'editor');
+  assert.equal(await source(),'');
+  assert.ok(await page.evaluate(()=>innerWidth===320 && matchMedia('(forced-colors:active)').matches));
+  await press('Alt+2','Shift+Tab','Shift+Tab','Shift+Tab','Shift+Tab');
+  await button('Увеличить');
+  await press('Enter','Enter','Enter','Enter');
+  assert.equal(await focus(),'zoomReset');
+  await press('Alt+3','Tab');
+  await button('Дробь');
+  await press('Enter','Alt+3','Tab','ArrowRight');
+  await button('Корень');
+  await press('Enter');
+  await page.keyboard.type('x+3');
+  await press('Tab','4','Backspace');
+  assert.equal(await focus(),'editor');
+  const alert = find('#warning[role=alert]');
+  await alert.filter({hasText:/знаменател/i}).waitFor();
+  await page.waitForFunction(()=>{
+    const r=document.querySelector('#warning').getBoundingClientRect();
+    return r.top>=0 && r.bottom<=innerHeight+1 && r.left>=0 && r.right<=innerWidth+1;
+  });
+  report.alert = await alert.innerText();
+  assert.ok(await find(word?'#word-insert':'#copy').isDisabled());
+  if(evidence) await page.screenshot({path:join(evidence,report.mode+'-alert.png')});
+  await press('Alt+4');
+  await button('Закрыть');
+  await press('Escape');
+  assert.equal(await focus(),'editor');
+  await press('4');
+  assert.ok(await find('#warning').isHidden());
+  await check(4);
+  report.zoom = await find('#editor').evaluate(el=>{
+    const css=getComputedStyle(el);
+    return parseFloat(css.fontSize)/parseFloat(css.getPropertyValue('--size'));
+  });
+  assert.equal(report.zoom,2);
+  await press('Shift+ArrowLeft','7');
+  for(const [i,n] of [7,4].entries()) {
+    if(i) await press('Alt+1','Control+z');
+    await check(n);
+    assert.equal((await writes()).length,i);
+    await press('ArrowRight','Alt+3','Shift+Tab');
+    assert.equal(await focus(),'target');
+    await press('Shift+Tab');
+    await button('Копировать');
+    if(word) {
+      await press('Shift+Tab');
+      await button('Применить в Word');
+      if(i) {
+        await press('Enter');
+        await message(/открыт отдельно.*Подтвердить замену/);
+        await button('Подтвердить замену');
+        assert.equal((await writes()).length,1);
+      }
+    }
+    await press('Enter');
+    await message(word ? i ? /Замена в Word выполнена/ : /Уравнение вставлено/ : /Формула скопирована/);
+    report.after.push(await focus());
+    const sent = await writes();
+    assert.equal(sent.length,i+1);
+    if(word) assert.equal(sent[i].action,i?'replace':'insert');
+    assert.deepEqual(parseFormula(word?sent[i].omml:sent[i],word?'omml':'mathml').tree,
+      parseFormula(formula(n),'latex').tree);
+  }
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  assert.ok(report.after.every(id=>[word?'word-insert':'copy','editor'].includes(id)),JSON.stringify(report.after));
+}
+
+try {
+  for(const virtual of [false,true]) {
+    const report={mode:virtual?'word-model':'portable',buttons:[],descriptions:[],after:[]};
+    results.push(report);
+    await freshProfile(profile=>run(profile,ui=>flow(ui,report),
+      {virtual,init:virtual?installHost:undefined,viewport,forcedColors:'active'}));
+  }
+} finally {
+  const json=JSON.stringify(results,null,2);
+  console.log(json);
+  if(evidence) await writeFile(join(evidence,'a11y-flow.json'),json+'\n');
+}

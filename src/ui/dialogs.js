@@ -12,7 +12,13 @@ export function setupDialogs(load,description,settings,reorder,matrix) {
   function open(title,html) {
     reviewObserver?.disconnect();
     $('dialogTitle').textContent=title;
+    dialog.removeAttribute('aria-describedby');
     body.innerHTML=html;
+    const structure=body.querySelector('#structureDescription');
+    if(structure) {
+      structure.textContent=description();
+      dialog.setAttribute('aria-describedby',structure.id);
+    }
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop=0;
   }
@@ -96,8 +102,7 @@ export function setupDialogs(load,description,settings,reorder,matrix) {
       </details>
     </div>`);
   $('structure').onclick=()=>{
-    open('Структура формулы','<p class="readable"></p>');
-    body.firstElementChild.textContent=description();
+    open('Структура формулы','<p id="structureDescription" class="readable"></p>');
     if(matrix?.available()) {
       const button=document.createElement('button');
       button.id='openMatrix';
