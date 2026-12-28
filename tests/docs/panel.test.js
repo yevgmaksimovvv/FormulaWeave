@@ -228,6 +228,18 @@ test('Отказ DocumentApp для одного автора и смена ег
     const second = open({ files, file: 'original', selected });
     const saved = first.transfer(null);
     const own = second.transfer(null);
+    // Read access may remain available after the external editor revokes
+    // write access. Revalidation never grants permission to mutate.
+    const hostEdit = value => {
+      if (first.state.viewer) throw Error('Read only');
+      files.get(first.state.file)[1] = value;
+    };
+    first.state.viewer = true;
+    const verified = first.transfer(saved.position);
+    assert.equal(verified.ok, true);
+    assert.equal('canWrite' in verified, false);
+    assert.throws(()=>hostEdit('q'), /Read only/);
+    assert.deepEqual(files.get('original'), {1:'z',3:'z'});
     const reads = first.state.reads;
     first.state.appDenied = true;
     assert.throws(() => first.check(), /Проверьте доступ/);
