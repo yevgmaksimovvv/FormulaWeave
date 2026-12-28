@@ -1,3 +1,4 @@
+import { showMatrix } from './matrix.js';
 import { showReorder } from './reorder.js';
 import { mountMathField } from './mathlive-field.js';
 import { connectField } from '../session/field.js';
@@ -266,6 +267,7 @@ export function createEditor(mountField=mountMathField) {
   function command(name) {
     if(session.composing) return false;
     if(name==='copy') return transfer.copy();
+    if(name==='matrix') return showMatrix({session,binding,dialogs,update,focus,field});
     if(name==='reorder') return showReorder({session,binding,dialogs,update,focus});
     binding.flush();
     if(!session.run(name)) return false;
@@ -275,7 +277,7 @@ export function createEditor(mountField=mountMathField) {
   }
   const undo=()=>command('undo'), redo=()=>command('redo');
   const assist=attachLatexAssist(source,format,commitSource,shell.notify);
-  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description,assist.settings,()=>command('reorder'));
+  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description,assist.settings,()=>command('reorder'),{available:()=>session.current.draft.matrices?.length,open:()=>command('matrix')});
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,
     checkpoint:binding.checkpoint,load:(item,auto,view)=>{session.load(item,view,auto,view);update();focus();},

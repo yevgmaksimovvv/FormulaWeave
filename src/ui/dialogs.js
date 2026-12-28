@@ -6,7 +6,7 @@ const examples=[
   ['Площадь круга','S=\\pi r^2','<mi>S</mi><mo>=</mo><mi>π</mi><msup><mi>r</mi><mn>2</mn></msup>'],
   ['Интеграл','\\int_0^1 x^2\\,dx=\\frac13','<msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup><msup><mi>x</mi><mn>2</mn></msup><mi>d</mi><mi>x</mi><mo>=</mo><mfrac><mn>1</mn><mn>3</mn></mfrac>']
 ];
-export function setupDialogs(load,description,settings,reorder) {
+export function setupDialogs(load,description,settings,reorder,matrix) {
   const dialog=$('dialog'), body=$('dialogBody');
   let reviewObserver;
   function open(title,html) {
@@ -98,6 +98,13 @@ export function setupDialogs(load,description,settings,reorder) {
   $('structure').onclick=()=>{
     open('Структура формулы','<p class="readable"></p>');
     body.firstElementChild.textContent=description();
+    if(matrix?.available()) {
+      const button=document.createElement('button');
+      button.id='openMatrix';
+      button.textContent='Строки и столбцы матрицы';
+      button.onclick=matrix.open;
+      body.prepend(button);
+    }
     const action=document.createElement('button');
     action.id='openReorder';
     action.textContent='Перенести или обернуть · Alt + 8';
