@@ -41,8 +41,9 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     const partial=allowSelection && field.selectionKind()==='fragment';
     if(explicit && selector.value==='original') {
       if(partial) throw Error('Для точной копии выделите нужный текст в исходнике и нажмите Ctrl + C.');
-      if(!draft.source) throw Error('У формулы нет текстового исходника.');
-      return {text:draft.source,target:'original',label:'Исходник',warnings:[],details:[]};
+      const source=draft.appearance?.base.source ?? draft.source;
+      if(!source) throw Error('У формулы нет текстового исходника.');
+      return {text:source,target:'original',label:'Исходник',warnings:[],details:[]};
     }
     const item=partial ? decorate(field.readSelection(
       unique(draft.provenance??[],draft.previewWarnings)

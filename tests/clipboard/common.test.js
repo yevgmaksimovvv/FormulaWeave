@@ -83,3 +83,27 @@ test('Событие сохраняет чужие данные и допуск�
   assert.equal(fillCopyEvent(event('text/html'),plan),'plain');
   assert.throws(()=>fillCopyEvent(event('text/plain'),plan),/denied/);
 });
+
+test('Модель получателя выбирает одно из представлений общей записи',async()=>{
+  let copied;
+  const result=await writeCommon(plan,{write:([entry])=>{copied=entry.values;}},Item);
+  assert.equal(result,'both');
+  const text=await copied['text/plain'].text();
+  const math=await copied['text/html'].text();
+  assert.equal('до '+text+' после','до \\(\\frac{a}{2}\\) после');
+  // Simulate compatible importers. Neither host's clipboard preference is assumed.
+  const fromMarkup=core.parseFormula(math,'mathml').tree;
+  const omml=core.serializeFormula(fromMarkup,'omml');
+  assert.deepEqual(core.parseFormula(omml.text,'omml').tree,draft.tree);
+  assert.match(text,/^\\\(.+\\\)$/);
+  assert.deepEqual(core.parseFormula(text.slice(2,-2),'latex').tree,draft.tree);
+  assert.ok(plan.routes.every(route=>route.outcome.receiver===null));
+});
+
+test('Пустой список от обработчика не отменяет местную проверку структуры',()=>{
+  const atom=makeDraft('<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>AB</mi></math>','mathml');
+  const result=prepareCommon(atom,(_,target)=>target==='docs'?
+    {target,text:'\\(AB\\)',warnings:[]}:null);
+  assert.equal(result.routes[0].target,'latex');
+  assert.match(result.warnings.join(' '),/структур/i);
+});

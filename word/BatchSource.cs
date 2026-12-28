@@ -19,7 +19,13 @@ namespace FormulaWeave.Word
         internal readonly List<BatchEntry> Items = new List<BatchEntry>();
         internal readonly List<string> Marks = new List<string>();
         internal string Stamp, Expected, Styles;
-        internal int FieldCount, Candidates, Pictures, Embedded, ParagraphCount;
+        internal int FieldCount, Pictures, Embedded, ParagraphCount;
+        internal readonly Dictionary<string, int> Sequences = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        internal int CountSequence(string name)
+        {
+            int value;
+            return Sequences.TryGetValue(name, out value) ? value : 0;
+        }
         internal bool HasHiddenRows;
         internal string FieldRisk = "", NumberRisk = "";
 
@@ -89,7 +95,7 @@ namespace FormulaWeave.Word
             return el == null ? null : (string)el.Attribute(W + "val");
         }
 
-        private static bool Heading(XElement p, Dictionary<string, XElement> styles)
+        private static int Heading(XElement p, Dictionary<string, XElement> styles)
         {
             var props = p.Element(W + "pPr");
             string id = null;
@@ -97,14 +103,14 @@ namespace FormulaWeave.Word
             {
                 int level;
                 if (Int32.TryParse(Value(props.Element(W + "outlineLvl")), out level))
-                    return level >= 0 && level <= 8;
+                    return level >= 0 && level <= 8 ? level + 1 : 0;
                 if (i == 0) id = Value(props.Element(W + "pStyle"));
                 XElement style;
                 if (id == null || !styles.TryGetValue(id, out style)) break;
                 id = Value(style.Element(W + "basedOn"));
                 props = style.Element(W + "pPr") ?? new XElement(W + "pPr");
             }
-            return false;
+            return 0;
         }
 
         private static bool Concealed(XElement element)
@@ -171,7 +177,8 @@ namespace FormulaWeave.Word
             if (Regex.IsMatch(code, @"^\s*(?:DDE(?:AUTO)?|INCLUDETEXT|INCLUDEPICTURE|LINK|DATABASE)\b",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 FieldRisk = "В документе есть поля обращения к внешним данным. Запись недоступна.";
-            if (NumberBook.Reserved(code)) Candidates++;
+            string sequence = NumberBook.SequenceName(code);
+            if (sequence != null) Sequences[sequence] = CountSequence(sequence) + 1;
         }
 
         private HashSet<XElement> InspectFields(XElement body)
@@ -180,7 +187,7 @@ namespace FormulaWeave.Word
             var stack = new Stack<StringBuilder>();
             foreach (var node in body.Descendants().Where(InStory))
             {
-                if (node.Name == W + "p" && stack.Count != 0) unsafeItems.Add(node);
+                if (stack.Count != 0 && (node.Name == W + "p" || node.Name == W + "t")) unsafeItems.Add(node);
                 if (node.Name == W + "bookmarkStart")
                 {
                     string name = (string)node.Attribute(W + "name");
@@ -258,13 +265,34 @@ namespace FormulaWeave.Word
             bool hiddenDefault = styles != null && (styles.Elements(W + "docDefaults").Any(Concealed) ||
                 styles.Elements(W + "style").Where(s =>
                     new[] { "1", "true", "on" }.Contains((string)s.Attribute(W + "default"))).Any(Concealed));
-            int volume = 0, sectionStart = 1;
+            int volume = 0, sectionStart = 1, total1 = 0, total2 = 0, chapter1 = 0, chapter2 = 0;
             ParagraphCount = paragraphs.Count;
             for (int i = 0; i < paragraphs.Count; i++)
             {
                 var p = paragraphs[i];
                 var table = p.Ancestors(W + "tbl").FirstOrDefault();
-                bool heading = table == null && SafeAncestor(p) && Heading(p, byId);
+                int level = table == null ? Heading(p, byId) : 0;
+                bool heading = level != 0 && SafeAncestor(p);
+                // Count heading occurrences, never the displayed title. A higher
+                // level closes the previous subsection even before the next H2.
+                if (level == 1 || level == 2)
+                {
+                    bool visible = heading && !hiddenDefault && !underField.Contains(p) && !MaskedStyle(p, byId) &&
+                        !Concealed(p) && p.Elements(W + "r").Elements(W + "t").Any(t =>
+                            !underField.Contains(t) && !String.IsNullOrWhiteSpace(t.Value));
+                    bool known = visible && !p.Descendants().Any(n => n.Name == W + "fldSimple" || n.Name == W + "fldChar");
+                    if (level == 1)
+                    {
+                        if (visible) total1++;
+                        chapter1 = known ? total1 : 0;
+                        chapter2 = 0;
+                    }
+                    else
+                    {
+                        if (visible) total2++;
+                        chapter2 = known ? total2 : 0;
+                    }
+                }
                 if (heading || boundaryKey != null)
                 {
                     sectionStart = i + 1;
@@ -280,7 +308,7 @@ namespace FormulaWeave.Word
                     BatchRules.Require(Items.Count < MaxEquations, BatchRules.TooLarge);
                     var entry = new BatchEntry {
                         Ordinal = Items.Count + 1, Paragraph = i + 1, Section = title, SectionId = "s" + sectionStart,
-                        SectionKey = sectionKey, SectionStart = sectionStart,
+                        SectionKey = sectionKey, SectionStart = sectionStart, Chapter1 = chapter1, Chapter2 = chapter2,
                         Display = raw.Parent.Name == M + "oMathPara"
                     };
                     Items.Add(entry);
@@ -326,6 +354,7 @@ namespace FormulaWeave.Word
                 int paragraph = old.Paragraph + (addedAfter > 0 && old.Paragraph > addedAfter ? 1 : 0);
                 int start = old.SectionStart + (addedAfter > 0 && old.SectionStart > addedAfter ? 1 : 0);
                 if (item.Paragraph != paragraph || item.SectionStart != start || item.SectionKey != old.SectionKey ||
+                    item.Chapter1 != old.Chapter1 || item.Chapter2 != old.Chapter2 ||
                     item.Table != old.Table || item.Row != old.Row || item.Column != old.Column ||
                     item.Omml != old.Omml || item.Display != old.Display) return false;
             }

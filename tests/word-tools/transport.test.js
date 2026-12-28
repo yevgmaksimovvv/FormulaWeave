@@ -38,6 +38,12 @@ test('Служебное окно, фрейм, чужой экземпляр, п
     ['tools.number', { token: 'test', code: 'SEQ X' }], ['tools.apply', { token: 'test', xml: 'x' }]]) {
     await assert.rejects(link.request(action, payload));
   }
+  for (const scheme of ['h3.dot.right', 'continuous.dash.left', 'h1.dot.right\\x', null, ['h1.dot.left']]) {
+    for (const action of ['tools.update', 'tools.number']) {
+      await assert.rejects(link.request(action, { token: 'test', scheme }));
+    }
+  }
+  await assert.rejects(link.request('tools.reference', { token: 'test', target: 'm1', scheme: 'h1.dot.right' }));
   assert.equal(host.sent.length, 0);
   const pending = read();
   await assert.rejects(read());
@@ -82,6 +88,16 @@ test('Неизвестный вариант вложенной записи не
     slots: [{ key: 'm1.0', offset: 0, role: 'denominator', symbol: 'T' }],
   });
   Object.assign(scan.numbering, { selected: 'm1', placement: 'inline', addError: '' });
+  Object.assign(scan.items[0], { chapter1: 500000, chapter2: 0 });
+  Object.assign(scan.numbering, { scheme: 'continuous.dot.right', schemeError: '' });
+  for (const patch of [{ chapter1: -1 }, { chapter2: 500001 }, { chapter1: 1.5 }, { chapter2: '1' },
+    { scheme: 'h3.dot.left' }, { schemeError: 42 }]) {
+    const bad = structuredClone(scan);
+    Object.assign('scheme' in patch || 'schemeError' in patch ? bad.numbering : bad.items[0], patch);
+    const pending = link.request('tools.scan', {});
+    host.reply(bad);
+    await assert.rejects(pending);
+  }
   const control = link.request('tools.scan', {});
   host.reply(scan);
   assert.equal((await control).numbering.selected, 'm1');

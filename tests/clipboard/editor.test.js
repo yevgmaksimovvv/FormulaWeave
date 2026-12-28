@@ -340,3 +340,17 @@ test('Внешний обработчик не может подтвердить
   assert.equal(log.at(-1).kind, 'error');
   assert.equal(dialogs.length, 0);
 });
+
+test('Исходник сохраняет пробелы до оформления и смены отображения', t => {
+  const { session, transfer, dialogs } = mount(t);
+  const input = '  x+2  ';
+  session.setDraft(input, 'latex');
+  session.setAppearance({ variant:'bold', color:'#2855A5' });
+  assert.equal(session.current.draft.format, 'omml');
+  session.selectFormat('mathml');
+  transfer.setTarget('original');
+  assert.deepEqual([...explicit(transfer).values], [['text/plain',input]]);
+  session.edit('y+3', false, 'latex', '', true);
+  assert.equal(explicit(transfer).values.get('text/plain'),'y+3');
+  assert.equal(dialogs.length,0);
+});

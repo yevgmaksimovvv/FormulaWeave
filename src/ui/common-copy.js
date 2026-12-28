@@ -14,7 +14,7 @@ export function prepareCommon(item,provider) {
     notes.push('Скопируйте блок как LaTeX. В MathML точки выравнивания могут исчезнуть.');
   } else if(wrapped.length<=limits.source && !/[\r\n\u0085\u2028\u2029]/.test(wrapped)) {
     const docs=prepareCopy(item,'docs',provider);
-    if(!docs.warnings.length && docs.text===wrapped) plain=docs;
+    if(!latex.warnings.length && !docs.warnings.length && docs.text===wrapped) plain=docs;
   }
   if(plain===latex && !aligned) {
     notes.push('Текст передаётся как LaTeX без обёртки Google Документов.');

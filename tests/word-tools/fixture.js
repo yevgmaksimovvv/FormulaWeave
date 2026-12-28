@@ -15,7 +15,7 @@ export function fixture() {
   const items = doc.objects.filter(object => object.kind === 'formula').map(item => {
     const id = 'm' + item.ordinal;
     return {
-      id, ordinal: item.ordinal, paragraph: item.paragraph, table: item.table || 0, row: item.row || 0,
+      id, ordinal: item.ordinal, chapter1: item.ordinal <= 2 ? 1 : 2, chapter2: 0, paragraph: item.paragraph, table: item.table || 0, row: item.row || 0,
       column: item.column || 0, place: item.place, sectionId: sections.get(item.sectionId), section: item.section,
       omml: item.omml, number: item.ordinal <= 4 ? String(item.ordinal) : null,
       display: item.ordinal === 5, readOnly: '', slots: entries(item.omml, id),
@@ -43,19 +43,28 @@ export function simulateWord({ data, delayEditor }) {
   const channel = new EventTarget();
   let items = structuredClone(data.items);
   let refs = [];
+  let scheme = 'continuous.dot.right';
+  function expected(row, i) {
+    const [source, separator] = scheme.split('.');
+    if (source === 'continuous') return String(i + 1);
+    const key = source === 'h1' ? 'chapter1' : 'chapter2';
+    const index = numbered().slice(0, i + 1).filter(x => x[key] === row[key]).length;
+    return row[key] + (separator === 'dot' ? '.' : '-') + index;
+  }
   let stamp = 0, plan, token, editorToken;
   const history = [], redo = [];
   const send = msg => queueMicrotask(() => channel.dispatchEvent(new MessageEvent('message', { data: msg })));
-  const backup = () => structuredClone({ items, refs });
+  const backup = () => structuredClone({ items, refs, scheme });
   function record() { history.push(backup()); redo.length = 0; }
   function numbered() { return channel.inventoryCounts ? [] : items.filter(row => row.number); }
   function inventory() {
     const selected = items.find(row => row.id === channel.cursor);
-    const targets = numbered().map((row, i) => ({ target: row.id, number: row.number, expected: String(i + 1) }));
+    const targets = numbered().map((row, i) => ({ target: row.id, number: row.number, expected: expected(row, i) }));
     return {
       name: channel.name, token: token = 'scan.' + ++stamp, items: structuredClone(items),
       ...(channel.inventoryCounts ?? { fields: targets.length + refs.length, pictures: 0, embedded: 0 }),
       numbering: {
+        scheme, schemeError: '',
         selected: selected?.id ?? null,
         placement: selected == null ? null : selected.display ? 'below' : 'inline',
         stale: targets.filter(t => t.number !== t.expected).length,
@@ -135,18 +144,21 @@ export function simulateWord({ data, delayEditor }) {
     }
     const selected = items.find(row => row.id === channel.cursor);
     if (action === 'tools.number') {
-      if (!selected || selected.number) fail();
+      if (!selected || selected.number || (numbered().length && request.scheme && request.scheme !== scheme)) fail();
       record();
+      scheme = request.scheme ?? scheme;
       selected.number = 'new';
     } else if (action === 'tools.reference') {
       if (selected || !numbered().some(row => row.id === request.target)) fail();
       record();
       refs.push(request.target);
     } else if (action === 'tools.update') {
-      if (!numbered().some((row, i) => row.number !== String(i + 1))) return { changed: false };
+      const next = request.scheme ?? scheme;
+      if (next === scheme && !numbered().some((row, i) => row.number !== expected(row, i))) return { changed: false };
       record();
+      scheme = next;
     } else fail();
-    numbered().forEach((row, i) => { row.number = String(i + 1); });
+    numbered().forEach((row, i) => { row.number = expected(row, i); });
     return { changed: true };
   }
   Object.assign(channel, {
@@ -170,8 +182,8 @@ export function simulateWord({ data, delayEditor }) {
       for (const msg of this.held.splice(0)) send({ ...msg, ...patch });
     },
     deactivate() { editorToken = token = plan = null; send({ action: 'tools.invalidated' }); },
-    undo() { redo.push(backup()); ({ items, refs } = history.pop()); this.deactivate(); },
-    redo() { history.push(backup()); ({ items, refs } = redo.pop()); this.deactivate(); },
+    undo() { redo.push(backup()); ({ items, refs, scheme } = history.pop()); this.deactivate(); },
+    redo() { history.push(backup()); ({ items, refs, scheme } = redo.pop()); this.deactivate(); },
     extras() {
       items.push(structuredClone(data.compound),
         { ...items[1], id: 'm8', ordinal: 8, paragraph: 14, number: null, slots: [], readOnly: 'Текстовое обозначение.' },

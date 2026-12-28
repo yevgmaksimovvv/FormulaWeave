@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 
 namespace FormulaWeave.Word
@@ -15,6 +14,7 @@ namespace FormulaWeave.Word
             private readonly object document;
             private readonly BatchProof proof;
             private readonly BatchState before;
+            private readonly NumberPlan plan;
             private readonly Dictionary<string, NumberMark> expected;
             private readonly int position;
             private readonly string name, target, prefix, inserted;
@@ -26,7 +26,7 @@ namespace FormulaWeave.Word
             private BatchWrite write;
 
             internal Mutation(object document, BatchState before, BatchProof proof, int position,
-                bool display, string name, string target)
+                bool display, string name, string target, NumberPlan plan)
             {
                 this.document = document;
                 this.before = before;
@@ -46,12 +46,12 @@ namespace FormulaWeave.Word
                     BatchRules.Require(BatchRules.Hash(original) == before.TextHash && offset <= original.Length, Invalid);
                 }
                 var book = before.Numbers;
-                var numbers = book.OrderedValues(position, name != null && target == null);
+                this.plan = plan;
+                var numbers = plan.Labels;
                 expected = book.marks.ToDictionary(m => m.Name, m => m.Copy());
                 foreach (var mark in expected.Values) mark.Expected = numbers[mark.Target ?? mark.Name];
-                inserted = target == null
-                    ? (book.Equations.Count(m => m.Start < position) + 1).ToString(CultureInfo.InvariantCulture)
-                    : numbers[target];
+                inserted = name == null ? null : numbers[target ?? ""];
+                foreach (var mark in expected.Values.Where(Realign)) LabelParagraph(mark);
             }
 
             private void CheckStory()
@@ -91,6 +91,50 @@ namespace FormulaWeave.Word
                 var current = ReadMark(document, mark.Name, out field);
                 BatchRules.Require(mark.Matches(current), Invalid);
                 return field;
+            }
+
+            private bool Realign(NumberMark mark)
+            {
+                return mark.Prefix == "\r(" && plan.Scheme.Alignment != before.Numbers.Plan.Scheme.Alignment &&
+                    mark.Alignment != plan.Scheme.Alignment;
+            }
+
+            private object LabelParagraph(NumberMark mark)
+            {
+                CheckStory();
+                Resolve(mark);
+                dynamic doc = document;
+                dynamic label = doc.Range(mark.Start - 1, mark.End + 1);
+                dynamic paragraph = label.Paragraphs[1].Range;
+                BatchRules.Require(before.Source.Items[mark.Ordinal - 1].Display && Accessible((object)paragraph) &&
+                    (int)paragraph.Start == mark.Start - 1 && (int)paragraph.End == mark.End + 2 &&
+                    (string)paragraph.Text == "(" + mark.Current + ")\r" && !(bool)paragraph.Style.AutomaticallyUpdate &&
+                    (int)paragraph.ListFormat.ListType == 0 && (int)label.Paragraphs[1].OutlineLevel == 10 &&
+                    (int)paragraph.Hyperlinks.Count == 0 && (int)paragraph.Font.Hidden == 0, Invalid);
+                return label;
+            }
+
+            private void ChangeCode(NumberMark mark, string code)
+            {
+                string instruction = " " + code + " ";
+                object field = null;
+                write(delegate {
+                    CheckStory();
+                    field = Resolve(mark);
+                }, () => ((dynamic)field).Code.Text = instruction);
+                // Replacing a field code changes native CPs even when the
+                // displayed label has the same width. Accept an eager Word
+                // refresh only if it already produced the planned result.
+                object ignored;
+                var actual = ReadMark(document, mark.Name, out ignored);
+                BatchRules.Require(actual.Current == mark.Current || actual.Current == mark.Expected, Invalid);
+                int delta = instruction.Length - mark.Instruction.Length + actual.Current.Length - mark.Current.Length;
+                Shift(mark.End, delta);
+                mark.End += delta;
+                mark.Current = actual.Current;
+                mark.Instruction = instruction;
+                CheckStory();
+                Resolve(mark);
             }
 
             private void Update(NumberMark mark)
@@ -179,7 +223,7 @@ namespace FormulaWeave.Word
                 Format(label => label.Style = -1); // wdStyleNormal, independent of the following heading
                 Format(label => label.ParagraphFormat.Reset());
                 Format(label => label.Font.Reset());
-                Format(label => label.ParagraphFormat.Alignment = 2);
+                Format(label => label.ParagraphFormat.Alignment = plan.Scheme.Alignment);
                 Format(label => label.ParagraphFormat.KeepWithNext = 0);
                 Format(label => label.ParagraphFormat.KeepTogether = -1);
                 Format(label => label.ParagraphFormat.PageBreakBefore = 0);
@@ -188,7 +232,7 @@ namespace FormulaWeave.Word
                     CheckNewTarget();
                     dynamic label = DisplaySpan();
                     BatchRules.Require((int)label.ListFormat.ListType == 0 &&
-                        (int)label.Paragraphs[1].OutlineLevel == 10 && (int)label.ParagraphFormat.Alignment == 2, Invalid);
+                        (int)label.Paragraphs[1].OutlineLevel == 10 && (int)label.ParagraphFormat.Alignment == plan.Scheme.Alignment, Invalid);
                     anchor = Plain(position, position);
                 }, () => ((dynamic)anchor).ParagraphFormat.KeepWithNext = -1);
             }
@@ -226,7 +270,7 @@ namespace FormulaWeave.Word
 
                 dynamic doc = document;
                 int cp = position + 2;
-                string instruction = target == null ? Sequence : "REF " + target + " \\h";
+                string instruction = target == null ? plan.Codes[""] : "REF " + target + " \\h";
                 object point = null;
                 dynamic created = null;
                 write(delegate {
@@ -236,13 +280,14 @@ namespace FormulaWeave.Word
                     BatchRules.Require((string)doc.Range(position, cp + 1).Text == prefix + ")" &&
                         (int)label.OMaths.Count == 0 && (int)((dynamic)point).OMaths.Count == 0 &&
                         (int)label.Paragraphs[1].OutlineLevel == 10, Invalid);
-                    if (display) BatchRules.Require((int)label.ParagraphFormat.Alignment == 2 &&
+                    if (display) BatchRules.Require((int)label.ParagraphFormat.Alignment == plan.Scheme.Alignment &&
                         (int)doc.Range(position, position).ParagraphFormat.KeepWithNext == -1, Invalid);
                 }, () => created = doc.Fields.Add((dynamic)point, -1, instruction, false));
                 int right = (int)created.Result.End + 1;
                 BatchRules.Require((int)created.Code.Start == cp + 1 && right > cp, Invalid);
                 object field;
                 var pending = Unmarked(right, out field);
+                BatchRules.Require(pending.Instruction.Trim(' ') == instruction, Invalid);
                 suffix = prefix + pending.Current + ")";
                 Shift(cp, right - cp);
                 fieldCount++;
@@ -280,12 +325,33 @@ namespace FormulaWeave.Word
                 // A new REF may initially show a stale SEQ. Update the
                 // sequence first, then validate and update that same REF.
                 foreach (var mark in expected.Values.OrderBy(m => m.IsReference).ThenBy(m => m.Start))
-                    if (mark.Current != mark.Expected) Update(mark);
+                {
+                    if (Realign(mark))
+                    {
+                        object label = null;
+                        string appearance = null;
+                        write(delegate {
+                            label = LabelParagraph(mark);
+                            dynamic field = Resolve(mark);
+                            appearance = BatchState.Appearance((object)field.Result, plan.Scheme.Alignment);
+                        },
+                            () => ((dynamic)label).ParagraphFormat.Alignment = plan.Scheme.Alignment);
+                        mark.Alignment = plan.Scheme.Alignment;
+                        mark.Appearance = appearance;
+                        CheckStory();
+                        Resolve(mark);
+                    }
+                    bool changed = !mark.IsReference && mark.Name != name &&
+                        mark.Instruction.Trim(' ') != plan.Codes[mark.Name];
+                    if (changed) ChangeCode(mark, plan.Codes[mark.Name]);
+                    if (changed || mark.Current != mark.Expected) Update(mark);
+                }
             }
 
             internal void CheckSuccessor(NumberBook next)
             {
-                BatchRules.Require(next.marks.Length == expected.Count, Invalid);
+                BatchRules.Require(next.marks.Length == expected.Count && next.Plan.Error == "" &&
+                    next.Plan.Scheme.Key == plan.Scheme.Key, Invalid);
                 foreach (var actual in next.marks)
                 {
                     NumberMark mark;
