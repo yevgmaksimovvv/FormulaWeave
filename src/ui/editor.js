@@ -8,6 +8,7 @@ import { createSession } from './session.js';
 import { describe } from './description.js';
 import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
+import { attachLatexAssist } from './latex-assist.js';
 import { attachControls } from './controls.js';
 
 const $ = id=>document.getElementById(id);
@@ -181,6 +182,7 @@ export function createEditor(mountField=mountMathField) {
       else if(!empty.childElementCount) empty.replaceChildren(...emptyPrompt.cloneNode(true).childNodes);
     }
     text(format.options[0],tree && formats[draft.format]?'Авто · '+formats[draft.format]:'Авто');
+    if(format.value!==view || !session.composing && source.value!==projection.text) assist.reset();
     toggle(format,'value',view);
     if(!session.composing && source.value!==projection.text) source.value=projection.text;
     toggle(source,'placeholder',placeholders[view]);
@@ -268,7 +270,8 @@ export function createEditor(mountField=mountMathField) {
     return true;
   }
   const undo=()=>command('undo'), redo=()=>command('redo');
-  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description);
+  const assist=attachLatexAssist(source,format,commitSource,shell.notify);
+  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description,assist.settings);
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,
     checkpoint:binding.checkpoint,load:(item,auto,view)=>{session.load(item,view,auto,view);update();focus();},
@@ -321,7 +324,7 @@ export function createEditor(mountField=mountMathField) {
       insert(latex,template);
     });
   };
-  attachControls({field,source,focus,focusTabs,command,notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
+  attachControls({field,source,assist,focus,focusTabs,command,notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
   source.addEventListener('focus',showWarning);
   element.addEventListener('focus',()=>requestAnimationFrame(showWarning));
   // A native dialog can return focus to the textarea but collapse its range
@@ -378,7 +381,10 @@ export function createEditor(mountField=mountMathField) {
     }
   });
   source.addEventListener('input',event=>{
-    if(!session.composing && !event.isComposing) commitSource();
+    if(!session.composing && !event.isComposing) {
+      commitSource();
+      assist.input(event);
+    }
   });
   function setViewFormat(value) {
     const revision=session.revision;
