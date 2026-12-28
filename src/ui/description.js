@@ -96,6 +96,15 @@ export function linkDescription(field) {
   return (text,warning='')=>{
     if (exposed.textContent!==text) exposed.textContent=text;
     const spoken=warning ? text+' '+warning : text;
-    if (local && local.textContent!==spoken) local.textContent=spoken;
+    if (local && local.textContent!==spoken) {
+      local.textContent=spoken;
+      if (warning) {
+        sink.setAttribute('aria-errormessage',local.id);
+        sink.setAttribute('aria-invalid','true');
+      } else {
+        sink.removeAttribute('aria-errormessage');
+        sink.removeAttribute('aria-invalid');
+      }
+    }
   };
 }

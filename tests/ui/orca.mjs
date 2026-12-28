@@ -128,6 +128,8 @@ try {
           (line.match(/ - ([A-Z ]{2,24}):/)?.[1]??'event');
         return [type,...(line.match(vocabulary)??[])];
       }).filter(parts=>parts.length>1));
+      console.log('Reader live event decisions',excerpt.filter(l=>/live region|liveregion|alert:|redundant|interrupt|queue.*message/i.test(l))
+        .slice(-32).map(l=>l.replace(/^.*? - /,'').replace(/[^a-zA-Z _():-].*$/,'').slice(0,104)));
       console.log('Alert event counts',excerpt.filter(l=>/Заполните/i.test(l)).length,
         excerpt.filter(l=>/SPEECH DISPATCHER: Speaking/i.test(l)).length,
         await page.locator('#editorAlert').textContent());

@@ -129,14 +129,14 @@ export function createEditor(mountField=mountMathField) {
 
   // Keep the live region mounted. Showing a previously hidden alert and
   // changing its text in one render can lose the announcement in AT-SPI.
-  const alertText=document.createElement('span');
+  const alertText=document.createElement('div');
   alertText.id='editorAlert';
   alertText.className='sr-only';
-  alertText.setAttribute('role','alert');
+  alertText.setAttribute('role','status');
   alertText.setAttribute('aria-atomic','true');
   alertText.setAttribute('aria-live','assertive');
   alertText.setAttribute('aria-relevant','additions text');
-  $('warning').after(alertText);
+  document.body.append(alertText);
   let alertTimer, pendingAlert='';
   function deliverWarning() {
     clearTimeout(alertTimer);
@@ -144,11 +144,9 @@ export function createEditor(mountField=mountMathField) {
     alertTimer=setTimeout(()=>{
       if(shell.getPanel()==='editor' && !document.querySelector('dialog[open]') &&
           !$('warning').hidden && $('warning').textContent===pendingAlert) {
-        const content=document.createElement('span');
-        content.textContent=pendingAlert;
-        alertText.replaceChildren(content);
+        alertText.textContent=pendingAlert;
       }
-    },350);
+    },650);
   }
   function announceWarning(message) {
     if(message===pendingAlert) return;
@@ -314,7 +312,13 @@ export function createEditor(mountField=mountMathField) {
   }
   const undo=()=>command('undo'), redo=()=>command('redo');
   const assist=attachLatexAssist(source,format,commitSource,shell.notify);
-  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description,assist.settings,()=>command('reorder'),{available:()=>session.current.draft.matrices?.length,open:()=>command('matrix')});
+  const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>{
+    const error=$('warning');
+    if (!error.hidden && error.getAttribute('role')==='alert' && !description.includes(error.textContent)) {
+      return error.textContent+' '+description;
+    }
+    return description;
+  },assist.settings,()=>command('reorder'),{available:()=>session.current.draft.matrices?.length,open:()=>command('matrix')});
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,
     checkpoint:binding.checkpoint,load:(item,auto,view)=>{session.load(item,view,auto,view);update();focus();},
