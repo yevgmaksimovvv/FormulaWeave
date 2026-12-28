@@ -25,6 +25,25 @@ function copy(source) {
   return { result: output.text };
 }
 
+// Both representations must round-trip to the same canonical output.
+// Parse MathML as data only. No HTML renderer, network or clipboard access.
+function common(raw) {
+  if (typeof raw !== 'string' || raw.length > 1048576) return {decline:'invalid'};
+  const data = JSON.parse(raw);
+  if (!record(data) || Object.keys(data).length !== 2 ||
+      typeof data.text !== 'string' || typeof data.html !== 'string' ||
+      data.html.length > 131072 || data.text.length > 131072) return {decline:'invalid'};
+  const {tree, warnings} = core.parseFormula(data.html, 'mathml');
+  const math = prepareFormulaCopy(tree, 'word', core);
+  const latex = prepareFormulaCopy(tree, 'latex', core);
+  if (warnings.length || math.warnings.length || latex.warnings.length ||
+      math.text !== data.html || (latex.text !== data.text && '\\(' + latex.text.trim() + '\\)' !== data.text)) {
+    return {decline:'review'};
+  }
+  const omml = core.serializeFormula(tree, wordOutcome.format);
+  return omml.warnings.length ? {decline:'review'} : {result:omml.text};
+}
+
 function paste(spacers, pairs) {
   if (!Array.isArray(pairs) || pairs.length > 512) return { decline: 'invalid' };
   const commands = new Map();
@@ -58,6 +77,7 @@ export function installExchange(win = globalThis.window) {
     let answer;
     try {
       if (kind === 'copy' && size === 4) answer = copy(data.omml);
+      else if (kind === 'paste' && size === 4) answer = common(data.formula);
       else if (kind === 'paste' && size === 5) answer = paste(data.spacers, data.commands);
     } catch {
       // Сообщения сторонних парсеров иногда содержат исходный текст.
