@@ -39,7 +39,12 @@ async function encode(key, {revision, enabled, items}) {
 // a new revision, even if the empty list looks identical to an earlier one.
 export async function readHistory(pageId = null) {
   const key = historyKey(pageId);
-  const [raw] = await access([key]);
+  let raw;
+  try { [raw] = await access([key]); }
+  catch (error) {
+    if (!(error instanceof InvalidRecord)) throw error;
+    return {pageId, damaged:true, wrongType:true, enabled:false, items:[]};
+  }
   if (raw === undefined) return {pageId, raw, enabled:false, items:[]};
   try {
     if (raw.length > 4_000_000) throw new InvalidRecord();
@@ -61,6 +66,22 @@ export async function writeHistory(before, items, enabled = before.enabled) {
   if (before.damaged && (items.length || enabled)) throw new InvalidRecord();
   const key = historyKey(before.pageId);
   const next = {pageId:before.pageId, enabled, items:items.slice(0, limit)};
+  if (before.wrongType) {
+    // access() deliberately rejects non-string contents. Reopen this one
+    // slot in a write transaction and never delete a now-readable record.
+    let discarded = false;
+    await access([prefix], (_, table) => {
+      const request = table.openCursor(key);
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor || typeof cursor.value === 'string') return;
+        cursor.delete();
+        discarded = true;
+      };
+    });
+    if (!discarded) throw stale();
+    return {...next,raw:undefined};
+  }
   const raw = before.pageId !== null && !enabled && !next.items.length ? undefined :
     await encode(key, {...next, revision:crypto.randomUUID()});
   await access([key], ([actual], table) => {

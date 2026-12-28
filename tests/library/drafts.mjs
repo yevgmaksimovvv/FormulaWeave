@@ -447,12 +447,13 @@ await freshProfile(async profile => {
         request.onerror = () => fail(request.error);
       });
       const tx = db.transaction('library','readwrite');
-      tx.objectStore('library').put('broken','history:1');
+      tx.objectStore('library').put(null,'history:1');
+      tx.objectStore('library').put({},'history:word:1:' + crypto.randomUUID());
       tx.objectStore('library').put('broken','history:word:1:' + crypto.randomUUID());
       await new Promise((ok,fail) => {tx.oncomplete = ok;tx.onabort = fail;});
       db.close();
     });
-    for (const n of [2,1,0]) {
+    for (const n of [3,2,1,0]) {
       await ui.click('.fw-history-archive');
       await ready();
       const clear = ui.find('.fw-history-damaged');
