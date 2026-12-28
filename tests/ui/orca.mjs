@@ -60,23 +60,14 @@ try {
   assert.equal(await formula(),first);
   await pause(800);
   for(let n=0;n<40;n++) {
-    if((await log()).slice(offset).split('\n').some(line=>/Принадлежит/.test(line) && /speech|speak/i.test(line))) break;
+    if((await log()).slice(offset).split('\n').some(line=>/Принадлежит/.test(line) && /SPEECH DISPATCHER: Speaking/i.test(line))) break;
     await pause(500);
   }
-  const complete=await log();
-  if (!complete.includes('Принадлежит')) {
-    const onlyEvent = line => line.replace(/^.*? - /,'').replace(/[^a-zA-Z _():-].*$/,'').slice(0,68);
-    console.log('Last reader events',complete.split('\n').slice(-14).map(onlyEvent));
-    console.log('Event counts', ['EVENT MANAGER','SPEECH','ACTION','browser','traceback','timeout','Exception','target','FormulaWeave','Редактор','фокус'].map(k=>[k,complete.split(k).length-1]));
-  }
-  const trace=complete.slice(offset);
-  console.log('Full trace',complete.length,'bytes, browser references',complete.split(/chrom(e|ium)/i).length-1,'palette actions',complete.split('Принадлежит').length-1);
+  const trace=(await log()).slice(offset);
   // Report only counts and fixed synthetic strings, never session logs.
-  const output=await readFile(env.RUNNER_TEMP+'/orca-output','utf8').catch(()=>'');
-  console.log('Reader diagnostics',output.length,'bytes, errors',output.split(/error|exception|traceback/i).length-1,'palette events',output.split('Принадлежит').length-1);
   const relevant=trace.split('\n').filter(line=>line.includes('Принадлежит'));
-  const spoken=relevant.filter(line=>/speak|speech|voice|utterance|present/i.test(line));
-  console.log('Orca events after opening the palette',trace.length,'characters, matched option',relevant.length,'presentation',spoken.length);
+  const spoken=relevant.filter(line=>/SPEECH DISPATCHER: Speaking/i.test(line));
+  console.log('Orca events after opening the palette',trace.length,'characters, matched option',relevant.length,'speech dispatches',spoken.length);
   console.log('Event types',Object.fromEntries(['focus','active-descendant','selection-changed','speech','combobox'].map(k=>[k,trace.toLowerCase().split(k).length-1])));
   assert.deepEqual(errors,[]);
   assert.ok(relevant.length,'No Orca option in the virtual accessibility session');

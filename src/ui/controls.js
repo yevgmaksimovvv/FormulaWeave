@@ -1,7 +1,7 @@
 import { icon } from './icons.js';
 const $=id=>document.getElementById(id);
 
-export function attachControls({field:port,source,focus,focusTabs,command,notify,getPanel,updateOverflow}) {
+export function attachControls({field:port,source,assist,focus,focusTabs,command,notify,getPanel,updateOverflow}) {
   const field=port.element;
   for(const name of ['undo','redo','clear','copy']) {
     $(name).addEventListener('pointerdown',event=>{
@@ -55,6 +55,11 @@ export function attachControls({field:port,source,focus,focusTabs,command,notify
       event.preventDefault();
       event.stopImmediatePropagation();
       fn();
+    }
+    if(active===source && assist.handle(event)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
     }
     if(ctrl && !event.altKey && ['KeyZ','KeyY'].includes(key) &&
         ([source,field].includes(active) || active?.closest('.fw-appearance'))) {
