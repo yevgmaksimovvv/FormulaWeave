@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {freshProfile, run} from './driver.mjs';
+import {installHost} from './word.mjs';
 
 // Keep the v1 fixture independent of the current writer.
 function legacy(items) {
@@ -17,7 +18,7 @@ function profile(path, virtual) {
   return {path, virtual, items:[styled, common, local]};
 }
 
-function session({path, virtual}, check) {
+function session({path, virtual, init}, check) {
   return run(path, async ui => {
     await ui.library();
     assert.equal(await ui.find('#library .fw-profile').innerText(),
@@ -48,7 +49,7 @@ function session({path, virtual}, check) {
       return ui.page.evaluate(() => window.saved);
     }
     return check(ui, upload, download);
-  }, {virtual});
+  }, {virtual, init});
 }
 
 async function exchange(file, word) {
@@ -108,3 +109,50 @@ async function exchange(file, word) {
 }
 
 await freshProfile(file => freshProfile(word => exchange(file, word)));
+
+await freshProfile(file => freshProfile(async word => {
+  const original = {name:'Дробь', format:'latex', source:'\\frac{x}{2}', variant:null, color:null};
+  const edited = {...original, name:'Вариант', source:'\\frac{x}{5}'};
+  const browser = {path:file, virtual:false};
+  const host = {path:word, virtual:true, init:installHost};
+  let backup;
+  await run(file, async ui => {
+    await ui.find('.fw-recovery[data-ready=yes]').waitFor();
+    await ui.find('#format').selectOption(original.format);
+    await ui.set(original.source);
+    await ui.find('.fw-recovery summary').filter({hasText:'Сохранено локально'}).waitFor();
+  });
+  await run(file, async ui => {
+    assert.equal(await ui.source(), '');
+    await ui.click('.fw-recovery summary');
+    await ui.click('.fw-draft-open');
+    await ui.page.waitForFunction(s => document.querySelector('#source').value === s, original.source);
+    assert.equal(await ui.find('#format').inputValue(), original.format);
+    await ui.save(original.name);
+    await ui.click('.fw-recovery summary');
+    await ui.click('.fw-draft-delete');
+    await ui.find('.fw-recovery summary').filter({hasText:'Удалено.'}).waitFor();
+    assert.equal(await ui.source(), original.source);
+    await ui.library();
+    backup = await ui.download();
+    assert.deepEqual(JSON.parse(backup).items, [original]);
+  });
+  await session(host, async (ui, upload, download) => {
+    assert.deepEqual(await ui.names(), []);
+    await upload(backup);
+    await ui.confirm();
+    await ui.insert();
+    assert.equal(await ui.source(), original.source);
+    await ui.set(edited.source);
+    await ui.save(edited.name);
+    await ui.library();
+    assert.deepEqual(JSON.parse(await download()).items, [edited, original]);
+    assert.deepEqual(await ui.page.evaluate(() => window.chrome.webview.calls.map(c => c.action)), ['selection']);
+  });
+  await session(browser, async (ui, upload, download) => {
+    assert.equal(await download(), backup);
+    await ui.edit();
+    await ui.find('.fw-recovery[data-ready=yes] summary').filter({hasText:'На этом устройстве'}).waitFor();
+  });
+  console.log('Восстановление после закрытия, очистка черновика, перенос в имитацию Word и независимая правка копии OK');
+}));
