@@ -83,19 +83,37 @@ export function linkDescription(field) {
   field.setAttribute('aria-describedby','formulaDescription hint warning');
   // The actual textbox is in a separate shadow tree. ARIA ID references cannot
   // cross it, so it needs a description with a local ID, too.
-  let local;
+  let local, error;
   if (sink) {
     local=document.createElement('span');
     local.hidden=true;
     local.id='expression-description';
-    field.shadowRoot.append(local);
+    // aria-errormessage needs an exposed target in the same shadow root.
+    // The full expression remains a description, not part of the error.
+    error=document.createElement('span');
+    error.id='expression-error';
+    error.style.cssText='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap';
+    field.shadowRoot.append(local,error);
     sink.setAttribute('aria-describedby',local.id);
     sink.setAttribute('lang','ru');
   }
   field.addEventListener('announce',event=>event.preventDefault());
   return (text,warning='')=>{
     if (exposed.textContent!==text) exposed.textContent=text;
-    const spoken=warning ? text+' '+warning : text;
-    if (local && local.textContent!==spoken) local.textContent=spoken;
+    if (local && local.textContent!==text) local.textContent=text;
+    if (sink) {
+      const ids=warning ? (text===warning ? error.id : local.id+' '+error.id) : local.id;
+      if(sink.getAttribute('aria-describedby')!==ids) sink.setAttribute('aria-describedby',ids);
+    }
+    if (error && error.textContent!==warning) {
+      error.textContent=warning;
+      if (warning) {
+        sink.setAttribute('aria-errormessage',error.id);
+        sink.setAttribute('aria-invalid','true');
+      } else {
+        sink.removeAttribute('aria-errormessage');
+        sink.removeAttribute('aria-invalid');
+      }
+    }
   };
 }
