@@ -93,9 +93,9 @@ export function linkDescription(field) {
     sink.setAttribute('lang','ru');
   }
   field.addEventListener('announce',event=>event.preventDefault());
-  return text=>{
-    if (exposed.textContent===text) return;
-    exposed.textContent=text;
-    if (local) local.textContent=text;
+  return (text,warning='')=>{
+    if (exposed.textContent!==text) exposed.textContent=text;
+    const spoken=warning ? text+' '+warning : text;
+    if (local && local.textContent!==spoken) local.textContent=spoken;
   };
 }
