@@ -191,15 +191,15 @@ try {
   const cause=/слагаемое\s+может\s+оказаться\s+вне\s+суммы/iu;
   await page.locator('#lossReview').filter({hasText:cause}).waitFor({timeout:5000});
   assert.match(await announcement.textContent(),cause);
-  let presented=false;
+  let lossSpoken=false;
   for(let i=0;i<30;i++) {
     const speech=(await log()).slice(lossStart).split('\n')
       .map(line=>line.match(/SPEECH DISPATCHER: Speaking '(.*)' as (?:string|ssml)/i)?.[1])
       .filter(Boolean).map(s=>s.replace(/<[^>]*>/g,' ')).join(' ');
-    if(cause.test(speech)) {presented=true;break;}
+    if(cause.test(speech)) {lossSpoken=true;break;}
     await pause(500);
   }
-  assert.ok(presented,'Orca missed the risk to the summand');
+  assert.ok(lossSpoken,'Orca missed the risk to the summand');
   await page.locator('#source').fill('\\frac{x}{7}');
   await page.locator('#lossReview').waitFor({state:'hidden',timeout:5000});
   assert.equal(await announcement.textContent(),'');
