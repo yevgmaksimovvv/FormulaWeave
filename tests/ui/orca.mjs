@@ -177,6 +177,34 @@ try {
     console.log('Orca read the missing denominator warning on request OK',attempt+1);
   }
   assert.equal(automatic,3,'Automatic speech dispatch count');
+
+  // Listen for the specific reason, separately from the visible comparison.
+  await activate();
+  await page.locator('#target').selectOption('docs');
+  await page.locator('#format').selectOption('latex');
+  await keys('Alt+2');
+  await page.locator('#source').focus();
+  await pause(1500);
+  const lossStart=(await log()).length;
+  await page.locator('#source').fill('\\sum_{j=2}^6 x^3');
+  const announcement=page.locator('#lossAnnouncement');
+  const cause=/слагаемое\s+может\s+оказаться\s+вне\s+суммы/iu;
+  await page.locator('#lossReview').filter({hasText:cause}).waitFor({timeout:5000});
+  assert.match(await announcement.textContent(),cause);
+  let presented=false;
+  for(let i=0;i<30;i++) {
+    const speech=(await log()).slice(lossStart).split('\n')
+      .map(line=>line.match(/SPEECH DISPATCHER: Speaking '(.*)' as (?:string|ssml)/i)?.[1])
+      .filter(Boolean).map(s=>s.replace(/<[^>]*>/g,' ')).join(' ');
+    if(cause.test(speech)) {presented=true;break;}
+    await pause(500);
+  }
+  assert.ok(presented,'Orca missed the risk to the summand');
+  await page.locator('#source').fill('\\frac{x}{7}');
+  await page.locator('#lossReview').waitFor({state:'hidden',timeout:5000});
+  assert.equal(await announcement.textContent(),'');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'source');
+  console.log('Orca delivered the risk to the summand and the live region cleared on the fraction');
   assert.deepEqual(errors,[]);
   assert.ok(relevant.length,'No Orca option in the virtual accessibility session');
   assert.ok(spoken.length,'Orca did not report presenting the selected option');
