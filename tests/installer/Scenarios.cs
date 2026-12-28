@@ -160,7 +160,7 @@ namespace FormulaWeave.Setup
             Check(engine.Inspect() == null && engine.Apply(null) == "", "fresh profile");
             Check(engine.Apply(initial) == "", "install");
             var installed = engine.Inspect();
-            Check(installed.Keys.Length == 8 && installed.Load == 3 && box.Keys.Count == 8, "eight product keys");
+            Check(installed.Keys.Length == 15 && installed.Load == 3 && box.Keys.Count == 15, "fifteen product keys");
             string uri = new Uri(Path.Combine(box.Paths.App, "FormulaWeave.Word.dll")).AbsoluteUri;
             Check(uri.Contains("%23") && uri.Contains("%20") && uri.Contains("%D0"), "escaped path");
             foreach (string path in Registration.Roots)
@@ -170,6 +170,18 @@ namespace FormulaWeave.Setup
                 var key = box.Keys[path];
                 Check((string)key["Class"] == "FormulaWeave.Word.AddIn" && (string)key["CodeBase"] == uri &&
                     (string)key["RuntimeVersion"] == "v4.0.30319", "COM values");
+            }
+            Check(box.Keys.Keys.OrderBy(x => x).SequenceEqual(Registration.Paths.OrderBy(x => x)),
+                "all registration paths");
+            Check((string)box.Keys[Registration.PaneProg + @"\CLSID"][""] == Registration.PaneId &&
+                (string)box.Keys[Registration.PaneCls + @"\ProgID"][""] == "FormulaWeave.EditorPane" &&
+                box.Keys[Registration.PaneCls + @"\Control"].Count == 0, "pane control");
+            foreach (string path in new[] { Registration.PaneServer, Registration.PaneServer + @"\1.0.0.0" })
+            {
+                var key = box.Keys[path];
+                Check((string)key["Class"] == "FormulaWeave.Word.EditorPaneControl" &&
+                    (string)key["Assembly"] == Registration.Identity && (string)key["CodeBase"] == uri,
+                    "pane COM identity");
             }
             Check((string)box.Keys[Registration.Arp]["UninstallString"] ==
                 "\"" + Path.Combine(box.Paths.App, "Uninstall.exe") + "\" --remove", "quoted command");
@@ -276,6 +288,12 @@ namespace FormulaWeave.Setup
             empty.Keys.Add(Registration.Prog, new ProductKey(Registration.Prog) { { Registration.Marker, "file:///elsewhere.dll" } });
             Unchanged(empty, 3, () => empty.Engine().Apply(initial));
             empty.Keys.Clear();
+            foreach (var root in new[] { Registration.PaneProg, Registration.PaneCls })
+            {
+                empty.Keys.Add(root, new ProductKey(root));
+                Unchanged(empty, 3, () => empty.Engine().Apply(initial));
+                empty.Keys.Clear();
+            }
             File.WriteAllText(empty.Paths.Shortcut, "another shortcut");
             Unchanged(empty, 3, () => empty.Engine().Apply(initial));
             var folder = Fresh(false);
@@ -288,6 +306,14 @@ namespace FormulaWeave.Setup
                 x => x.Keys[Registration.Addin]["LoadBehavior"] = "3",
                 x => x.Keys[Registration.Cls]["unknown"] = "foreign",
                 x => x.Keys.Remove(Registration.Server),
+                x => x.Keys[Registration.PaneServer]["Class"] = "foreign",
+                x => x.Keys[Registration.PaneCls + @"\Control"]["other"] = "foreign",
+                x => {
+                    x.Keys[Registration.Prog].Remove("FormulaWeavePane");
+                    foreach (var path in Registration.Paths.Where(p =>
+                        p.StartsWith(Registration.PaneProg) || p.StartsWith(Registration.PaneCls)))
+                        x.Keys.Remove(path);
+                },
                 x => File.WriteAllText(x.Paths.Shortcut, "new shortcut"),
                 x => File.WriteAllText(Path.Combine(x.Paths.App, "personal.txt"), "keep"),
                 x => File.WriteAllText(Path.Combine(x.Paths.App, "FormulaWeave.Word.dll"), "other"),
@@ -568,17 +594,17 @@ namespace FormulaWeave.Setup
             Check(engine.Inspect() == null && engine.Apply(package) == "", "install candidate");
             var state = engine.Inspect();
             Check(state != null && state.Catalog.Digest == catalog.Digest &&
-                state.Load == 3 && box.Keys.Count == 8, "catalog and registration");
+                state.Load == 3 && box.Keys.Count == 15, "catalog and registration");
             catalog.Check(box.Paths.App);
             Check(File.ReadAllText(box.Paths.Shortcut) ==
                 Path.Combine(box.Paths.App, @"web\index.html"), "shortcut");
             var keys = Registration.Describe(box.Paths.App, catalog, SafePath.HashFile(box.Paths.Shortcut), 3);
-            Check(keys.Length == 8 && keys.All(k => k.Same(box.Read(k.Path))), "registry");
+            Check(keys.Length == 15 && keys.All(k => k.Same(box.Read(k.Path))), "registry");
             string installed = box.Snapshot();
             Check(engine.Apply(package) == "" && box.Snapshot() == installed, "repeat");
             Check(engine.Apply(null) == "" && engine.Inspect() == null &&
                 box.Keys.Count == 0 && box.Snapshot() == clean, "restore");
-            Console.WriteLine("Candidate engine OK {0}, {1} files, 8 simulated keys, shortcut, repeat, restore",
+            Console.WriteLine("Candidate engine OK {0}, {1} files, 15 simulated keys, shortcut, repeat, restore",
                 catalog.Revision, catalog.Files.Count);
         }
 
