@@ -109,3 +109,14 @@ test('Strict DOCX adds missing color without introducing Transitional Word XML',
   doc.undo();
   assert.equal(xmlText(doc.exportCopy()), xmlText(input));
 });
+
+test('Несколько цветов или стиль символов нельзя затереть прямым вызовом plan', () => {
+  for (const content of [x + run('x'), x + x.replace('993311', 'AA7711'),
+    x.replace('<w:b/>', '<w:rStyle w:val="Important"/>')]) {
+    const doc = openDocx(sample(p(formula(content))));
+    const [hit] = doc.search(query);
+    assert.ok(hit.style.reason);
+    assert.throws(() => doc.plan([edit(hit)]));
+    assert.equal(doc.dirty, false);
+  }
+});

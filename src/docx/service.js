@@ -28,7 +28,7 @@ function results(hits, review = null) {
   }
   return {
     targets, groups: [...groups.values()], review,
-    summary: { searchId, available, matchCount: hits.length, groupCount: groups.size, applied: review?.total ?? 0 },
+    summary: { searchId, ...(review?.styled ? { styled: true } : {}), available, matchCount: hits.length, groupCount: groups.size, applied: review?.total ?? 0 },
   };
 }
 

@@ -118,7 +118,7 @@ export function resultRow(group, change, opts) {
   action.innerHTML = glyph('edit');
   action.title = 'Открыть в редакторе';
   action.setAttribute('aria-label', action.title + '. ' + heading);
-  action.hidden = !!hit.style || !hit.omml;
+  action.hidden = !!hit.style || !!change?.after.color || !hit.omml;
   action.onclick = () => opts.edit(hit, 'formula');
   row.append(pick, location);
   if (change) row.append(...comparison(change));
@@ -130,6 +130,13 @@ export function resultRow(group, change, opts) {
   const restrictions = [...new Set(group.map(h => h.readOnly).filter(Boolean))];
   if (hit.style?.reason && !restrictions.includes(hit.style.reason)) restrictions.push(hit.style.reason);
   if (!hit.style && !hit.readOnly && hit.formulaRestriction) restrictions.push(hit.formulaRestriction);
-  if (restrictions.length) row.append(el('p', 'dw-restriction', restrictions.join(' ')));
+  if (restrictions.length) {
+    const reason = el('p', 'dw-restriction', restrictions.join(' '));
+    if (opts.batch && hit.style?.reason) {
+      reason.id = 'dw-reason-' + hit.id;
+      pick.querySelector('input').setAttribute('aria-describedby', reason.id);
+    }
+    row.append(reason);
+  }
   return row;
 }

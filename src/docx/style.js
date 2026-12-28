@@ -39,7 +39,7 @@ export function stylePatch(record, color) {
     const value = ' w:val="' + after.slice(1) + '"/>';
     const tag = '<w:color' + declaration + value;
     if (!pr) {
-      colors.add('Наследуется');
+      if (isMath(host, 'r')) colors.add('Наследуется');
       const first = children.find(c => isMath(c, 't'));
       const point = first ? doc.span(first).start : doc.span(host).contentEnd;
       insert(host, point, '<w:rPr' + declaration + '><w:color' + value + '</w:rPr>');
@@ -52,6 +52,7 @@ export function stylePatch(record, color) {
     for (const child of pr.children) {
       const name = child.localName;
       check(child.namespaceURI === ns && !child.childNodes.length && !names.has(name), uncertain);
+      check(name !== 'rStyle', 'Проверьте цвет, заданный стилем символов в Word.');
       names.add(name);
       leaves.add(child);
       if (name === 'color') existing = child;
@@ -70,7 +71,7 @@ export function stylePatch(record, color) {
         edits.push([span.start, span.end, tag]);
       }
     } else {
-      colors.add('Наследуется');
+      if (isMath(host, 'r')) colors.add('Наследуется');
       const point = boundary ? doc.span(boundary).start : doc.span(pr).contentEnd;
       insert(pr, point, tag);
     }
@@ -78,7 +79,8 @@ export function stylePatch(record, color) {
   for (const el of walk(node)) {
     if (isWord(el)) check(props.has(el) || leaves.has(el), uncertain);
   }
-  const before = colors.size === 1 ? [...colors][0] : 'Смешанный';
+  check(colors.size === 1, 'Разные цвета внутри формулы могут различать обозначения. Проверьте её отдельно.');
+  const before = [...colors][0];
   let cursor = start;
   const chunks = [];
   for (const [at, until, text] of edits.sort((a, b) => a[0] - b[0])) {

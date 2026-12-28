@@ -234,7 +234,7 @@ export function attachDocx(editor, opened) {
     target?.focus({ preventScroll: true });
   }
   function summarize(groupCount) {
-    if (results?.applied && $('filters').dataset.mode === 'style') return 'Формул с новым цветом — ' + results.applied;
+    if (results?.applied && results.styled) return 'Формул с новым цветом — ' + results.applied;
     if (results?.applied) return `Применено замен — ${results.applied}`;
     if (fields.kind.value !== 'formula') return 'Найдено объектов — ' + groupCount;
     return `Найдено ${groupCount} из ${total} ${plural.select(total) === 'one' ? 'формулы' : 'формул'}`;

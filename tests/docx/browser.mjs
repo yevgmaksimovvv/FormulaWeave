@@ -744,6 +744,9 @@ async function styleCopy() {
   assert.equal(await checks.count(), 3);
   assert.equal(await checks.last().isDisabled(), true);
   assert.match(await page.locator('.dw-row').last().locator('.dw-restriction').innerText(), /\S/);
+  const described = await checks.last().evaluate(input =>
+    document.getElementById(input.getAttribute('aria-describedby'))?.textContent);
+  assert.ok(described && described.trim());
   const color = dw('color');
   assert.equal(await color.inputValue(), '#2855a5');
   await color.fill('#123456');
@@ -762,7 +765,9 @@ async function styleCopy() {
   await click('restore');
   assert.equal(await color.inputValue(), '#123456');
   assert.equal(await page.locator('.dw-check input:enabled').count(), 2);
-  await checks.first().check();
+  await page.emulateMedia({ forcedColors:'active' });
+  await checks.first().focus();
+  await page.keyboard.press('Space');
   await idle(page);
   assert.equal(await dw('all').evaluate(el => el.indeterminate), true);
   assert.equal(await dw('save').isDisabled(), true);
@@ -770,6 +775,7 @@ async function styleCopy() {
   assert.match(preview.join(' '), /654321/);
   assert.match(preview.join(' '), /123456/);
   await snapshot('style-partial');
+  await page.emulateMedia({ forcedColors:'none' });
   await click('apply');
   assert.match(await dw('copy').innerText(), /изменено формул — 1$/);
   const { bytes } = await download();
