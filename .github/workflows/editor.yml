@@ -24,6 +24,7 @@ jobs:
       - run: node --test "tests/clipboard/*.test.js"
       - uses: ./.github/actions/chromium
       - run: node tests/build/browser.mjs
+      - run: node tests/build/subpath.mjs
       - name: Build the previous UI for palette and layout comparisons
         if: github.event_name == 'pull_request'
         shell: bash
