@@ -75,7 +75,7 @@ function readStory(model, part, index, state) {
   function observe(el, ctx) {
     if (story !== 'main') return;
     const p = ctx.p;
-    if (p && (ctx.reason || ranges.size || isAlternative(el))) p.unsafe = true;
+    if (p && (ctx.reason || ranges.size || isAlternative(el))) p.unsafe = p.headingUnsafe = true;
     if (p && isWord(el) && ['tab','footnoteReference','endnoteReference','commentReference',
       'commentRangeStart','commentRangeEnd','lastRenderedPageBreak','ptab','separator','annotationRef',
       'softHyphen','noBreakHyphen','drawing','pict','object'].includes(el.localName)) p.unsafe = true;
@@ -115,7 +115,9 @@ function readStory(model, part, index, state) {
     const clean = main && !p.unsafe && !fields.length && !ranges.size;
     let fieldOrdinal = 0;
     if (level === 1 || level === 2) {
-      const visible = clean && !!p.headingText;
+      // Tabs and page layout markers need not hide an ordinary heading.
+      // Keep them disqualifying for exact field boundaries only.
+      const visible = main && !p.headingUnsafe && !fields.length && !ranges.size && !!p.headingText;
       const known = visible && !entries.length;
       if (level === 1) {
         if (visible) h1++;
@@ -253,7 +255,7 @@ function readStory(model, part, index, state) {
     if (type && !ctx.reason) ctx = { ...ctx, reason: model.visibility(el, type) };
     observe(el, ctx);
     if (isWord(el, 'p')) {
-      const p = { id: ++paragraph, entries: [], text: '', prose: false, unsafe: !!ctx.reason || !!fields.length };
+      const p = { id: ++paragraph, entries: [], text: '', prose: false, unsafe: !!ctx.reason || !!fields.length, headingUnsafe: !!ctx.reason || !!fields.length };
       const level = ctx.table || ctx.box ? 0 : model.headingLevel(el);
       if (level >= 1 && level <= 9) {
         const title = compact(Array.from(walk(el)).filter(n => isWord(n, 't')).map(n => n.textContent).join(''));

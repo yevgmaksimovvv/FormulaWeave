@@ -98,6 +98,8 @@ test('chapter sequence restarts at 2.1 after 1.1 and 1.2', () => {
   const styles = { related: [['styles', 'styles',
     '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="Heading 1"/></w:style>']] };
   assert.deepEqual(inspect(body, styles), []);
+  const withTab = body.replace(text('1 Введение'),text('1')+'<w:r><w:tab/></w:r>'+text('Введение'));
+  assert.deepEqual(inspect(withTab, styles), []);
   assert.ok(inspect(heading('Первая') + numbered(1, 2, 1), styles).some(f => f.code === 'chapter'));
   assert.ok(inspect(body).some(f => f.code === 'chapter'), 'Missing style cannot establish visibility');
 });
