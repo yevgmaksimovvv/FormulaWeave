@@ -453,6 +453,10 @@ namespace FormulaWeave.Setup
             foreach (var button in new[] { view.Proceed, view.Cancel })
             {
                 if (button.Visibility == Visibility.Collapsed) continue;
+                var peer = new System.Windows.Automation.Peers.ButtonAutomationPeer(button);
+                Check(!String.IsNullOrWhiteSpace(peer.GetName()) && peer.GetName() == (string)button.Content,
+                    "accessible button name " + state);
+                Check(button.IsTabStop && button.Focusable, "button in tab order " + state);
                 var position = button.TranslatePoint(new Point(), root);
                 Check(button.ActualHeight > 30 && button.ActualWidth > 55 &&
                     position.X >= 0 && position.X + button.ActualWidth <= width &&
@@ -498,6 +502,7 @@ namespace FormulaWeave.Setup
                 view.Success(null, null, "");
                 render("removed");
             }
+            Console.WriteLine("WPF accessible names, tab stops, keyboard defaults and bounds at both scales OK");
             Check(before == box.Snapshot(), "render and leave without confirmation");
         }
 

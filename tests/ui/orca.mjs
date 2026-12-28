@@ -69,6 +69,32 @@ try {
   const spoken=relevant.filter(line=>/SPEECH DISPATCHER: Speaking/i.test(line));
   console.log('Orca events after opening the palette',trace.length,'characters, matched option',relevant.length,'speech dispatches',spoken.length);
   console.log('Event types',Object.fromEntries(['focus','active-descendant','selection-changed','speech','combobox'].map(k=>[k,trace.toLowerCase().split(k).length-1])));
+  // Ask the reader for the structure before any edit. Check the actual
+  // text sent for speech separately from Chromium's accessibility tree.
+  const beforeStructure=(await log()).length;
+  await keys('Alt+4');
+  await page.locator('#structureDescription').waitFor();
+  assert.match(await page.locator('#structureDescription').textContent(),/Числитель.*Знаменатель/u);
+  let presented='';
+  for(let tries=0; tries<36; tries++) {
+    presented=(await log()).slice(beforeStructure).split('\n')
+      .filter(line=>/SPEECH DISPATCHER: Speaking/i.test(line)).join(' ');
+    if (/Числитель.*Знаменатель/iu.test(presented)) break;
+    await pause(500);
+  }
+  assert.ok(/Числитель.*Знаменатель/iu.test(presented),'Orca did not present numerator before denominator');
+  await keys('Escape');
+  await page.locator('#dialog').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'editor');
+  await keys('ArrowRight','Shift+ArrowLeft','7');
+  assert.equal(await formula(),'\\frac{x}{y7}');
+  await keys('Control+z');
+  assert.equal(await formula(),first);
+  await keys('Control+y');
+  assert.equal(await formula(),'\\frac{x}{y7}');
+  await keys('Shift+ArrowLeft','8');
+  assert.equal(await formula(),'\\frac{x}{y8}');
+  console.log('Orca structure speech order, keyboard focus, replacement, undo, redo and second edit OK');
   assert.deepEqual(errors,[]);
   assert.ok(relevant.length,'No Orca option in the virtual accessibility session');
   assert.ok(spoken.length,'Orca did not report presenting the selected option');

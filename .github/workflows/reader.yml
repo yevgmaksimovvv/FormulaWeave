@@ -6,6 +6,9 @@ on:
       - '.github/workflows/reader.yml'
       - 'tests/ui/orca.mjs'
       - 'src/ui/palette.js'
+      - 'src/ui/dialogs.js'
+      - 'src/ui/description.js'
+      - 'tests/ui/a11y-flow.mjs'
   push:
     branches: [main]
     paths: *paths
@@ -27,6 +30,7 @@ jobs:
           sudo apt-get -q update
           sudo apt-get -q install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng at-spi2-core dbus-x11 xvfb xauth openbox libatk-adaptor
           npx --no-install playwright install chromium
+      - run: node tests/ui/a11y-flow.mjs
       - name: Test keyboard and screen reader on a virtual display
         shell: bash
         run: |
