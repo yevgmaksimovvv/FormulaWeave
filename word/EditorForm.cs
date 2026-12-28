@@ -169,6 +169,29 @@ namespace FormulaWeave.Word
                 !view.IsDisposed && Object.ReferenceEquals(view.CoreWebView2, core) && core.Source == OfflineSite.Entry;
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        // Only a direct request in this foreground Word frame may focus
+        // an already loaded field. Never queue a focus change for startup.
+        internal void QuickEdit()
+        {
+            if (!active() || IsDisposed || view.IsDisposed || !Visible) return;
+            var core = view.CoreWebView2;
+            if (core == null || !CurrentPage(core)) return;
+            int hwnd = (int)((dynamic)wordWindow).Hwnd;
+            if (hwnd == 0 || !active() || GetForegroundWindow() != new IntPtr(hwnd)) return;
+            if (view.Focus() && PanelFocused() && CurrentPage(core))
+                core.PostWebMessageAsJson("{\"action\":\"editor.quick\"}");
+        }
+
+        private bool PanelFocused()
+        {
+            int hwnd = (int)((dynamic)wordWindow).Hwnd;
+            return !IsDisposed && !view.IsDisposed && view.ContainsFocus &&
+                hwnd != 0 && GetForegroundWindow() == new IntPtr(hwnd);
+        }
+
         private long invalidation;
 
         internal void PollSelection()
@@ -246,7 +269,7 @@ namespace FormulaWeave.Word
                     e.State = CoreWebView2PermissionState.Deny;
                 };
                 var dispatcher = new EditorBridge(application, core, document, wordWindow,
-                    delegate { return CurrentPage(core) && active(); }, fixedTarget: fixedTarget);
+                    delegate { return CurrentPage(core) && active(); }, fixedTarget: fixedTarget, foreground: PanelFocused);
                 if (IsDisposed || Disposing) { dispatcher.Dispose(); return; }
                 bridge = dispatcher;
                 Text = bridge.Caption;

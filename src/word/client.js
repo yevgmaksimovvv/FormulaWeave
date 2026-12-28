@@ -119,8 +119,13 @@ function encodeWrite(options, state) {
   return { omml, ...(state.kind === 'text' ? { replaceText: true } : {}) };
 }
 
-function readWord(body, write) {
-  const result = decode(body, !!write);
+function readWord(body, write, action) {
+  const {boundary, ...payload} = body;
+  const moving = ['previous','next','return'].includes(action);
+  if ('boundary' in body && (!moving || action === 'return' || boundary !== true)) throw Error(refresh);
+  const result = decode(payload, !!write);
+  if (moving && (result.kind !== 'equation' || !body.equationId)) throw Error(refresh);
+  if (boundary) result.boundary = true;
   if (body.equationId) result.equationId = body.equationId;
   if (write) {
     const match = wordMatch(write.omml, result.omml);
@@ -147,6 +152,7 @@ export function createWordClient({ webview = wordWebView(), timeoutMs, onState }
   return Object.freeze({
     get capabilities() { return adapter.capabilities; },
     execute: adapter.execute,
+    navigate: adapter.navigate,
     selection: options => adapter.execute('read', options),
     insert: options => adapter.execute(adapter.state.kind === 'caret' ? 'insert' : 'replace', options),
     invalidate: adapter.invalidate, dispose: adapter.dispose,

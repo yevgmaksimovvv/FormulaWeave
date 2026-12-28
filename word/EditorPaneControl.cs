@@ -62,6 +62,12 @@ namespace FormulaWeave.Word
             finally { changing = false; }
         }
 
+        internal void QuickEdit()
+        {
+            if (!changing && surface != null && !IsDisposed && !Disposing && Visible)
+                surface.QuickEdit();
+        }
+
         internal void PollSelection()
         {
             if (!changing && surface != null && !IsDisposed && !Disposing && Visible)

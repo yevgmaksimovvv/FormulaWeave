@@ -82,6 +82,8 @@ namespace FormulaWeave.Word
         [DispId(10)]
         void OpenEditor([MarshalAs(UnmanagedType.IDispatch)] object control);
 #if !PANE_PROOF
+        [DispId(12)]
+        void QuickEditor([MarshalAs(UnmanagedType.IDispatch)] object control);
         [DispId(11)]
         void SwitchSide([MarshalAs(UnmanagedType.IDispatch)] object control);
 #endif
@@ -186,13 +188,15 @@ namespace FormulaWeave.Word
                 @"                  <command idMso=""Copy"" onAction=""DocsCopy"" />" + "\r\n" +
                 @"                  <command idMso=""Paste"" onAction=""DocsPaste"" />" + "\r\n" +
                 @"                </commands>" + "\r\n" +
-                @"                <ribbon><tabs><tab id=""FormulaWeaveTab"" label=""FormulaWeave"">" + "\r\n" +
+                @"                <ribbon><tabs><tab id=""FormulaWeaveTab"" keytip=""YFW"" label=""FormulaWeave"">" + "\r\n" +
                 @"                  <group id=""FormulaWeaveGroup"" label=""Формулы"">" + "\r\n" +
                 @"                    <button id=""FormulaWeaveEditor"" label=""Открыть редактор"" size=""large""" + "\r\n" +
                 @"                      imageMso=""EquationInsert"" onAction=""OpenEditor""" + "\r\n" +
                 @"                      screentip=""Редактор FormulaWeave""" + "\r\n" +
                 @"                      supertip=""Покажите или сверните редактор у края документа."" />" + "\r\n" +
 #if !PANE_PROOF
+                @"                    <button id=""FormulaWeaveQuick"" label=""Править здесь"" keytip=""Q""" + "\r\n" +
+                @"                      imageMso=""EquationInsert"" onAction=""QuickEditor"" />" + "\r\n" +
                 @"                    <button id=""FormulaWeaveSide"" label=""Сменить сторону"" onAction=""SwitchSide""" + "\r\n" +
                 @"                      supertip=""Закрепите открытую панель у другого края документа."" />" + "\r\n" +
 #endif
@@ -205,6 +209,11 @@ namespace FormulaWeave.Word
                 @"                    <labelControl id=""FormulaWeaveDocsState"" getLabel=""DocsStatus"" />" + "\r\n" +
                 @"                  </group>" + "\r\n" +
                 @"                </tab></tabs></ribbon>" + "\r\n" +
+#if !PANE_PROOF
+                @"                <contextMenus><contextMenu idMso=""ContextMenuEquation"">" + "\r\n" +
+                @"                  <button id=""FormulaWeaveEquation"" label=""Править в FormulaWeave"" onAction=""QuickEditor"" />" + "\r\n" +
+                @"                </contextMenu></contextMenus>" + "\r\n" +
+#endif
                 @"            </customUI>";
         }
 

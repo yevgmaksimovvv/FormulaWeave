@@ -78,13 +78,13 @@ namespace FormulaWeave.Word
         }
 
         internal EditorBridge(object application, object core, object document, object window,
-            Func<bool> active, IWordSession session = null, bool fixedTarget = false)
+            Func<bool> active, IWordSession session = null, bool fixedTarget = false, Func<bool> foreground = null)
         {
             owner = core;
             this.application = application;
             this.active = active;
             this.fixedTarget = fixedTarget;
-            editor = new Bridge(session ?? new WordSession(application, Current),
+            editor = new Bridge(session ?? new WordSession(application, Current, foreground),
                 delegate { tools.Reset(); }, Rebind, Current, fixedTarget);
             Bind(document, window);
         }

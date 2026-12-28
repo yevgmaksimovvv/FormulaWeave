@@ -601,3 +601,43 @@ test('Возврат из библиотеки перечитывает цель
   assert.equal(view.getDraft().source,omml('b'));
   assert.ok(apply.disabled);
 });
+
+test('Переход по трём уравнениям сохраняет правку при возврате в текст и на границе',async t=>{
+  const {webview,editor,controller,apply}=open();
+  t.after(()=>controller.dispose());
+  const select=(value,extra={})=>webview.select('equation',{omml:omml(value),equationId:value.repeat(32),...extra});
+  select('a');
+  await controller.ready;
+  const click=name=>editor.buttons.get('word-'+name).click();
+  const next=async (action,value,extra)=>{
+    const operation=click(action);
+    const sent=webview.sent.at(-1);
+    assert.equal(sent.action,action);
+    assert.deepEqual(Object.keys(sent).sort(),['action','documentId','id','token','version','windowId']);
+    select(value,extra);
+    await operation;
+  };
+  await next('previous','a',{boundary:true});
+  await next('next','b');
+  assert.equal(editor.getDraft().source,omml('b'));
+  await next('next','c');
+  editor.edit('q');
+  const draft=editor.getDraft();
+  await next('return','c');
+  assert.deepEqual(editor.getDraft(),draft);
+  const n=webview.sent.length;
+  await click('next');
+  assert.equal(webview.sent.length,n);
+  await next('next','c',{boundary:true});
+  assert.deepEqual(editor.getDraft(),draft);
+  await click('previous');
+  await next('previous','b');
+  assert.equal(editor.getDraft().source,omml('b'));
+  const moving=click('next');
+  editor.edit('z');
+  select('c');
+  await moving;
+  assert.equal(editor.getDraft().source,'z');
+  assert.ok(apply.disabled);
+  assert.ok(webview.sent.every(item=>!['insert','replace'].includes(item.action)));
+});

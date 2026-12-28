@@ -54,7 +54,13 @@ namespace FormulaWeave.Word
             finally { routing = false; }
         }
 
-        public void OpenEditor(object control)
+        public void OpenEditor(object control) { RequestEditor(control, false); }
+        public void QuickEditor(object control)
+        {
+            if (control != null) RequestEditor(control, true);
+        }
+
+        private void RequestEditor(object control, bool quick)
         {
             var owner = dispatcher;
             if (owner == null) return;
@@ -68,12 +74,12 @@ namespace FormulaWeave.Word
                     toggle ? (object)((dynamic)control).Context : (object)((dynamic)application).ActiveWindow;
                 object doc = view == null ? null : (object)((dynamic)view).Document;
                 if (toggle && view == null) return;
-                owner.BeginInvoke((MethodInvoker)delegate { RouteEditor(owner, view, doc, toggle); });
+                owner.BeginInvoke((MethodInvoker)delegate { RouteEditor(owner, view, doc, toggle && !quick, quick); });
             }
             catch (Exception error) { HostTrace.Record("dispatch-failed", error); }
         }
 
-        private void RouteEditor(Control owner, object view, object doc, bool toggle)
+        private void RouteEditor(Control owner, object view, object doc, bool toggle, bool quick)
         {
             if (routing || owner != dispatcher || application == null) return;
             routing = true;
@@ -104,7 +110,7 @@ namespace FormulaWeave.Word
                     paneTimer.Tick += delegate { RefreshPanes(owner); };
                     paneTimer.Start();
                 }
-                entry.Open(paneFactory, toggle);
+                entry.Open(paneFactory, toggle, quick);
             }
             catch (Exception error)
             {
@@ -273,11 +279,12 @@ namespace FormulaWeave.Word
                 return true;
             }
 
-            internal void Open(ICTPFactory factory, bool toggle)
+            internal void Open(ICTPFactory factory, bool toggle, bool quick)
             {
                 if (!Current()) return;
                 if (form != null && !form.IsDisposed)
                 {
+                    if (quick) return;
                     if (form.WindowState == FormWindowState.Minimized) form.WindowState = FormWindowState.Normal;
                     if (Current()) form.Activate();
                     return;
@@ -310,6 +317,7 @@ namespace FormulaWeave.Word
                         if (!Current()) { surface.InvalidateTarget(); return; }
                         visible = active = true;
                         surface.Start(app, view, doc, Eligible);
+                        if (quick && Eligible()) surface.QuickEdit();
                         return;
                     }
                     catch (Exception error)
@@ -327,6 +335,7 @@ namespace FormulaWeave.Word
                     }
                 }
                 if (!Current()) return;
+                if (quick) return;
                 form = new EditorForm(app, view, Current);
                 try
                 {

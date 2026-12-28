@@ -148,6 +148,54 @@ namespace FormulaWeave.Tests
             Check(app.ActiveDocument.Writes == 0 && app.UndoRecord.Starts == 0, "stale target modified document");
         }
 
+        private static void FollowNeighbours()
+        {
+            var app = new FakeWord();
+            var doc = app.ActiveDocument;
+            doc.Examples = new[] {2, 8, 14};
+            doc.Text = "A x/7 B x/7 C x/7 D\r";
+            string initial = doc.Text;
+            doc.Package = EquationXml.Package(Fraction("x"));
+            doc.Range(2, 5).Select();
+            bool focused = true;
+            var channel = new Bridge(new WordSession(app, null, () => focused), trackEquations:true);
+            int next = 0;
+            Func<string> id = () => "formulaweave.word." + ++next;
+            Func<object, Dictionary<string, object>> send = data =>
+                (Dictionary<string, object>)Json.DeserializeObject(channel.Dispatch(Json.Serialize(data)));
+            Func<Dictionary<string, object>> read = () => send(new { version = 1, action = "selection",
+                id = id(), refresh = true });
+            Func<Dictionary<string, object>, string, Dictionary<string, object>> go = (from, action) =>
+                send(new { version = 1, action, id = id(), documentId = from["documentId"],
+                    windowId = from["windowId"], token = from["token"] });
+            var first = read();
+            var left = go(first, "previous");
+            Check((bool)left["boundary"] && !Equals(left["token"], first["token"]) &&
+                Equals(first["equationId"], left["equationId"]), "first equation boundary");
+            var second = go(left, "next");
+            Check((bool)second["ok"] && app.ActiveWindow.Selection.Range.Start == 8 &&
+                !Equals(first["equationId"], second["equationId"]), "next identical fraction");
+            var third = go(second, "next");
+            Check((bool)third["ok"] && app.ActiveWindow.Selection.Range.Start == 14, "third equation");
+            var right = go(third, "next");
+            Check((bool)right["boundary"] && app.ActiveWindow.Selection.Range.Start == 14, "last equation");
+            var back = go(right, "previous");
+            Check(Equals(back["equationId"], second["equationId"]) && app.ActiveWindow.Selection.Range.Start == 8,
+                "return to middle");
+            var text = go(back, "return");
+            Check((bool)text["ok"] && app.ActiveWindow.Returns == 1, "manual return");
+            Check(!(bool)go(back, "next")["ok"], "reject replay");
+            var selected = read();
+            focused = false;
+            Check(!(bool)go(selected, "return")["ok"] && app.ActiveWindow.Returns == 1, "foreign foreground");
+            focused = true;
+            selected = read();
+            doc.Text = "Z" + initial.Substring(1);
+            Check(!(bool)go(selected, "next")["ok"] && app.ActiveWindow.Selection.Range.Start == 8,
+                "no jump after the story changed");
+            Check(doc.Writes == 0 && doc.Undos == 0 && app.UndoRecord.Starts == 0, "navigation never writes");
+        }
+
         private static void ObserveWithoutWriting()
         {
             var app = new FakeWord();
@@ -600,7 +648,15 @@ namespace FormulaWeave.Tests
             var xml = XElement.Parse(ribbon);
             XNamespace ns = "http://schemas.microsoft.com/office/2009/07/customui";
             var buttons = xml.Descendants(ns + "button").ToArray();
-            Check(buttons.Length == 2, "editor and docking controls");
+            Check(buttons.Length == 4, "editor, docking, quick and context controls");
+            var quick = buttons.Single(b => (string)b.Attribute("id") == "FormulaWeaveQuick");
+            var menu = xml.Descendants(ns + "contextMenu").Single();
+            Check((string)menu.Attribute("idMso") == "ContextMenuEquation" &&
+                (string)menu.Element(ns + "button").Attribute("onAction") == "QuickEditor" &&
+                (string)quick.Attribute("keytip") == "Q" &&
+                (string)xml.Descendants(ns + "tab").Single().Attribute("keytip") == "YFW" &&
+                (string)quick.Attribute("onAction") == "QuickEditor" &&
+                typeof(IRibbonCommands).GetMethod("QuickEditor") != null, "quick entry points");
             var button = buttons.Single(b => (string)b.Attribute("id") == "FormulaWeaveEditor");
             var side = buttons.Single(b => (string)b.Attribute("id") == "FormulaWeaveSide");
             Check((string)button.Attribute("onAction") == "OpenEditor" &&
@@ -660,6 +716,7 @@ namespace FormulaWeave.Tests
                 Session();
                 VisibleSession();
                 ObserveWithoutWriting();
+                FollowNeighbours();
                 Protocol();
                 VerifyHistoryBoundary();
                 VerifyWrites();
