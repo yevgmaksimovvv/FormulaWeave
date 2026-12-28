@@ -45,10 +45,14 @@ jobs:
           export PYTHONUNBUFFERED=1
           printf 'pcm.!default { type null }\n' > "$XDG_RUNTIME_DIR/virtual-sound"
           export ALSA_CONFIG_PATH="$XDG_RUNTIME_DIR/virtual-sound"
+          printf 'pcm.null { type null }\n' >> "$ALSA_CONFIG_PATH"
           export SPEECHD_ADDRESS="unix_socket:$XDG_RUNTIME_DIR/speech-dispatcher/speechd.sock"
+          mkdir -p "$XDG_RUNTIME_DIR/profile"
+          printf '%s\n' 'AudioOutputMethod "alsa"' 'AudioALSADevice "null"' 'AddModule "espeak-ng" "sd_espeak-ng" "espeak-ng.conf"' 'DefaultModule espeak-ng' > "$XDG_RUNTIME_DIR/profile/speechd.conf"
+          cp -r /etc/speech-dispatcher/modules "$XDG_RUNTIME_DIR/profile/"
           mkdir -p "$XDG_RUNTIME_DIR/speech-dispatcher"
-          speech-dispatcher -d -t 0
-          orca --disable=braille --debug-file="$FW_READER_LOG" > "$RUNNER_TEMP/orca-output" 2>&1 &
+          speech-dispatcher -d -t 0 -C "$XDG_RUNTIME_DIR/profile"
+          /usr/bin/python3 -c 'import faulthandler,runpy; faulthandler.dump_traceback_later(12,repeat=True); runpy.run_path("/usr/bin/orca",run_name="__main__")' --disable=braille --debug-file="$FW_READER_LOG" > "$RUNNER_TEMP/orca-output" 2>&1 &
           reader=$!
           trap 'kill "$reader" "$manager" 2>/dev/null || true' EXIT
           for i in {1..15}; do
@@ -64,6 +68,9 @@ jobs:
             grep -Ei 'error|exception|invalid|unrecognized' "$RUNNER_TEMP/orca-output" | head -8 || true
             exit 1
           fi
-          node tests/ui/orca.mjs
+          if ! node tests/ui/orca.mjs; then
+            grep -E '^  File "/usr/.*(orca|speechd|gi/|python3)' "$RUNNER_TEMP/orca-output" | tail -34 || true
+            exit 1
+          fi
           kill -0 "$reader"
           SHELL
