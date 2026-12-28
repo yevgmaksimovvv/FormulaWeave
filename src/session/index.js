@@ -162,7 +162,7 @@ export function createSession(initialReading = 'fraction') {
     const draft = makeDraft(text,'omml',{
       context:state.draft.context, ...options, tree, warnings:[...warnings,...(options.warnings??[])],
     });
-    record({draft, view:state.view==='auto'?'latex':state.view, saved:state.saved ?? (state.draft.ready?state.draft:null)});
+    record({draft:decorate(draft,options.appearance), view:state.view==='auto'?'latex':state.view, saved:state.saved ?? (state.draft.ready?state.draft:null)});
   }
   // A local recovery is independent even if the source came from Word.
   // An incomplete draft must remain editable without parsing a host address.

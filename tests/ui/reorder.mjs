@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { parseFormula } from '../../src/core/index.js';
+
+const tree=(text,format='latex')=>parseFormula(text,format).tree;
+
+export async function reorder(browser,browserPage) {
+  for(const mouse of [false,true]) {
+    const {id,fill,press,click,value,source,setTarget,writes,paste,shot,finish}=
+      await browserPage(browser,1280,950,1,false,null,mouse?'move-mouse':'move-keys');
+    const pick=(path,n)=>id('reorder').locator('[data-from="'+path+'"][data-term="'+n+'"]');
+    const apply=id('applyReorder');
+    async function enter(node) {
+      await node.waitFor();
+      for(let i=0;i<80;i++) {
+        if(await node.evaluate(el=>el===document.activeElement)) return press('Enter');
+        await press('Tab');
+      }
+      assert.fail('Недоступно по Tab '+node);
+    }
+    const preview=async text=>assert.deepEqual(tree(await id('reorderPreview').evaluate(el=>el.value??el.textContent)),tree(text));
+    const check=async text=>assert.deepEqual(tree(await value(),'mathlive'),tree(text));
+    if(!mouse) {
+      await fill('a+b');
+      await press('Alt+8');
+      await enter(pick('',''));
+      await enter(id('wrapFence'));
+      await preview('(a+b)');
+      await press('Escape');
+      assert.equal(await source(),'a+b');
+      await press('Alt+1','Control+z');
+      assert.equal(await source(),'');
+      await press('Control+y','Alt+8');
+      await enter(pick('',''));
+      await enter(id('wrapFraction'));
+      await preview('\\frac{a+b}{1}');
+      assert.equal(await source(),'a+b');
+      await enter(apply);
+      await check('\\frac{a+b}{1}');
+      await press('Alt+1','Control+z');
+      assert.equal(await source(),'a+b');
+    }
+
+    const before='\\frac{a+b_i^2}{\\frac{c}{d}+e}', after='\\frac{a}{\\frac{c}{d}+b_i^2+e}';
+    await fill(before);
+    const from=pick('numerator',1), to=id('reorder').locator('[data-to="denominator"][data-at="1"]');
+    if(mouse) {
+      await click('structure');
+      await click('openReorder');
+      await from.dragTo(pick('numerator',0));
+      assert.equal(await from.getAttribute('aria-pressed'),'false');
+      assert.ok(await apply.isDisabled());
+      await from.dragTo(to);
+      assert.ok(await to.evaluate(el=>el.hasAttribute('data-point')));
+    } else {
+      await press('Alt+8');
+      await enter(from);
+      await enter(to);
+    }
+    await preview(after);
+    assert.equal(await source(),before);
+    await shot('preview');
+    if(mouse) await apply.click();
+    else await enter(apply);
+    const copies=[];
+    for(const text of [after,before]) {
+      if(text===before) {
+        await press('Alt+1','Control+z');
+        assert.equal(await source(),before);
+      }
+      await check(text);
+      for(const format of ['latex','omml']) {
+        await setTarget(format);
+        const n=(await writes()).length;
+        await click('copy');
+        const out=(await writes())[n];
+        assert.deepEqual(tree(out,format),tree(text));
+        copies.push([out,text]);
+      }
+    }
+    await press('Alt+1','Control+y');
+    await check(after);
+    for(const [out,text] of copies) {
+      await click('clear');
+      assert.equal(await paste({'text/plain':out}),false);
+      await check(text);
+    }
+    await finish();
+  }
+}

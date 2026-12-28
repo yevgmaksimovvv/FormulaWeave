@@ -740,3 +740,14 @@ dialog header {gap:8px;margin-bottom:16px}
 .task-guide summary:focus-visible {outline-offset:0}
 .task-guide details p {font-size:14px}
 .task-guide code,.task-guide kbd {white-space:normal;overflow-wrap:anywhere}
+
+#reorder button,#openReorder {white-space:normal;overflow-wrap:anywhere;max-width:100%;border:1px solid var(--line)}
+#openReorder,#reorderGroups,.wrap-actions {margin-top:12px}
+#reorderGroups {max-height:38dvh;overflow:auto;padding:5px}
+.move-group,.wrap-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.move-group+.move-group {margin-top:12px}
+.move-group strong {width:100%;font-size:14px}
+#reorder [draggable=true] {cursor:grab}
+#reorder [data-to] {color:var(--accent-strong);border-style:dashed}
+#reorder [aria-pressed=true],#reorder [data-point] {outline:2px solid currentColor;outline-offset:-3px;background:var(--accent-strong);color:white}
+#reorderPreview {display:block;white-space:pre-wrap;overflow-wrap:anywhere}

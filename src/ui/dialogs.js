@@ -6,7 +6,7 @@ const examples=[
   ['Площадь круга','S=\\pi r^2','<mi>S</mi><mo>=</mo><mi>π</mi><msup><mi>r</mi><mn>2</mn></msup>'],
   ['Интеграл','\\int_0^1 x^2\\,dx=\\frac13','<msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup><msup><mi>x</mi><mn>2</mn></msup><mi>d</mi><mi>x</mi><mo>=</mo><mfrac><mn>1</mn><mn>3</mn></mfrac>']
 ];
-export function setupDialogs(load,description,settings) {
+export function setupDialogs(load,description,settings,reorder) {
   const dialog=$('dialog'), body=$('dialogBody');
   let reviewObserver;
   function open(title,html) {
@@ -39,6 +39,7 @@ export function setupDialogs(load,description,settings) {
     <dt>К быстрому вводу</dt><dd><kbd>Alt + 2</kbd></dd>
     <dt>К инструментам</dt><dd><kbd>Alt + 3</kbd></dd>
     <dt>Структура формулы</dt><dd><kbd>Alt + 4</kbd></dd>
+    <dt>Перенос и обёртки</dt><dd><kbd>Alt + 8</kbd></dd>
     <dt>Поиск символов и шаблонов</dt><dd><kbd>Alt + 5</kbd></dd>
     <dt>Копировать формулу</dt><dd><kbd>Ctrl + C</kbd></dd>
     <dt>Вставить в формулу</dt><dd><kbd>Ctrl + V</kbd></dd>
@@ -97,6 +98,11 @@ export function setupDialogs(load,description,settings) {
   $('structure').onclick=()=>{
     open('Структура формулы','<p class="readable"></p>');
     body.firstElementChild.textContent=description();
+    const action=document.createElement('button');
+    action.id='openReorder';
+    action.textContent='Перенести или обернуть · Alt + 8';
+    action.onclick=reorder;
+    body.append(action);
   };
 
   function copyDialog({title, message, text, warnings=[], confirm}) {
@@ -197,5 +203,5 @@ export function setupDialogs(load,description,settings) {
       choose(item);
     });
   }
-  return {copyDialog,search};
+  return {copyDialog,search,open};
 }
