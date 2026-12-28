@@ -88,6 +88,45 @@ namespace FormulaWeave.Tests
             }
         }
 
+        // Compare dispatcher scheduling and a synthetic handshake separately.
+        // No real process, document, WebView2 or operating system clipboard.
+        private static void CompareStartup()
+        {
+            var samples = new List<object>();
+            for (int pair = -1; pair < 20; pair++)
+                foreach (bool withDocument in new[] { false, true })
+                    foreach (bool prepare in new[] { pair % 2 == 0, pair % 2 != 0 })
+                    {
+                        var app = new FakeWord();
+                        if (!withDocument)
+                        {
+                            app.ActiveWindow = null;
+                            app.ActiveDocument = null;
+                            app.Documents.Count = 0;
+                        }
+                        var host = new ServiceCase(app);
+                        var queue = new Queue<Action>();
+                        var clock = Stopwatch.StartNew();
+                        var startup = new DocsStartup(queue.Enqueue, host.Service.Start);
+                        if (prepare) startup.Queue();
+                        var posted = clock.ElapsedTicks;
+                        while (queue.Count != 0) queue.Dequeue()();
+                        if (prepare)
+                        {
+                            host.Loaded();
+                            host.Receive(host.Ready());
+                        }
+                        var elapsed = clock.ElapsedTicks;
+                        Check(!startup.Requested && host.Service.Ready == prepare && host.Untouched &&
+                            host.Starts == (prepare ? 1 : 0), "model startup ownership");
+                        if (pair >= 0) samples.Add(new { pair, withDocument, prepare, posted, elapsed });
+                        startup.Disable();
+                        host.Service.Dispose();
+                    }
+            Console.WriteLine("Synthetic startup frequency " + Stopwatch.Frequency);
+            foreach (var sample in samples) Console.WriteLine("Synthetic startup " + Json.Serialize(sample));
+        }
+
         private static void StartupChecks()
         {
             var queue = new Queue<Action>();
@@ -156,6 +195,7 @@ namespace FormulaWeave.Tests
         private static void ServiceTests()
         {
             StartupChecks();
+            CompareStartup();
             Check(DocsCopy.Prepare(null) == null && DocsCopy.Prepare("bad") == null &&
                 DocsCopy.Prepare(Latex).UnicodeText.SequenceEqual(System.Text.Encoding.Unicode.GetBytes(Latex + "\0")),
                 "prepare a complete CF_UNICODETEXT value without clipboard");

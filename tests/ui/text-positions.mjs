@@ -13,7 +13,7 @@ export async function textPositions(browser,browserPage) {
   await setTarget('mathml');
   async function checkCopy(input) {
     const n=(await writes()).length;
-    await click('copy');
+    await click('copyAs');
     const copies=await writes();
     assert.equal(copies.length,n+1,input+' · '+await id('warning').innerText());
     assert.deepEqual(parseFormula(copies.at(-1),'mathml').tree,tree(input));
@@ -60,7 +60,7 @@ export async function textPositions(browser,browserPage) {
 
   async function requiresReview() {
     const n=(await writes()).length;
-    await click('copy');
+    await click('copyAs');
     assert.ok(await id('dialog').isVisible());
     assert.equal((await writes()).length,n);
     await press('Escape');

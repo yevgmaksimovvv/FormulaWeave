@@ -56,7 +56,7 @@ async function author(ui) {
   await ui.audit('style-360');
   for (const target of ['ascii', 'docs', 'word']) {
     await find('#target').selectOption(target);
-    await click('#copy');
+    await click('#copyAs');
     await find('#dialog[open]').waitFor();
     assert.match(await find('#dialogBody').innerText(), target === 'ascii' ? /цвет/ : /структур|оформлен/);
     await press('Escape');
@@ -203,7 +203,7 @@ async function transfer(ui) {
   assert.equal(JSON.parse(await ui.download()).items[0].review, true);
   await ui.insert();
   await find('#target').selectOption('mathml');
-  await click('#copy');
+  await click('#copyAs');
   await find('#dialogBody').filter({hasText:/структур/}).waitFor();
   assert.deepEqual(await page.evaluate(() => navigator.clipboard.writes), []);
   await press('Escape');

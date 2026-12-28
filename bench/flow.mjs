@@ -17,7 +17,7 @@ function script(route) {
       : keys(...'sqrtx+1','ArrowRight',...'/y-2'),
     edited:keys('Backspace','3'),
     copy:plain ? ['menu-toggle','menu-copy','menu-mathml'].map(name => click('MATH-FIELD',name))
-      : [click('copy','copy')],
+      : [click('copyAs','copyAs')],
     reedit:keys('Backspace','4'),
   };
 }

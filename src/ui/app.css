@@ -802,3 +802,21 @@ dialog header {gap:8px;margin-bottom:16px}
 #unit {min-height:32px;padding:4px 7px;font-size:13px;color:var(--accent-strong);background:var(--tint);margin-top:6px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #unitPreset {display:block;width:100%;margin:5px 0 12px;border:1px solid var(--line);border-radius:6px;padding:8px}
 #unitPreview {display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--accent-strong)}
+
+.titlebar,.actions {flex-wrap:wrap}
+.actions {max-width:100%}
+#copyAs {align-self:stretch;color:white;background:var(--accent);border-radius:0;border-left:1px solid #ffffff68}
+#copyAs:hover:enabled {background:var(--accent-strong);color:white}
+#copyAs:disabled {color:#646b86;background:#e6e8f6}
+@media(max-width:455px) {
+  .actions .export {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  #copy {grid-column:1/-1;border-radius:11px 11px 0 0}
+  #copyAs {font-size:13px;border-radius:0 0 0 11px;border:0}
+  .target {border-radius:0 0 11px 0}
+  .target select {width:100%}
+}
+@media(max-width:310px) {
+  .actions .export {grid-template-columns:minmax(0,1fr)}
+  #copyAs {border-radius:0}
+  .target {border-radius:0 0 11px 11px}
+}
