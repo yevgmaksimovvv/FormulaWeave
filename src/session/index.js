@@ -151,10 +151,10 @@ export function createSession(initialReading = 'fraction') {
   }
   function applyUnit(source,start,end,value) {
     requireCommitted();
-    const {draft,caret}=unitEdit(state,source,start,end,value);
+    const {draft,caret,losses}=unitEdit(state,source,start,end,value);
     record({draft,view:draft.format,inputFormat:draft.format,
       saved:state.saved ?? (state.draft.source ? state.draft : null),
-      losses:state.losses,textWarning:state.textWarning});
+      losses,textWarning:state.textWarning});
     return caret;
   }
   function setAppearance(options) {

@@ -60,7 +60,7 @@ for (const [i,name] of files.entries()) {
   assert.equal(after.characters,before.characters);
   assert.equal(after.powers,before.powers);
   assert.deepEqual(after.segments,before.segments);
-  if (!same) console.log('Reimport differs',units[i],before.exactTree,after.exactTree);
+  assert.ok(same,'The reimported formula changed for '+units[i]);
   delete before.exactTree;
   delete after.exactTree;
   assert.deepEqual(await readFile(join(root,name)),Buffer.from(originals[i]));

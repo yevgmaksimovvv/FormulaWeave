@@ -1,5 +1,4 @@
 import { parseFormula, serializeFormula } from '../core/index.js';
-import { keyboardWords } from '../core/notation.js';
 import { row, script, text } from '../core/tree.js';
 import { unique } from '../core/model.js';
 import { makeDraft } from './draft.js';
@@ -68,15 +67,21 @@ export function unitEdit({draft,view,losses},source,start,end,value) {
     throw Error('В текущем виде отличается структура или оформление. Вернитесь к исходнику.');
   }
   for(const token of source.matchAll(/\\[a-zA-Z]+|[a-zA-Z]+/g)) {
-    if(!token[0].startsWith('\\') && (format==='latex' || !keyboardWords.has(token[0]))) continue;
+    if(!token[0].startsWith('\\') && format==='latex') continue;
     if([start,end].some(i=>i>token.index && i<token.index+token[0].length)) throw Error(boundary);
   }
   const unit=unitTree(value);
-  const insert=piece=>source.slice(0,start)+piece+source.slice(end);
+  // Preserve structural whitespace outside quoted unit text. In a keyboard
+  // expression the gap in 1/2 m ends the denominator before the unit.
+  const selected=source.slice(start,end);
+  const gap = format!=='latex' && (/^[ \t]/.test(selected) || /^[ \t]/.test(value)) ? ' ' : '';
+  const tail = format!=='latex' && /[ \t]$/.test(selected) ? ' ' : '';
+  const insert=piece=>source.slice(0,start)+gap+piece+tail+source.slice(end);
   const expected=substitute(parseFormula(insert(marker),format).tree,unit);
   const piece=serializeFormula(unit,format);
   const next=makeDraft(insert(piece.text),format,{context:draft.context,
     warnings:unique(losses,draft.warnings,shown.warnings,piece.warnings)});
   if(!next.ready || JSON.stringify(expected)!==JSON.stringify(next.tree)) throw Error(boundary);
-  return {draft:next,caret:start+piece.text.length};
+  return {draft:next,caret:start+gap.length+piece.text.length+tail.length,
+    losses:unique(losses,draft.provenance,shown.warnings,piece.warnings)};
 }
