@@ -1,0 +1,40 @@
+name: First input timing
+on:
+  pull_request:
+    branches: [main]
+    paths: &inputs
+      - '.github/workflows/launch.yml'
+      - 'bench/launch.mjs'
+      - 'src/start.js'
+      - 'src/ui/mathlive-field.js'
+  push:
+    branches: [main]
+    paths: *inputs
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/node
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - uses: ./.github/actions/chromium
+      - name: Alternate parent and current build on fresh and reloaded pages
+        shell: bash
+        run: |
+          set -euo pipefail
+          prior="$(mktemp -d "$RUNNER_TEMP/launch.XXXXXXXX")"
+          git rev-parse HEAD^1 HEAD
+          git archive HEAD^1 | tar -xf - -C "$prior"
+          (
+            cd "$prior"
+            npm ci --ignore-scripts --no-audit --no-fund
+            npm run build
+          )
+          node bench/launch.mjs "$prior/dist"
