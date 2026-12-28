@@ -16,10 +16,6 @@ async function shot(ui,name,selector) {
   await mkdir('test-results',{recursive:true});
   await writeFile('test-results/'+name+'.png',image);
   console.log('Help example',name,image.length);
-  if(process.argv.includes('--emit-examples')) {
-    const data=image.toString('base64');
-    for(let i=0;i<data.length;i+=2048) console.log('FW'+name.toUpperCase(),i,data.slice(i,i+2048));
-  }
 }
 
 await freshProfile(profile=>run(profile,async ui=>{
@@ -79,3 +75,26 @@ await freshProfile(profile=>run(profile,async ui=>{
   assert.equal(await page.evaluate(()=>window.chrome.webview.calls.at(-1).action),'insert');
   console.log('Guide Word insertion via simulated channel OK');
 },{virtual:true,init:installHost}));
+
+await freshProfile(profile=>run(profile,async ui=>{
+  const {find,click,page,press}=ui;
+  for(const width of [320,1140]) {
+    await page.setViewportSize({width,height:720});
+    await click('#guide');
+    await find('#dialog[open] .task-guide').waitFor();
+    assert.equal(await find('.task-guide summary').count(),8);
+    for(const text of ['Исправить знаменатель','Восстановить черновик','Отменить группу правок']) {
+      const row=find('.task-guide summary').filter({hasText:text});
+      await row.focus();
+      await press('Enter');
+      assert.ok(await row.evaluate(node=>node.parentElement.open));
+      assert.ok(await row.evaluate(node=>node.parentElement.innerText.includes('Ctrl + Z')));
+    }
+    await ui.audit('tasks-'+width);
+    assert.ok(await find('#dialog').evaluate(el=>el.clientWidth>=el.scrollWidth-1));
+    await press('Escape');
+    await find('#dialog').waitFor({state:'hidden'});
+    assert.equal(await ui.source(),'');
+  }
+  console.log('Offline guide, keyboard, edit, recovery and group undo OK');
+}));
