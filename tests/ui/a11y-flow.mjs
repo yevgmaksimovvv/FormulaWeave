@@ -62,6 +62,15 @@ async function flow({page,find,press,source,message}, report) {
   assert.equal(await focus(),'editor');
   await press('4');
   assert.ok(await find('#warning').isHidden());
+  await press('Backspace','Alt+4');
+  await page.waitForTimeout(500);
+  assert.equal(await find('#editorAlert').textContent(),'');
+  await press('Escape');
+  await page.waitForFunction(msg=>document.querySelector('#editorAlert').textContent===msg,report.alert);
+  await press('4');
+  assert.ok(await find('#warning').isHidden());
+  await press('Backspace','4');
+  await page.waitForTimeout(500);
   await check(4);
   assert.equal(await find('#editorAlert').textContent(),'');
   report.zoom = await find('#editor').evaluate(el=>{

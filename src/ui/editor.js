@@ -135,21 +135,27 @@ export function createEditor(mountField=mountMathField) {
   alertText.setAttribute('role','alert');
   alertText.setAttribute('aria-atomic','true');
   $('warning').after(alertText);
-  let alertTimer, lastAlert='';
-  function announceWarning(message) {
-    if(message===lastAlert) return;
-    lastAlert=message;
+  let alertTimer, pendingAlert='';
+  function deliverWarning() {
     clearTimeout(alertTimer);
-    alertText.textContent='';
-    if(!message) return;
-    // Coalesce intermediate keystrokes and let focus/selection settle.
+    if(!pendingAlert || alertText.textContent===pendingAlert) return;
     alertTimer=setTimeout(()=>{
       if(shell.getPanel()==='editor' && !document.querySelector('dialog[open]') &&
-          !$('warning').hidden && $('warning').textContent===message) {
-        alertText.textContent=message;
+          !$('warning').hidden && $('warning').textContent===pendingAlert) {
+        alertText.textContent=pendingAlert;
       }
     },350);
   }
+  function announceWarning(message) {
+    if(message===pendingAlert) return;
+    pendingAlert=message;
+    alertText.textContent='';
+    deliverWarning();
+  }
+  // An alert delayed behind a modal or a different panel stays pending.
+  document.addEventListener('close',deliverWarning,true);
+  shell.onPanelChange(deliverWarning);
+  new MutationObserver(deliverWarning).observe($('editorPanel'),{attributes:true,attributeFilter:['hidden']});
   function updateWarningFocus() {
     const box=$('warning');
     if(box.clientHeight>0 && box.scrollHeight>box.clientHeight) box.tabIndex=0;

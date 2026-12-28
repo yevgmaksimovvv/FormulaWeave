@@ -96,6 +96,9 @@ try {
   assert.equal(await formula(),'\\frac{x}{y8}');
   console.log('Orca structure speech order, keyboard focus, replacement, undo, redo and second edit OK');
   for (let attempt=0;attempt<3;attempt++) {
+    // Each attempt begins after the previous live message has cleared.
+    await page.waitForFunction(()=>!document.querySelector('#editorAlert').textContent);
+    await pause(1600);
     await keys('Alt+2','Alt+1');
     const beforeWarning=(await log()).length;
     await keys(...(attempt===0 ? ['Backspace','Backspace'] : ['Backspace']));
@@ -108,6 +111,12 @@ try {
         /SPEECH DISPATCHER: Speaking/i.test(line) && /Заполните.*знаменател/iu.test(line));
       if(announced) break;
       await pause(500);
+    }
+    if(!announced) {
+      const excerpt=(await log()).slice(beforeWarning).split('\n');
+      console.log('Alert event counts',excerpt.filter(l=>/Заполните/i.test(l)).length,
+        excerpt.filter(l=>/SPEECH DISPATCHER: Speaking/i.test(l)).length,
+        await page.locator('#editorAlert').textContent());
     }
     assert.ok(announced,'Orca did not dispatch the missing denominator warning on attempt '+(attempt+1));
     await keys('4');
