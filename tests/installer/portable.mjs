@@ -87,6 +87,18 @@ try {
   await page.goto(base + 'index.html');
   const shortcut = process.argv[3] === '--shortcut';
   await firstRun(page, shortcut ? 'Windows Shell Link' : 'extracted ZIP');
+  const keys=async(...values)=>{for(const key of values) await page.keyboard.press(key);};
+  await keys('Alt+1','Control+a','Backspace','Alt+3','Tab','Enter','x','Tab','4');
+  const formula=()=>page.locator('#editor').evaluate(el=>el.value);
+  assert.equal(await formula(),'\\frac{x}{4}');
+  await keys('Shift+ArrowLeft','7');
+  assert.equal(await formula(),'\\frac{x}{7}');
+  await keys('Control+z');
+  assert.equal(await formula(),'\\frac{x}{4}');
+  await keys('Control+y','Shift+ArrowLeft','8');
+  assert.equal(await formula(),'\\frac{x}{8}');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'editor');
+  console.log('Keyboard sequence x/4, x/7, undo and second edit x/8 OK',shortcut?'shortcut':'ZIP');
   await page.locator('#navigation [aria-controls="docx"]').click();
   assert.equal(workers.length, 0);
   await click('demo');

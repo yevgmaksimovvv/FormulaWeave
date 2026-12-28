@@ -35,7 +35,7 @@ export async function freshProfile(test) {
   }
 }
 
-export async function run(profile, test, {virtual = false, init} = {}) {
+export async function run(profile, test, {virtual = false, init, viewport = {width:1149,height:800}, forcedColors = 'none'} = {}) {
   const dist = resolve(virtual ? 'word/.cache/build/web' : 'dist');
   // A test-only binding is injected into the in-memory host fixture. File
   // mode below always runs the unmodified dist output, without any binding.
@@ -45,7 +45,7 @@ export async function run(profile, test, {virtual = false, init} = {}) {
   })).outputFiles[0].text;
   const ctx = await chromium.launchPersistentContext(profile, {
     headless:true, offline:true, locale:'ru-RU', serviceWorkers:'block', permissions:[],
-    viewport:{width:1149, height:800}, args:['--disable-background-networking'],
+    viewport, forcedColors, args:['--disable-background-networking'],
   });
   const errors = [];
   try {
