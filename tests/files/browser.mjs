@@ -615,6 +615,16 @@ await freshProfile(async profile => {
   });
   await run(profile,async ui => {
     const {find,click} = ui;
+    const mixed = '\\newcommand{\\R}{x}\r\n% keep\n\\R^n\\to\\R';
+    await start(ui);
+    await upload(ui,'mixed.tex',mixed);
+    await find(box).fill('% new\n'+visible(mixed));
+    await find(box).fill('% new\n'+visible(mixed).replace('^n','^3'));
+    await verify(ui,'x3→x');
+    const saveCopy = ui.page.waitForEvent('download');
+    await click(submit);
+    const changed = await readFile(await (await saveCopy).path(),'utf8');
+    assert.equal(changed,'% new\r\n'+mixed.replace('^n','^3'));
     const sq = '\\newcommand{\\sq}[1]{#1^2}\n';
     await start(ui);
     await reject(ui,sq+'\\R',/неизвестный макрос.*\\R/i);

@@ -68,3 +68,11 @@ test('A bare project keeps every original byte around an exponent edit', async (
   assert.deepEqual(Buffer.from(edited),Buffer.from(original.replace('^n','^3')));
   assert.equal(previewProject(edited).text,edited);
 });
+
+test('Keep interior line endings across insertions and exponent changes',()=>{
+  const text = '\\newcommand{\\R}{x}\r\n% keep\n\\R^n\\to\\R';
+  const next = '% new\n'+text.replace(/\r\n/g,'\n');
+  const expected = '% new\r\n'+text.replace('^n','^3');
+  assert.equal(editProject(text,next.replace('^n','^3')),expected);
+  assert.equal(editProject(editProject(text,next),next.replace('^n','^3')),expected);
+});

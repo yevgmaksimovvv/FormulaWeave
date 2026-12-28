@@ -20,11 +20,29 @@ export function editProject(original, value) {
   while (left < right && old[left] === value[left]) left++;
   while (right > left && right-delta > left && value[right-1] === old[right-1-delta]) right--;
   const shift = breaks.length - (value.match(/\n/g)?.length ?? 0);
+  // Match complete, unambiguous unchanged lines between two edits in a
+  // single paste. The UI also updates the reference on each input event.
+  const offsets = new Map(), repeated = new Set();
+  const lines = shift ? value.split('\n') : [];
+  if (shift) {
+    for (const [i,line] of old.split('\n').entries()) {
+      if (offsets.has(line)) repeated.add(line);
+      else offsets.set(line,i);
+    }
+    const seen = new Set();
+    for (const line of lines) {
+      if (seen.has(line)) repeated.add(line);
+      seen.add(line);
+    }
+  }
   let index = 0;
   return bom + value.replace(/\n/g, (_,at) => {
     const i = index++;
     if (at >= right) return breaks[i+shift];
-    return at < left || !shift ? breaks[i] : breaks[0] ?? '\n';
+    if (at < left || !shift) return breaks[i];
+    const line = lines[i];
+    const previous = repeated.has(line) ? undefined : offsets.get(line);
+    return breaks[previous] ?? breaks[0] ?? '\n';
   });
 }
 

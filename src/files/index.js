@@ -279,7 +279,7 @@ export function installFormulaFiles(editor, opened) {
       refresh();
     }
     function showProject() {
-      const original = selected ? new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(selected.bytes) : '';
+      let original = selected ? new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(selected.bytes) : '';
       const area = textBox('Исходник проекта LaTeX',selected?.text ?? '');
       area.classList.add('ff-project');
       area.readOnly = false;
@@ -297,7 +297,11 @@ export function installFormulaFiles(editor, opened) {
         say();
         updateButtons();
       }
-      area.oninput = clear;
+      area.oninput = () => {
+        clear();
+        try { original = editProject(original,area.value); }
+        catch (error) { failure(error,'Проверьте размер записи.',true); }
+      };
       verify.onclick = () => {
         if (pending || mode !== 'macros' || !area.isConnected || !live()) return;
         clear();
