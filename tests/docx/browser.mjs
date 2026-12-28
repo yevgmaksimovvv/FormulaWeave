@@ -398,6 +398,49 @@ async function numberReport() {
   await done('Проверка номеров, переходы и исключения с сохранением плана замены');
 }
 
+async function notation() {
+  const { page, dw, name, click, upload, download, done } = await start();
+  const part = (a, b) => p(formula(fraction(run(a), run(b))));
+  const body = b => part('1', b) + part('1', 'T') + part('1 ', b) +
+    part('1', 'Т') + part('1', 'τ') + part('T', '1');
+  const original = sample(body('T'));
+  await upload(original);
+  await dw('document').waitFor();
+  await idle(page);
+  const group = name('notationGroup');
+  const blocked = async () => assert.ok(await dw('apply').isHidden() || await dw('apply').isDisabled());
+  await dw('filters').locator('[data-mode=repeats]').click();
+  await idle(page);
+  await group.selectOption({ index: 1 });
+  await idle(page);
+  assert.equal(await dw('rows').locator('.dw-row').count(), 3);
+  await blocked();
+  await dw('filters').locator('[data-mode=symbols]').click();
+  await idle(page);
+  await blocked();
+  const labels = await group.locator('option').allTextContents();
+  assert.ok(labels.some(label => label.includes('Т')));
+  assert.ok(labels.some(label => label.includes('τ')));
+  const denominator = labels.findIndex(label => label.includes('T') && /знаменател/i.test(label));
+  assert.ok(denominator > 0);
+  await group.selectOption({ index: denominator });
+  await idle(page);
+  await name('replace').fill('Z');
+  await idle(page);
+  assert.equal(await dw('rows').locator('.dw-row').count(), 3);
+  await click('all');
+  await dw('rows').locator('.dw-check input').nth(1).uncheck();
+  await idle(page);
+  assert.equal(await dw('rows').locator('.dw-added').count(), 2);
+  await click('apply');
+  const saved = (await download()).bytes;
+  assert.equal(xmlText(saved), xmlText(sample(body('Z'))));
+  assert.equal(openDocx(saved).search({ symbol: 'Z', role: 'denominator' }).length, 2);
+  await click('undo');
+  assert.deepEqual(unzipSync((await download()).bytes), unzipSync(original));
+  await done('Повтор дроби, алфавит, роль, исключение и отмена группы');
+}
+
 async function selection() {
   const { page, dw, name, click, upload, download, snapshot, done } = await start(930, 730);
   const math = formula(fraction(run('1'), run('x+x')));
@@ -1146,6 +1189,7 @@ try {
   await structure();
   await allNumberLocations();
   await numberReport();
+  await notation();
   await selection();
   await switchFile();
   await failures();

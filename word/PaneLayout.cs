@@ -73,6 +73,14 @@ namespace FormulaWeave.Word
             Position(pane, hwnd, side, width);
         }
 
+        internal static void Refit(object pane, int hwnd)
+        {
+            dynamic host = pane;
+            int width = (int)host.Width;
+            int next = Fit(width, hwnd);
+            if (next != width) host.Width = next;
+        }
+
         internal static void Switch(object pane, int hwnd)
         {
             dynamic host = pane;

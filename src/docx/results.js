@@ -93,7 +93,7 @@ function detailsFor(group, opts) {
       row.append(box, label);
       details.append(row);
     }
-    if (!entry.style && !opts.review && entry.canReplaceFragment) {
+    if (!opts.notation && !entry.notation && !entry.style && !opts.review && entry.canReplaceFragment) {
       const button = el('button', 'dw-fragment', group.length > 1 ? `Править фрагмент ${i + 1}` : 'Править фрагмент');
       button.onclick = () => opts.edit(entry, 'fragment');
       details.append(button);
@@ -113,12 +113,19 @@ export function resultRow(group, change, opts) {
   else if (opts.review) pick.innerHTML = glyph('checked');
   const location = el('div', 'dw-location');
   location.append(detailsFor(group, opts), el('span', '', where));
+  const descriptions = new Set();
+  for (const entry of group) {
+    if (!entry.notation) continue;
+    const { label, face, alphabet } = entry.notation;
+    descriptions.add([label, alphabet, face, roles[entry.role], entry.section].filter(Boolean).join(' · '));
+  }
+  for (const description of descriptions) location.append(el('span', 'dw-notation', description));
   if (group.length > 1) location.append(el('span', '', count(group.length, 'вхождение', 'вхождения', 'вхождений')));
   const action = el('button', 'dw-edit');
   action.innerHTML = glyph('edit');
   action.title = 'Открыть в редакторе';
   action.setAttribute('aria-label', action.title + '. ' + heading);
-  action.hidden = !!hit.style || !!change?.after.color || !hit.omml;
+  action.hidden = !!opts.notation || !!hit.notation || !!hit.style || !!change?.after.color || !hit.omml;
   action.onclick = () => opts.edit(hit, 'formula');
   row.append(pick, location);
   if (change) row.append(...comparison(change));

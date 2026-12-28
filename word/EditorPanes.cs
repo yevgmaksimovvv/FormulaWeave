@@ -233,7 +233,11 @@ namespace FormulaWeave.Word
                 {
                     if (surface == null || surface.IsDisposed) return false;
                     bool shown = (bool)((dynamic)task).Visible;
-                    if ((visible && !shown) || (resize > 0 && --resize == 0)) Remember();
+                    if ((visible && !shown) || (resize > 0 && --resize == 0))
+                    {
+                        if (shown && now) PaneLayout.Refit(task, hwnd);
+                        Remember();
+                    }
                     visible = shown;
                 }
                 return true;
@@ -250,9 +254,10 @@ namespace FormulaWeave.Word
                 }
                 if (factory != null || task != null)
                 {
+                    bool creating = task == null;
                     try
                     {
-                        if (task == null)
+                        if (creating)
                         {
                             task = factory.CreateCTP("FormulaWeave.EditorPane", "FormulaWeave", view);
                             if (!ReferenceEquals(view, (object)((dynamic)task).Window))
@@ -270,6 +275,7 @@ namespace FormulaWeave.Word
                             return;
                         }
                         if (!Current()) return;
+                        if (!creating) PaneLayout.Refit(task, hwnd);
                         ((dynamic)task).Visible = true;
                         if (!Current()) { surface.InvalidateTarget(); return; }
                         visible = active = true;
@@ -279,6 +285,14 @@ namespace FormulaWeave.Word
                     catch (Exception error)
                     {
                         HostTrace.Record("pane-unavailable", error);
+                        if (!creating)
+                        {
+                            // Failure to query or toggle an existing pane is not
+                            // permission to destroy the user's only live draft.
+                            active = false;
+                            if (surface != null && !surface.IsDisposed) surface.InvalidateTarget();
+                            return;
+                        }
                         DropPane();
                     }
                 }

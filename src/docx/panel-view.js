@@ -110,6 +110,8 @@ export function createPanel(editor) {
             <button type="button" data-mode="fragment" aria-pressed="false">Выражение</button>
             <button type="button" data-mode="text" aria-pressed="false">Текст</button>
             <button type="button" data-mode="style" aria-pressed="false">Оформление</button>
+            <button type="button" data-mode="symbols" aria-pressed="false">Обозначения</button>
+            <button type="button" data-mode="repeats" aria-pressed="false">Повторы</button>
           </div>
           <div id="dw-style" hidden>
             <label class="dw-field">Цвет символов
@@ -128,6 +130,8 @@ export function createPanel(editor) {
           ${select('format', 'Формат выражения')}
           ${select('sectionId', 'Раздел')}
           ${select('role', '<span id="dw-role-title">Роль символа</span>')}
+          ${select('notationGroup', 'Группа совпадений')}
+          <p id="dw-rule" hidden></p>
           ${tick('within', 'Включая вложенные выражения')}
           <details id="dw-advanced">
             <summary>${glyph('filters')}<span>Другие фильтры</span>${glyph('menu')}</summary>

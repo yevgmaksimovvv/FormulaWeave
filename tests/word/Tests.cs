@@ -460,19 +460,27 @@ namespace FormulaWeave.Tests
             Check(((System.Reflection.AssemblyConfigurationAttribute)configuration).Configuration == "Release",
                 "release build without diagnostic tracing");
             var instance = new AddIn();
+            Check(PaneLayout.Width(330, 800, 192) < PaneLayout.Width(330, 1920, 96) &&
+                PaneLayout.Width(150, 800, 192) == 150, "clamp restored width without enlarging a narrower pane");
             var ribbon = instance.GetCustomUI("Microsoft.Word.Document");
             var withoutBreaks = ribbon.Replace("\r\n", "");
             Check(ribbon.Contains("\r\n") && withoutBreaks.IndexOfAny(new[] { '\r', '\n' }) < 0,
                 "same ribbon line endings for checkout and Git export");
             var xml = XElement.Parse(ribbon);
             XNamespace ns = "http://schemas.microsoft.com/office/2009/07/customui";
-            var button = xml.Descendants(ns + "button").Single();
+            var buttons = xml.Descendants(ns + "button").ToArray();
+            Check(buttons.Length == 2, "editor and docking controls");
+            var button = buttons.Single(b => (string)b.Attribute("id") == "FormulaWeaveEditor");
+            var side = buttons.Single(b => (string)b.Attribute("id") == "FormulaWeaveSide");
+            Check((string)button.Attribute("onAction") == "OpenEditor" &&
+                (string)side.Attribute("onAction") == "SwitchSide" &&
+                typeof(IRibbonCommands).GetMethod("SwitchSide") != null, "pane callbacks");
             Check((string)xml.Descendants(ns + "tab").Single().Attribute("label") == "FormulaWeave", "ribbon tab");
             Check(typeof(IRibbonCommands).GetMethod((string)button.Attribute("onAction")) != null, "callback");
             IntPtr obj = Marshal.GetIUnknownForObject(instance);
             try
             {
-                foreach (var type in new[] { typeof(IDTExtensibility2), typeof(IRibbonExtensibility), typeof(IRibbonCommands) })
+                foreach (var type in new[] { typeof(IDTExtensibility2), typeof(IRibbonExtensibility), typeof(IRibbonCommands), typeof(ICustomTaskPaneConsumer) })
                 {
                     Guid iid = type.GUID;
                     IntPtr iface;

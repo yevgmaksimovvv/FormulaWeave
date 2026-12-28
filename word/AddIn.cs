@@ -98,7 +98,8 @@ namespace FormulaWeave.Word
 #if PANE_PROOF
         private EditorForm editor;
 #endif
-        private Control dispatcher;
+        private Control dispatcher, attached;
+        private bool releasing;
 
         public void OnConnection(object application, int mode, object addIn, ref Array custom)
         {
@@ -107,8 +108,16 @@ namespace FormulaWeave.Word
             // from an RPC worker without a message loop. Capture Word's STA now.
             if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
                 throw new InvalidOperationException("Для подключения требуется основной поток Word.");
+            if (releasing) throw new InvalidOperationException("Выполняется отключение Word.");
+            if (attached != null)
+            {
+                if (attached.InvokeRequired) throw new InvalidOperationException("Отключение Word ещё не завершено.");
+                dispatcher = null;
+                Release(attached);
+            }
             var control = new Control();
             if (control.Handle == IntPtr.Zero) throw new InvalidOperationException();
+            attached = control;
             this.application = application;
             connection = addIn;
             dispatcher = control;
@@ -139,6 +148,15 @@ namespace FormulaWeave.Word
         }
 
         private void Release(Control control)
+        {
+            if (control != attached || releasing) return;
+            releasing = true;
+            attached = null;
+            try { ReleaseOwned(control); }
+            finally { releasing = false; }
+        }
+
+        private void ReleaseOwned(Control control)
         {
             HostTrace.Record("release");
             ribbon = null;
