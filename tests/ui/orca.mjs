@@ -182,11 +182,14 @@ try {
   await activate();
   await page.locator('#target').selectOption('docs');
   await page.locator('#format').selectOption('latex');
-  await keys('Alt+2');
-  await page.locator('#source').focus();
-  await pause(1500);
+  await activate();
+  x('key','--delay','80','alt+2');
+  await page.waitForFunction(()=>document.activeElement?.id==='source');
+  await page.locator('#source').fill('\\sum_{j=2}^6 ');
+  await pause(2200);
   const lossStart=(await log()).length;
-  await page.locator('#source').fill('\\sum_{j=2}^6 x^3');
+  assert.equal(x('getactivewindow'),owned[0]);
+  x('key','--delay','80','x');
   const announcement=page.locator('#editorAlert');
   const cause=/слагаемое\s+может\s+оказаться\s+вне\s+суммы/iu;
   await page.locator('#lossReview').filter({hasText:cause}).waitFor({timeout:5000});
@@ -202,7 +205,11 @@ try {
   }
   if(!lossSpoken) {
     const lines=(await log()).slice(lossStart).split('\n').filter(l=>/SPEECH DISPATCHER: Speaking/i.test(l));
-    console.log('Sum dispatch count, relevant words',lines.length,lines.join(' ').match(/слагаемое|может|оказаться|вне|суммы/giu));
+    console.log('Sum dispatch count and Russian words',lines.length,lines.slice(-15).map(l=>
+      (l.match(/[а-яё]+/giu)??[]).slice(0,35)));
+    console.log('Live region decisions',(await log()).slice(lossStart).split('\n')
+      .filter(l=>/live region|liveregion|alert:|redundant|interrupt|queue.*message/i.test(l))
+      .slice(-16).map(l=>l.replace(/^.*? - /,'').replace(/[^a-zA-Z _():-].*$/,'').slice(0,110)));
   }
   assert.ok(lossSpoken,'Orca missed the risk to the summand');
   await keys('Alt+4');
