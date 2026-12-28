@@ -273,4 +273,114 @@ export async function wideMatrices(browser,browserPage) {
   assert.equal(copy.objects.length,1);
   assert.deepEqual(tree(copy.objects[0].omml,'omml'),tree(original));
   await finish();
+  await matrixEdits(browser,browserPage);
+}
+
+async function matrixEdits(browser,browserPage) {
+  const {page,id,fill,click,press,source,setTarget,writes,button,shot,finish} =
+    await browserPage(browser,320,680,1,false,null,'matrix-edits');
+  const cell=(r,c)=>page.locator('#matrixEditor [data-row="'+r+'"][data-column="'+c+'"]');
+  const action=(axis,name)=>page.locator('#matrixEditor [data-axis="'+axis+'"][data-action="'+name+'"]');
+  const open=async()=>{ await press('Alt+4'); await click('openMatrix'); };
+  async function cursor(r,c) {
+    assert.ok((await id('matrixPosition').innerText()).includes('Строка '+(r+1)+', столбец '+(c+1)));
+    assert.ok(await cell(r,c).evaluate(el=>{
+      const {x,y,width,height}=el.getBoundingClientRect();
+      return el===document.activeElement && el.contains(document.elementFromPoint(x+width/2,y+height/2));
+    }));
+    assert.ok(await id('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
+      document.documentElement.scrollWidth<=innerWidth+1));
+  }
+  await id('format').selectOption('latex');
+  const pair=latex([['x']])+'+'+latex([['a','b'],['c','d']]);
+  await fill(pair);
+  await open();
+  await id('matrixIndex').selectOption('1');
+  await cell(1,1).click();
+  await action('row','remove').click();
+  assert.ok(await id('confirmMatrix').isVisible());
+  assert.equal(await cell(1,1).count(),1);
+  await id('confirmMatrix').press('Enter');
+  await cursor(0,1);
+  await press('Escape');
+  await id('dialog').waitFor({state:'hidden'});
+  assert.equal(await source(),pair);
+  await open();
+  await id('matrixIndex').selectOption('1');
+  await cell(1,1).click();
+  await action('column','remove').click();
+  await click('confirmMatrix');
+  await cursor(1,0);
+  await click('applyMatrix');
+  assert.deepEqual(tree(await source()),tree(latex([['x']])+'+'+latex([['a'],['c']])));
+
+  let expected;
+  for(const [h,w] of [[2,3],[1,20],[2,128],[2,11]]) {
+    const rows=grid(h,w), c=w-2;
+    rows[0][c]='';
+    const original=latex(rows);
+    await fill(original);
+    await open();
+    await cell(0,c-1).click();
+    await press('ArrowRight');
+    await cursor(0,c);
+    if(h===2) {
+      if(w===3) await action('row','next').click();
+      else await press('Shift+ArrowDown');
+      rows.reverse();
+    } else {
+      assert.ok(await action('row','remove').isDisabled());
+      await press('Shift+ArrowLeft');
+      [rows[0][c-1],rows[0][c]]=[rows[0][c],rows[0][c-1]];
+    }
+    const selected=h===2?c:c-1;
+    await cursor(h-1,selected);
+    await action('column','after').click();
+    await cursor(h-1,selected+1);
+    rows.forEach(line=>line.splice(selected+1,0,''));
+    expected=tree(latex(rows));
+    assert.equal(await source(),original);
+    if(w===11) await shot('narrow');
+    await click('applyMatrix');
+    assert.deepEqual(tree(await source()),expected);
+    if(w===128) {
+      assert.ok(await id('editor').evaluate(f=>f.disabled));
+      assert.ok(await id('source').isEditable());
+      assert.match(await id('warning').innerText(),/256/);
+    }
+    await click('undo');
+    assert.equal(await source(),original);
+    await click('redo');
+    assert.deepEqual(tree(await source()),expected);
+  }
+
+  await page.locator('.fw-save').click();
+  await page.locator('.fw-name input').fill('Матрица после перестановки');
+  await press('Enter');
+  await page.locator('.fw-dialog').waitFor({state:'hidden'});
+  await click('clear');
+  await page.locator('[aria-controls="library"]').click();
+  await page.locator('.fw-insert').first().click();
+  assert.deepEqual(tree(await source()),expected);
+  await setTarget('mathml');
+  await click('copy');
+  await button('Скопировать');
+  const xml=(await writes()).at(-1);
+  assert.deepEqual(tree(xml,'mathml'),expected);
+  await click('clear');
+  await id('format').selectOption('mathml');
+  await fill(xml);
+  await open();
+  await cell(1,10).click();
+  await cursor(1,10);
+  await press('Escape');
+  await id('dialog').waitFor({state:'hidden'});
+  await page.locator('#navigation [aria-controls="docx"]').click();
+  await click('dw-single');
+  const pending=page.waitForEvent('download');
+  await click('dw-confirm');
+  const doc=openDocx(await readFile(await (await pending).path()));
+  assert.equal(doc.objects.length,1);
+  assert.deepEqual(tree(doc.objects[0].omml,'omml'),expected);
+  await finish();
 }

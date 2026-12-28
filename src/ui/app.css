@@ -777,3 +777,14 @@ dialog header {gap:8px;margin-bottom:16px}
 #reorderMessage {min-height:1.6em}
 #reorder [data-from] {user-select:none;touch-action:manipulation}
 #reorder [data-to] {min-width:40px;min-height:42px}
+#openMatrix,#matrixEditor button,#matrixIndex {max-width:100%;border:1px solid var(--line);white-space:normal;overflow-wrap:anywhere}
+#matrixIndex {padding:8px}
+#matrixPosition {font-weight:600}
+#matrixCells {max-height:32dvh;overflow:auto;padding:6px}
+#matrixCells div {display:flex;gap:4px;width:max-content}
+#matrixCells div+div {margin-top:4px}
+#matrixCells button {display:block;width:72px;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+#matrixCells [aria-pressed=true] {background:var(--accent-strong);color:white;outline-offset:-4px;outline-color:currentColor}
+#matrixActions fieldset {margin:8px 0 0;padding:4px;min-width:0;border:1px solid var(--line);border-radius:8px}
+#matrixActions button {margin:3px}
+#confirmMatrix {color:var(--warn)}
