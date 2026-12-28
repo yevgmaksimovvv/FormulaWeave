@@ -88,6 +88,8 @@ namespace FormulaWeave.Tests
     public sealed class FakeDocument
     {
         public FakeWindow Window;
+        public string Name = "same.docx";
+        public string FullName = @"C:\A\same.docx";
         public string Text = "Head | Tail\r", Package, Failure;
         private readonly Stack<Action> history = new Stack<Action>(), future = new Stack<Action>();
         public int HistoryDepth { get { return history.Count; } }

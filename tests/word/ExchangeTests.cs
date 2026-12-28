@@ -148,7 +148,7 @@ namespace FormulaWeave.Tests
             Check(!ordinary.Exchange.Begin(false, true, () => true) && !ordinary.Exchange.GuardingCopy &&
                 !ordinary.Exchange.Begin(true, true, () => true) && ordinary.Clipboard.Reads == 0,
                 "ordinary selection stays native");
-            foreach (string mode in new[] { "accept", "focus", "clipboard", "cancel", "refused" })
+            foreach (string mode in new[] { "accept", "focus", "clipboard", "cancel", "refused", "save-as", "save-in-record" })
             {
                 var test = new ExchangeCase(false);
                 bool foreground = true;
@@ -162,6 +162,10 @@ namespace FormulaWeave.Tests
                 }
                 Check((string)test.Request["formula"] == payload && test.Request.Count == 4, "paired formats only");
                 string response = test.Response(Fraction("r"));
+                Check(!Json.Serialize(test.Request).Contains("same.docx"), "converter does not get the file name");
+                if (mode == "save-as") test.App.ActiveDocument.FullName = @"C:\B\same.docx";
+                if (mode == "save-in-record")
+                    test.App.UndoRecord.OnStart = delegate { test.App.ActiveDocument.FullName = @"C:\B\same.docx"; };
                 if (mode == "focus") foreground = false;
                 if (mode == "clipboard") test.Clipboard.Sequence++;
                 if (mode == "cancel") test.Exchange.CancelCommand();
