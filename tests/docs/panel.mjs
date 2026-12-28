@@ -153,9 +153,17 @@ try {
       other.setDefaultTimeout(5000);
       other.on('pageerror',e=>errors.push(e.message));
       other.on('request',r=>requests.push(r.url()));
-      await other.setContent('<p id="reader"></p>');
-      await other.locator('#reader').evaluate((p,value)=>p.textContent=value,record);
-      const visible=await other.locator('#reader').textContent();
+      const stored=record.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+      await other.goto('data:text/html;charset=utf-8,'+encodeURIComponent(
+        '<!doctype html><meta charset="utf-8"><pre id="reader" style="white-space:pre-wrap">'+stored+'</pre>'));
+      await other.reload();
+      const visible=await other.locator('#reader').evaluate(el=>{
+        const selection=getSelection();
+        selection.selectAllChildren(el);
+        const data=new DataTransfer();
+        data.setData('text/plain',selection.toString());
+        return data.getData('text/plain');
+      });
       assert.equal(visible,record);
       await other.evaluate(host);
       await other.setContent(html.replace('doc-tab','copied-tab'));
@@ -201,6 +209,11 @@ try {
       await id('apply').click();
       assert.equal(await id('source').inputValue(),next);
       assert.equal(await id('portable').inputValue(),marker+next+'⟧');
+      const calls=await other.evaluate(()=>window.calls);
+      assert.equal(calls.length,3);
+      for(const [i,call] of calls.entries()) assert.deepEqual(call,{
+        version:1,id:i+1,windowId:'00000000-0000-4000-8000-000000000001',documentId:'copied-tab',target:'paragraph',
+      });
     } finally { await copy.close(); }
     if(await el('editor').isHidden()) await open();
     assert.equal(await source.inputValue(),sample);
