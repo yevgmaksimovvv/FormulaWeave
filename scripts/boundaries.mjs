@@ -43,7 +43,7 @@ function layer(file) {
   if (/^src\/word\/exchange(-entry)?$/.test(name)) return 'exchange';
   if (/^src\/word-tools\/(index|transport)$/.test(name)) return 'word';
   if (name.startsWith('src/word-tools/')) return 'wordPanel';
-  if (/^src\/docx\/(editor-link|filters|panel|panel-view|results|vocabulary)$/.test(name) ||
+  if (/^src\/docx\/(editor-link|filters|number-report|panel|panel-view|results|vocabulary)$/.test(name) ||
       /^src\/library\/(backup|components|dialog|format|index|toolbar)$/.test(name) ||
       name === 'src/files/index') return 'ui';
   const directory = /^src\/([^/]+)\//.exec(name)?.[1];

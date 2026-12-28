@@ -23,8 +23,8 @@ const eq = (id, value, bookmark = name(id)) =>
 const ref = (id, value) => p(text('См.') +
   field(99, 'FWRef' + 'b'.repeat(32), 'REF ' + name(id) + ' \\h', value));
 
-function inspect(body) {
-  const bytes = sample(body);
+function inspect(body, options) {
+  const bytes = sample(body, options);
   const original = bytes.slice();
   const doc = openDocx(bytes);
   const objects = structuredClone(doc.objects);
@@ -90,6 +90,9 @@ test('chapter sequence restarts at 2.1 after 1.1 and 1.2', () => {
   }
   const body = heading('1 Введение') + numbered(1, 1, 1) + numbered(2, 1, 2) +
     heading('2 Итоги') + numbered(3, 2, 1) + ref(3, '2.1');
-  assert.deepEqual(inspect(body), []);
-  assert.ok(inspect(heading('Первая') + numbered(1, 2, 1)).some(f => f.code === 'chapter'));
+  const styles = { related: [['styles', 'styles',
+    '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="Heading 1"/></w:style>']] };
+  assert.deepEqual(inspect(body, styles), []);
+  assert.ok(inspect(heading('Первая') + numbered(1, 2, 1), styles).some(f => f.code === 'chapter'));
+  assert.ok(inspect(body).some(f => f.code === 'chapter'), 'Missing style cannot establish visibility');
 });
