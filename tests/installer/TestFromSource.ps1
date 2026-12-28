@@ -116,3 +116,7 @@ if ((Get-FileHash -LiteralPath (Join-Path $second $zip)).Hash -cne $manifest.art
     throw 'The portable package changed between builds of the same revision.'
 }
 Write-Host 'OK. Identical portable ZIP offline. Rejected dirty sources, a different commit and an occupied destination.'
+
+if ($CheckCombined) {
+    & (Join-Path $PSScriptRoot 'TestPreview.ps1') -Folder $target -Revision $head -Pin $pin[0].Hash
+}
