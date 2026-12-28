@@ -65,12 +65,97 @@ namespace FormulaWeave.Word
         }
     }
 
+    // The converter may not exist when the first Copy arrives. The guard
+    // needs only a sequence number, never the clipboard contents.
+    internal sealed class EarlyCopy
+    {
+        private uint? previous;
+        internal void Reset() { previous = null; }
+        internal void Observe(Func<bool> whole, Func<uint> sequence)
+        {
+            bool protect;
+            try { protect = whole(); }
+            catch (Exception) { protect = true; }
+            if (!protect) return;
+            try { previous = sequence(); }
+            catch (Exception) { previous = 0; }
+        }
+
+        internal bool Blocks(Func<uint> sequence)
+        {
+            if (!previous.HasValue) return false;
+            uint value;
+            try { value = sequence(); }
+            catch (Exception) { return true; }
+            if (previous == 0) previous = value;
+            if (value == 0 || previous == value) return true;
+            previous = null;
+            return false;
+        }
+    }
+
+    [ComImport, Guid("00020400-0000-0000-C000-000000000046")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IWordTypeSource
+    {
+        void GetTypeInfoCount(out uint count);
+        void GetTypeInfo(uint index, uint locale, out System.Runtime.InteropServices.ComTypes.ITypeInfo info);
+    }
+
+    // Only Word's own WindowDeactivate event. No system input subscription.
+    // Once deactivated a request stays invalid, even after returning to Word.
+    internal sealed class WordFocus : IDisposable
+    {
+        private static readonly Guid Events = new Guid("00020A01-0000-0000-C000-000000000046");
+        private object source;
+        private int identifier;
+        private long generation;
+        private readonly Action<object, object> handler;
+        internal WordFocus() { handler = Deactivate; }
+        internal void Deactivate(object document, object window) { generation++; }
+        internal Func<bool> Capture(Func<bool> current)
+        {
+            long token = generation;
+            return () => generation == token && current() && generation == token;
+        }
+
+        internal void Connect(object app)
+        {
+            if (ReferenceEquals(app, source)) return;
+            Dispose();
+            System.Runtime.InteropServices.ComTypes.ITypeInfo info, events;
+            System.Runtime.InteropServices.ComTypes.ITypeLib library;
+            int index;
+            ((IWordTypeSource)app).GetTypeInfo(0, 0, out info);
+            info.GetContainingTypeLib(out library, out index);
+            Guid iid = Events;
+            library.GetTypeInfoOfGuid(ref iid, out events);
+            int[] ids = new int[1];
+            events.GetIDsOfNames(new[] { "WindowDeactivate" }, 1, ids);
+            identifier = ids[0];
+            ComEventsHelper.Combine(app, Events, identifier, handler);
+            source = app;
+        }
+
+        public void Dispose()
+        {
+            generation++;
+            var app = source;
+            source = null;
+            if (app == null) return;
+            try { ComEventsHelper.Remove(app, Events, identifier, handler); }
+            catch (Exception error) { HostTrace.Record("detach-deactivation", error); }
+        }
+    }
+
     public sealed partial class AddIn
     {
         private const string Off = "Обмен выключен";
         private const string Failed = DocsService.Failed;
         private object ribbon;
         private DocsStartup startup;
+        private readonly EarlyCopy earlyCopy = new EarlyCopy();
+        private readonly WordFocus wordFocus = new WordFocus();
         private DocsService exchange;
         private DocsNotice feedback;
         private string notice = Off;
@@ -214,6 +299,8 @@ namespace FormulaWeave.Word
         private void EndDocs(string reason)
         {
             if (startup != null) startup.Disable();
+            earlyCopy.Reset();
+            wordFocus.Dispose();
             var service = exchange;
             exchange = null;
             if (service != null) service.Dispose();
@@ -279,7 +366,7 @@ namespace FormulaWeave.Word
         {
             cancelDefault = false;
             var service = exchange;
-            if (!AutoEnabled(control) || service == null || dispatcher == null || dispatcher.InvokeRequired ||
+            if (!AutoEnabled(control) || dispatcher == null || dispatcher.InvokeRequired ||
                 control == null || !Marshal.IsComObject(control)) return;
             try
             {
@@ -287,10 +374,38 @@ namespace FormulaWeave.Word
                 var focused = WordShortcut.Capture(paste, automatic);
                 if (focused == null)
                 {
+                    if (service == null) return;
                     int prior = service.Generation;
                     service.CancelCommand();
                     if (prior != service.Generation) DocsChanged(service);
                     return;
+                }
+                var clipboard = new DocsClipboard(dispatcher.Handle);
+                if (paste && earlyCopy.Blocks(() => clipboard.Sequence))
+                {
+                    cancelDefault = true;
+                    Report("Новая копия не подтверждена. Скопируйте формулу заново.");
+                    return;
+                }
+                if (service == null || !service.Ready)
+                {
+                    if (!paste)
+                        earlyCopy.Observe(() => new WordSession(application, null, WordShortcut.Foreground).WholeSelection(),
+                            () => clipboard.Sequence);
+                    if (service == null) return;
+                }
+                if (service.Ready && (paste || !automatic))
+                {
+                    try { wordFocus.Connect(application); }
+                    catch (Exception error)
+                    {
+                        HostTrace.Record("deactivation-unavailable", error);
+                        service.CancelCommand();
+                        Report("Не удалось проверить смену окна. Используются команды Word.");
+                        return;
+                    }
+                    if (service != exchange || !focused()) { cancelDefault = true; return; }
+                    focused = wordFocus.Capture(focused);
                 }
                 cancelDefault = service.Begin(paste, automatic, focused);
                 DocsChanged(service);

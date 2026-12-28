@@ -228,7 +228,7 @@ namespace FormulaWeave.Word
                     // быстрый Ctrl+V после неудачи не должен вставить старое.
                     bool whole;
                     try { whole = session.WholeSelection(); }
-                    catch (Exception) { whole = false; }
+                    catch (Exception) { whole = true; }
                     if (!Current(order, sequence)) return CancelStale(false, order);
                     if (!whole) guardedSequence = previousGuard;
                     return false;

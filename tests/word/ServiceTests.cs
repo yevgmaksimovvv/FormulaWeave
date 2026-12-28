@@ -337,6 +337,40 @@ namespace FormulaWeave.Tests
 
         private static void CheckInitialCopyGuard()
         {
+            var early = new EarlyCopy();
+            var cold = new ServiceCase(Selected());
+            early.Observe(() => new WordSession(cold.App).WholeSelection(), () => cold.Clipboard.Sequence);
+            cold.Connect();
+            Check(early.Blocks(() => cold.Clipboard.Sequence) && cold.Clipboard.Reads == 0 &&
+                cold.App.ActiveDocument.Writes == 0, "native copy failure before converter startup");
+            cold.Clipboard.Sequence++;
+            Check(!early.Blocks(() => cold.Clipboard.Sequence), "new native data after startup");
+            early.Observe(() => false, () => { throw new Exception(); });
+            Check(!early.Blocks(() => 1), "ordinary copy during startup");
+            early.Observe(() => { throw new Exception(); }, () => 0);
+            Check(early.Blocks(() => 15) && early.Blocks(() => 15) && !early.Blocks(() => 16),
+                "unknown initial selection and busy clipboard");
+            var uncertain = new ExchangeCase(true);
+            var active = uncertain.App.ActiveWindow;
+            uncertain.App.ActiveWindow = null;
+            Check(!uncertain.Exchange.Begin(false, true, () => true), "native copy when selection probe fails");
+            uncertain.App.ActiveWindow = active;
+            Check(uncertain.Exchange.Begin(true, true, () => true) && uncertain.Clipboard.Reads == 0 &&
+                uncertain.App.ActiveDocument.Writes == 0, "invalid probe guards previous version");
+            using (var focus = new WordFocus())
+            {
+                var switched = new ServiceCase(new FakeWord());
+                switched.Connect();
+                bool front = true;
+                Check(switched.Service.Begin(true, true, focus.Capture(() => front)), "paste before round trip");
+                string response = switched.Reply(true);
+                front = false;
+                focus.Deactivate(null, null);
+                front = true;
+                switched.Receive(response);
+                Check(switched.Unchanged && switched.App.ActiveDocument.Writes == 0,
+                    "deactivation remains effective after return");
+            }
             foreach (bool failed in new[] { false, true })
             foreach (uint initial in new uint[] { 130, 0 })
             {
