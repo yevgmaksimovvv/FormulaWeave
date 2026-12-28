@@ -43,6 +43,7 @@ namespace FormulaWeave.Setup
             title.Text = notice;
             hint.Text = details;
             footnote.Text = note;
+            Proceed.Visibility = Visibility.Visible;
             Proceed.Content = action;
             Proceed.Background = Proceed.BorderBrush = destructive ? danger : accent;
             Proceed.IsDefault = !destructive;
@@ -65,13 +66,15 @@ namespace FormulaWeave.Setup
                     keep, "Удалить", true);
                 return;
             }
+            const string trust = "Установщик без подписи издателя. Продолжайте, только если доверяете источнику. " +
+                "Если установка запрещена, уточните, разрешено ли распаковать FormulaWeave-Portable и открыть index.html.";
             string target = "Версия " + package.Catalog.Version;
             if (installed == null)
             {
                 Render(target, "Редактор формул для Word",
                     "В Word появится вкладка FormulaWeave. Чтобы работать без Word, откройте редактор через меню «Пуск».",
                     close, "Для надстройки нужны Word для Windows (64 бита) и Microsoft Edge WebView2 Runtime.",
-                    "Установка только для вас. Права администратора не нужны.", "Установить");
+                    trust + " Права администратора не нужны.", "Установить");
                 return;
             }
             int direction = package.Catalog.Version.CompareTo(installed.Catalog.Version);
@@ -79,7 +82,7 @@ namespace FormulaWeave.Setup
             Render(target, direction < 0 ? "Вернуться к прежней версии?" : action + " FormulaWeave?",
                 "Сейчас установлена версия " + installed.Catalog.Version + ". Программа заменит файлы редактора и надстройки.",
                 close, "Перед заменой версии экспортируйте библиотеку и завершите работу в браузере.",
-                keep, action, direction < 0);
+                trust + " " + keep, action, direction < 0);
         }
 
         internal void Progress(bool remove)
@@ -92,10 +95,20 @@ namespace FormulaWeave.Setup
         {
             var refusal = error as Refusal;
             int code = refusal == null ? 5 : refusal.Code;
+            if (Engine.Denied(error))
+            {
+                Render("", "Доступ запрещён", Engine.Explain(error), "Без установки",
+                    "Если администратор разрешит, распакуйте доверенный архив FormulaWeave-Portable и откройте index.html в браузере.",
+                    "", "Повторить");
+                Proceed.IsDefault = Proceed.IsEnabled = false;
+                Proceed.Visibility = Visibility.Collapsed;
+                Cancel.IsDefault = true;
+                return;
+            }
             bool runtime = code == 4;
             Render("", code == 2 ? "Word ещё открыт" : "Не удалось продолжить", Engine.Explain(error),
                 runtime ? "Можно работать без Word" : "Что можно сделать",
-                runtime ? "Распакуйте архив FormulaWeave-Portable и откройте index.html в браузере." :
+                runtime ? "Если это разрешено, распакуйте архив FormulaWeave-Portable и откройте index.html в браузере." :
                 code == 2 ? "Если Word запущен в другом сеансе, завершите работу в нём." :
                 "Устраните причину ошибки и повторите. При сомнениях сохраните копию файлов и обратитесь за помощью.",
                 "Права администратора и изменение защиты Office не требуются.", "Повторить");

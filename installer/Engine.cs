@@ -276,12 +276,26 @@ namespace FormulaWeave.Setup
             }
         }
 
+        internal static bool Denied(Exception error)
+        {
+            for (; error != null; error = error.InnerException)
+            {
+                var native = error as System.ComponentModel.Win32Exception;
+                if (error is UnauthorizedAccessException || error is System.Security.SecurityException ||
+                    native != null && (native.NativeErrorCode == 5 || native.NativeErrorCode == 1260 ||
+                        native.NativeErrorCode == 577 || native.NativeErrorCode == 1625) ||
+                    error.HResult == unchecked((int)0x800704EC) || error.HResult == unchecked((int)0x80070005))
+                    return true;
+            }
+            return false;
+        }
+
         internal static string Explain(Exception error)
         {
             if (error is Refusal) return error.Message;
-            if (error is InvalidDataException) return "Архив повреждён. Сверьте SHA-256 установщика и получите целую копию.";
-            if (error is UnauthorizedAccessException || error is System.Security.SecurityException)
-                return "Нет доступа к папкам или регистрации. Проверьте ограничения вашей учётной записи.";
+            if (Denied(error))
+                return "Windows отказала в доступе. Не отключайте защиту. Уточните у администратора, разрешена ли работа с FormulaWeave.";
+            if (error is InvalidDataException) return Catalog.Invalid;
             if (error is IOException) return "Проверьте свободное место и закройте программы, использующие файлы FormulaWeave.";
             return "Проверьте файлы FormulaWeave и повторите. Код ошибки 0x" + error.HResult.ToString("X8") + ".";
         }

@@ -426,7 +426,35 @@ namespace FormulaWeave.Setup
             catch (InvalidDataException) { Check(installed.Snapshot() == saved, "truncated archive preserves installed version"); }
             Reject(() => Example("0.1.0", skip: "WebView2-NOTICE.txt").Verify());
             Reject(() => Example("0.1.0", omit: "web/licenses/fflate.txt").Verify());
-            Reject(() => Example("0.1.0", change: "web/app.js").Verify());
+            foreach (bool existing in new[] { false, true })
+            {
+                var target = Fresh(existing);
+                string original = target.Snapshot();
+                try
+                {
+                    target.Engine().Apply(Example("0.2.0", change: "web/app.js"));
+                    throw new Exception("changed package accepted");
+                }
+                catch (Refusal error)
+                {
+                    string message = Engine.Explain(error);
+                    Check(error.Code == 3 && message.Contains("изменён") && message.Contains("доверенного") &&
+                        !message.Contains("SHA") && target.Write == 0 && target.Snapshot() == original,
+                        "changed package rejected before registration");
+                }
+            }
+
+            var blocked = Fresh(false);
+            string clean = blocked.Snapshot();
+            blocked.DuringCreate = key => {
+                if (key.Path == Registration.Addin) throw new System.ComponentModel.Win32Exception(1260);
+            };
+            try { blocked.Engine().Apply(initial); throw new Exception("expected policy denial"); }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                Check(error.NativeErrorCode == 1260 && blocked.Write > 1 && blocked.Snapshot() == clean &&
+                    Engine.Explain(error).Contains("Не отключайте защиту"), "policy denial rolls back registration");
+            }
 
             // A read error on the second pass (after verification) leaves no
             // successfully extracted prefix of the archive on disk.
@@ -483,7 +511,11 @@ namespace FormulaWeave.Setup
                 Action<string> render = state => Render(view, state, width, height, scale);
                 view.Intro(null, initial);
                 Check(view.Cancel.IsCancel && view.Proceed.IsDefault, "cancel before mutation");
+                Check(((TextBlock)view.Panel.FindName("Footnote")).Text.Contains("без подписи издателя"), "unsigned installer");
                 render("install");
+                view.Failure(new UnauthorizedAccessException());
+                Check(view.Cancel.IsDefault && !view.Proceed.IsEnabled &&
+                    ((TextBlock)view.Panel.FindName("Hint")).Text.Contains("FormulaWeave-Portable"), "denied access offers safe exit");
                 view.Intro(installed, initial);
                 render("repeat");
                 view.Intro(installed, next);

@@ -58,7 +58,7 @@ namespace FormulaWeave.Setup
                 @"Microsoft Office\root\Office16\WINWORD.EXE"));
         }
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
         [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
         private static extern IntPtr GetProcAddress(IntPtr library, string name);
@@ -73,7 +73,12 @@ namespace FormulaWeave.Setup
             SafePath.Require(loader, false);
             const uint SearchSystem32 = 0x800;
             var library = LoadLibraryExW(loader, IntPtr.Zero, SearchSystem32);
-            if (library == IntPtr.Zero) return false;
+            if (library == IntPtr.Zero)
+            {
+                var failure = new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                if (Engine.Denied(failure)) throw failure;
+                return false;
+            }
             IntPtr result = IntPtr.Zero;
             try
             {
