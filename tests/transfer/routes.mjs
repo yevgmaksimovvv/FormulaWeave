@@ -17,7 +17,8 @@ const changes={
   fraction:['3','7'],subsup:['2','7'],sum:['2','7'],function:['b','c'],
   styled:['v','w'],padded:['r','s'],units:['42','47'],
 };
-const expected=new Map();
+await mkdir(join(root,'authored'));
+const expected=new Map(), baseline=new Map();
 for (const [id,[before,after]] of Object.entries(changes)) {
   const latex=id==='units' ? '42\\,\\mathrm{kg}' : examples.find(e=>e.id===id).latex;
   const index=id==='padded' ? latex.indexOf('&r')+1 : latex.lastIndexOf(before);
@@ -26,6 +27,7 @@ for (const [id,[before,after]] of Object.entries(changes)) {
   const tree=parseFormula(latex,'latex').tree;
   const wanted=parseFormula(target,'latex').tree;
   expected.set(id,wanted);
+  baseline.set(id,tree);
   const file=async (text,suffix) => previewFile(await readLocalFile(new File([text],id+suffix)));
   for (const [source,original] of [[latex,tree],[target,wanted]]) {
     const read=await file(source,'.tex');
@@ -45,11 +47,11 @@ for (const [id,[before,after]] of Object.entries(changes)) {
   console.log('LaTeX file, original and edit verified',id,'MathML notices',math.warnings);
 }
 const reports={};
-for(const phase of ['edit','reopen']) {
+for(const phase of ['edit','reopen','author','readback']) {
   execFileSync('/usr/bin/python3',[resolve('tests/transfer/libreoffice.py'),phase],
     {cwd:root,timeout:120000,stdio:'inherit'});
   reports[phase]=JSON.parse(await readFile(join(root,phase+'.json'),'utf8'));
-  assert.equal(Object.keys(reports[phase]).length,15);
+  assert.equal(Object.keys(reports[phase]).length,phase==='author' || phase==='readback' ? 14 : 15);
 }
 let native=0,exact=0,readable=0;
 for(const [label,result] of Object.entries(reports.reopen)) {
@@ -73,9 +75,49 @@ for(const [label,result] of Object.entries(reports.reopen)) {
       report.sameTree=same(read.tree,expected.get(id));
       report.warnings=read.warnings;
       if(report.sameTree) exact++;
+      else console.log('Tree difference',label,JSON.stringify([read.tree,expected.get(id)]));
     } catch (error) {report.refused=error.name;}
   }
   console.log('Route evidence',JSON.stringify(report));
 }
 console.log('Receiver attempts',JSON.stringify({total:15,native,readable,exact}));
 assert.ok(native>0,'No receiver completed a native edit and restart');
+
+let created=0,open=0,matched=0,edited=0;
+for (const [label,result] of Object.entries(reports.readback)) {
+  const [office,id]=label.split('/');
+  const report={label,created:reports.author[label].result,reopen:result.result};
+  if(result.result==='reopened') {
+    created++;
+    try {
+      const ext=office==='Writer'?'.docx':'.mml';
+      const bytes=await readFile(join(root,'authored',id+ext));
+      let input;
+      if(office==='Writer') {
+        const formulas=openDocx(bytes).objects.filter(item=>item.kind==='formula');
+        assert.equal(formulas.length,1);
+        input=parseFormula(formulas[0].omml,'omml');
+      } else input=previewFile(await readLocalFile(new File([bytes],id+ext)));
+      open++;
+      report.sameTree=same(input.tree,baseline.get(id));
+      report.warnings=input.warnings;
+      if(report.sameTree) {
+        matched++;
+        const latex=serializeFormula(input.tree,'latex');
+        const [from,to]=changes[id];
+        const at=id==='padded'?latex.text.indexOf('&r')+1:latex.text.lastIndexOf(from);
+        if(at>=0 && latex.text.slice(at,at+from.length)===from) {
+          const changed=latex.text.slice(0,at)+to+latex.text.slice(at+from.length);
+          const file=join(root,'returned','new-'+office+'-'+id+'.tex');
+          await writeFile(file,changed,{flag:'wx'});
+          const check=previewFile(await readLocalFile(new File([await readFile(file)],id+'.tex')));
+          report.edited=same(check.tree,expected.get(id));
+          if(report.edited) edited++;
+        }
+      }
+    } catch(error) {report.refused=error.name;}
+  }
+  console.log('Independent inbound',JSON.stringify(report));
+}
+console.log('Inbound attempts',JSON.stringify({total:14,created,open,matched,edited}));
+assert.ok(created>0,'No independent native document reopened');

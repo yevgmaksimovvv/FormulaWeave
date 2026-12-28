@@ -17,7 +17,7 @@ root = Path.cwd()
 if not root.name.startswith('fw-transfer-') or root.parent != Path(os.environ['RUNNER_TEMP']).resolve():
     raise RuntimeError('Unexpected fixture folder.')
 phase = sys.argv[1]
-if phase not in ('edit', 'reopen'):
+if phase not in ('edit', 'reopen', 'author', 'readback'):
     raise ValueError(phase)
 changes = {'fraction':('3','7'), 'subsup':('2','7'), 'sum':('2','7'),
            'function':('b','c'), 'styled':('v','w'), 'padded':('r','s'), 'units':('42','47')}
@@ -46,6 +46,51 @@ def formula(document, writing):
     if not document.supportsService('com.sun.star.formula.FormulaProperties'):
         raise RuntimeError('Expected a Math formula')
     return document
+
+
+# Independent reverse route: no input from a FormulaWeave export.
+native_sources = {
+    'fraction':'{ sqrt { x + 1 } } over { y - 3 }',
+    'subsup':'x _ { i + 1 } ^ { 2 }',
+    'function':'sin left ( %theta right ) = a over b',
+    'sum':'sum from { i = 1 } to { n } { i ^ 2 }',
+    'units':'42 \" \" nitalic { k g }',
+    'styled':'bold v + v',
+    'padded':'matrix { p # { } ## q # r }',
+}
+
+
+def author(desktop, name, writing):
+    ext = '.docx' if writing else '.odf'
+    file = root / 'authored' / (name+ext)
+    if phase == 'author':
+        address = 'private:factory/' + ('swriter' if writing else 'smath')
+    elif file.exists():
+        address = file.as_uri()
+    else:
+        return {'result': 'unavailable'}
+    doc = desktop.loadComponentFromURL(address, '_blank', 0,
+        properties(Hidden=True, Silent=True, MacroExecutionMode=0, UpdateDocMode=0))
+    if not doc:
+        raise RuntimeError('No native document')
+    try:
+        if phase == 'author' and writing:
+            frame = doc.createInstance('com.sun.star.text.TextEmbeddedObject')
+            # Only the built-in LibreOffice Math class in an empty document.
+            frame.CLSID = '078B7ABA-54FC-457F-8551-6147e776a997'
+            doc.Text.insertTextContent(doc.Text.createTextCursor(), frame, False)
+        model = formula(doc,writing)
+        if phase == 'author':
+            model.Formula = native_sources[name]
+            text = model.Formula
+            doc.setModified(True)
+            doc.storeAsURL(file.as_uri(), properties(FilterName='Office Open XML Text' if writing else 'math8'))
+            return {'result':'authored','starmath':text}
+        if not writing:
+            doc.storeToURL((root/'authored'/(name+'.mml')).as_uri(),properties(FilterName='MathML XML (Math)'))
+        return {'result':'reopened','starmath':model.Formula}
+    finally:
+        doc.close(True)
 
 
 def convert(desktop, name, writing):
@@ -111,14 +156,16 @@ try:
         raise TimeoutError('No local UNO connection')
     desktop = ctx.ServiceManager.createInstanceWithContext('com.sun.star.frame.Desktop',ctx)
     report = {}
-    changes['padded-writer'] = changes['padded']
+    if phase in ('edit','reopen'):
+        changes['padded-writer'] = changes['padded']
     for case in changes:
         for writing in (False,True):
             if not writing and case == 'padded-writer':
                 continue
             label = ('Writer/' if writing else 'Math/')+case
             try:
-                result = convert(desktop,case,writing)
+                trial = author if phase in ('author','readback') else convert
+                result = trial(desktop,case,writing)
             except Exception as error:
                 result = {'result':'failure','error':type(error).__name__}
                 if type(error) in (RuntimeError, AttributeError):
