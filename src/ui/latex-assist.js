@@ -152,7 +152,11 @@ export function attachLatexAssist(source,format,commit,notify) {
     shift(body.length-(end-start));
     if(args.length) {
       const positions=args.map(at=>({start:start+at,end:start+at}));
-      if(!stops.length && args.at(-1)!==body.length) positions.push({start:start+body.length,end:start+body.length});
+      // A template entered after the final stop of its predecessor owns
+      // its own exit. Nested arguments still lead into the outer template.
+      if((!stops.length || slot === stops.length-1) && args.at(-1)!==body.length) {
+        positions.push({start:start+body.length,end:start+body.length});
+      }
       if(stops.length) stops.splice(slot,1,...positions);
       else {stops=positions;slot=0;}
       move(slot);

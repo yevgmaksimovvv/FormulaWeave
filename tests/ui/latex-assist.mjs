@@ -79,6 +79,10 @@ export async function latexAssist(browser,browserPage) {
   assert.ok(await id('copy').isEnabled());
   await press('Tab');
   assert.notEqual(await focused(),'source');
+  await press('Alt+2','Control+a',...'\\fr','Enter','x','Tab','y','Tab','+',...'\\fr','Enter','a','Tab','b','Tab');
+  await check('\\frac{x}{y}+\\frac{a}{b}');
+  await press('Tab');
+  assert.notEqual(await focused(),'source');
   await press('Alt+2','Control+a');
   await type('integral',...'\\int','Enter','0','Tab','1','Tab','x','d','x');
   await check('\\int_{0}^{1}xdx');
@@ -107,6 +111,14 @@ export async function latexAssist(browser,browserPage) {
     await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key,code});
   }
   await check('\\ак');
+  assert.ok(!await hints.isVisible());
+
+  await press('Control+a',...'\\fr');
+  await active.waitFor();
+  await cdp.send('Input.imeSetComposition',{text:'а',selectionStart:1,selectionEnd:1});
+  assert.ok(!await hints.isVisible());
+  await cdp.send('Input.insertText',{text:'а'});
+  assert.equal(await source(),'\\frа');
   assert.ok(!await hints.isVisible());
 
   const snippets='sq = \\sqrt{}\nff = \\frac{}{}';
