@@ -137,6 +137,75 @@ try {
   assert.equal(await source.inputValue(),'x/y');
   await click('resume');
   await open();
+  // Move exactly what a reader sees to a new offline profile. No system
+  // clipboard, network or shared storage is involved in this transfer.
+  await frame.locator('#transfer summary').click();
+  const marker='FormulaWeave (исходник для правки) ⟦';
+  const matrix='  \\begin{matrix}p&\\\\q&r\\end{matrix}  ';
+  const sum='\\sum_{k=1}^{n}k^2';
+  for(const sample of [matrix,sum]) {
+    await source.fill(sample);
+    const record=await el('portable').inputValue();
+    assert.equal(record,marker+sample+'⟧');
+    const copy=await browser.newContext({offline:true,serviceWorkers:'block',permissions:[]});
+    try {
+      const other=await copy.newPage();
+      other.setDefaultTimeout(5000);
+      other.on('pageerror',e=>errors.push(e.message));
+      other.on('request',r=>requests.push(r.url()));
+      await other.setContent('<p id="reader"></p>');
+      await other.locator('#reader').evaluate((p,value)=>p.textContent=value,record);
+      const visible=await other.locator('#reader').textContent();
+      assert.equal(visible,record);
+      await other.evaluate(host);
+      await other.setContent(html.replace('doc-tab','copied-tab'));
+      const id=name=>other.locator('#'+name);
+      await id('resume').click();
+      await id('editor').waitFor();
+      assert.equal(await id('source').inputValue(),'');
+      await id('source').fill('x+1');
+      await other.locator('#transfer summary').click();
+      for(const invalid of [sample,visible.slice(0,-1),visible+visible,marker+'\\frac{x}{}⟧',marker+'x'.repeat(4097)+'⟧']) {
+        await id('incoming').fill(invalid);
+        await id('inspect').click();
+        assert.ok(await id('apply').isDisabled());
+        assert.equal(await id('source').inputValue(),'x+1');
+      }
+      await id('incoming').fill(visible);
+      await id('inspect').click();
+      assert.equal(await id('extracted').inputValue(),sample);
+      assert.match(await id('transferStatus').innerText(),/могли изменить вручную/);
+      await id('cancel').click();
+      assert.equal(await id('source').inputValue(),'x+1');
+      await id('inspect').click();
+      await id('resume').click();
+      await other.evaluate(()=>window.mode='deny');
+      await id('resume').click();
+      assert.ok(await id('editor').isHidden());
+      await other.evaluate(()=>window.mode='ok');
+      await id('resume').click();
+      await id('editor').waitFor();
+      assert.ok(await id('apply').isDisabled());
+      await id('inspect').click();
+      await id('source').fill('x+2');
+      assert.ok(await id('apply').isDisabled());
+      await id('inspect').click();
+      await id('apply').click();
+      assert.equal(await id('source').inputValue(),sample);
+      assert.equal(await id('portable').inputValue(),visible);
+      const next=sample===matrix ? sample.replace('q','z') : sample.replace('^2','^3');
+      await id('incoming').fill(marker+next+'⟧');
+      await id('inspect').click();
+      assert.equal(await id('extracted').inputValue(),next);
+      assert.equal(await id('source').inputValue(),sample);
+      await id('apply').click();
+      assert.equal(await id('source').inputValue(),next);
+      assert.equal(await id('portable').inputValue(),marker+next+'⟧');
+    } finally { await copy.close(); }
+    if(await el('editor').isHidden()) await open();
+    assert.equal(await source.inputValue(),sample);
+  }
+  console.log('Visible source across isolated profiles OK: padded matrix, sum, refused edits and manual changes');
   await click('close');
   assert.ok(await frame.evaluate(()=>window.closedPanel));
   assert.equal(await text.inputValue(), 'Абзац для проверки');

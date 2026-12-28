@@ -16,7 +16,7 @@
   :focus-visible { outline: 3px solid #955100; outline-offset: 2px }
   #preview { background: #f3f7fc; border-radius: 8px; overflow-x: auto; font-size: 24px; padding: 8px }
   #preview:empty { display: none }
-  #warning { color: #823600; overflow-wrap: anywhere }
+  #warning, #transferStatus { color: #823600; overflow-wrap: anywhere }
   details { margin-top: 12px }
   summary { cursor: pointer }
 </style>
@@ -38,12 +38,27 @@
   <p id="warning" role="status"></p>
   <strong id="output-label">Результат LaTeX</strong>
   <pre id="result" aria-labelledby="output-label"></pre>
+  <details id="transfer">
+    <summary>Исходник в документе</summary>
+    <p>Выделите и скопируйте всю запись в документ рядом с формулой. Этот текст увидят все читатели. После правки обновите его вручную.</p>
+    <label for="portable">Запись для копирования</label>
+    <textarea id="portable" rows="3" readonly autocomplete="off" spellcheck="false"></textarea>
+    <p>Чтобы продолжить правку, скопируйте запись из документа вместе с пометкой и обеими скобками. Если текст пропал, восстановить его по виду формулы нельзя.</p>
+    <label for="incoming">Запись из документа</label>
+    <textarea id="incoming" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <button type="button" id="inspect">Извлечь исходник</button>
+    <p id="transferStatus" role="status"></p>
+    <label for="extracted">Исходник для сверки</label>
+    <textarea id="extracted" rows="3" readonly autocomplete="off" spellcheck="false"></textarea>
+    <button type="button" id="apply" disabled>Заменить черновик</button>
+    <button type="button" id="cancel">Оставить черновик</button>
+  </details>
 </section>
 <button type="button" id="close">Закрыть без сохранения</button>
 <details>
   <summary>Зачем нужны разрешения</summary>
   <p>Доступ к интерфейсу Google Документов нужен для показа панели. Доступ к текущему документу позволяет проверить файл, вкладку и абзац с курсором. Это разрешение шире самой проверки.</p>
-  <p>Текст документа в панель не передаётся. Формула обрабатывается в этой панели и не отправляется скрипту.</p>
+  <p>Панель не читает текст документа. Вставьте нужную запись вручную. Формула обрабатывается в этой панели и не отправляется скрипту.</p>
 </details>
 </main>
 <?!= client ?>
