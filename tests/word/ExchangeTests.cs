@@ -393,8 +393,9 @@ namespace FormulaWeave.Tests
             Check(active.StructureReads == 2 && active.Writes == 0 && active.Undos == 0,
                 "selection changed while reading native functions");
 
-            foreach (bool nested in new[] { true, false })
+            foreach (int loss in new[] { 1, 2, 3 })
             {
+                bool nested = loss == 1;
                 var test = new ExchangeCase(true);
                 var recordDoc = test.App.ActiveDocument;
                 var group = test.App.UndoRecord;
@@ -403,12 +404,12 @@ namespace FormulaWeave.Tests
                     if (++reads == 2 && nested) group.CustomRecordLevel = 2;
                 };
                 recordDoc.NativeFunctions = delegate {
-                    if (recordDoc.StructureReads == 2 && !nested) group.CustomRecordName = "Other";
+                    if (recordDoc.StructureReads == loss && !nested) group.CustomRecordName = "Other";
                     return FakeFunctions.From(recordDoc, XElement.Parse(Fraction("j")), recordDoc.EquationStart, recordDoc.EquationEnd);
                 };
                 Check(test.Exchange.Begin(true), "valid formula before record loss");
                 test.Exchange.Receive(test.Response(Fraction("r")));
-                Check(reads >= 2 && recordDoc.StructureReads == (nested ? 1 : 2) &&
+                Check(reads >= 2 && recordDoc.StructureReads == loss &&
                     recordDoc.Writes == 0 && recordDoc.Undos == 0 && group.Ends == 0,
                     "nested or replaced record must not be written or closed");
             }
@@ -424,8 +425,8 @@ namespace FormulaWeave.Tests
                 Check(test.Exchange.Begin(true), "valid paste before structure check");
                 test.Exchange.Receive(test.Response(Fraction("p")));
                 Check(test.App.ActiveDocument.Writes == 1 &&
-                    test.App.ActiveDocument.StructureReads == (selected ? 2 : 0),
-                    "read functions only on both sides of record start when replacing an equation");
+                    test.App.ActiveDocument.StructureReads == (selected ? 3 : 0),
+                    "read structure before the record and on both sides of the ownership check for equation replacement only");
             }
         }
 
