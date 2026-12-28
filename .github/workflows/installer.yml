@@ -28,9 +28,14 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: ./.github/actions/node
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npx --no-install playwright install chromium --only-shell
       - name: Check candidate bytes, test refusals and compare an offline rebuild
         shell: pwsh
-        run: ./tests/installer/TestFromSource.ps1 -Candidate -CheckPortable -CheckCombined -ExpectedRevision $env:GITHUB_SHA
+        run: |
+          git.exe diff --quiet HEAD^1 HEAD -- bench/paired-web.mjs bench/field.html bench/check.mjs bench/common.mjs bench/cases.mjs package.json package-lock.json src/core src/ui src/session src/clipboard src/start.js src/app.js tests/installer/TestFromSource.ps1 .github/workflows/installer.yml
+          $compare = $LASTEXITCODE -eq 1
+          if ($LASTEXITCODE -gt 1) { throw 'Cannot identify changed measurement inputs.' }
+          ./tests/installer/TestFromSource.ps1 -Candidate -CheckPortable -CheckCombined -CompareEditors:$compare -ExpectedRevision $env:GITHUB_SHA
