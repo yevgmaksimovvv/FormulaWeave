@@ -1,0 +1,66 @@
+name: Virtual screen reader
+on:
+  pull_request:
+    branches: [main]
+    paths: &paths
+      - '.github/workflows/reader.yml'
+      - 'tests/ui/orca.mjs'
+      - 'src/ui/palette.js'
+  push:
+    branches: [main]
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  orca:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/node
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Prepare disposable Linux accessibility session
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -q install -y --no-install-recommends orca speech-dispatcher speech-dispatcher-espeak-ng at-spi2-core dbus-x11 xvfb xauth openbox libatk-adaptor
+          npx --no-install playwright install chromium
+      - name: Test keyboard and screen reader on a virtual display
+        shell: bash
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          export FW_READER_LOG="$RUNNER_TEMP/reader.log"
+          export XDG_RUNTIME_DIR="$(mktemp -d "$RUNNER_TEMP/atspi.XXXXXXXX")"
+          xvfb-run -a dbus-run-session -- bash -eu <<'SHELL'
+          unset NO_AT_BRIDGE
+          export GTK_MODULES=gail:atk-bridge ACCESSIBILITY_ENABLED=1
+          openbox --sm-disable > "$RUNNER_TEMP/window-manager" 2>&1 &
+          manager=$!
+          sleep 1
+          kill -0 "$manager"
+          gsettings set org.gnome.desktop.interface toolkit-accessibility true
+          orca --version
+          export PYTHONUNBUFFERED=1
+          printf 'pcm.!default { type null }\n' > "$XDG_RUNTIME_DIR/virtual-sound"
+          export ALSA_CONFIG_PATH="$XDG_RUNTIME_DIR/virtual-sound"
+          printf 'pcm.null { type null }\n' >> "$ALSA_CONFIG_PATH"
+          export SPEECHD_ADDRESS="unix_socket:$XDG_RUNTIME_DIR/speech-dispatcher/speechd.sock"
+          mkdir -p "$XDG_RUNTIME_DIR/profile"
+          printf '%s\n' 'AudioOutputMethod "alsa"' 'AudioALSADevice "null"' 'AddModule "espeak-ng" "sd_espeak-ng" "espeak-ng.conf"' 'DefaultModule espeak-ng' > "$XDG_RUNTIME_DIR/profile/speechd.conf"
+          cp -r /etc/speech-dispatcher/modules "$XDG_RUNTIME_DIR/profile/"
+          mkdir -p "$XDG_RUNTIME_DIR/speech-dispatcher"
+          speech-dispatcher -d -t 0 -C "$XDG_RUNTIME_DIR/profile" > "$RUNNER_TEMP/speechd-output" 2>&1
+          orca --disable=braille --debug-file="$FW_READER_LOG" > "$RUNNER_TEMP/orca-output" 2>&1 &
+          reader=$!
+          trap 'kill "$reader" "$manager" 2>/dev/null || true' EXIT
+          for i in {1..15}; do
+            if test -s "$FW_READER_LOG" && grep -iqE 'Starting Atspi main event loop' "$FW_READER_LOG"; then break; fi
+            sleep 1
+          done
+          sleep 2
+          kill -0 "$reader"
+          node tests/ui/orca.mjs
+          kill -0 "$reader"
+          SHELL
