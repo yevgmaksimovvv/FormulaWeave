@@ -5,7 +5,7 @@ import {scan} from './environments.js';
 
 function key(value) {
   if (typeof value !== 'string' || value.length > 128 ||
-      !/^(?:[a-zA-Z0-9+*/=.^_(){} \t-]|\\(?:sqrt|frac)(?![a-zA-Z]))+$/.test(value) || value.includes('^^')) return;
+      !/^(?:[a-zA-Z0-9+*/=.^_(){} \t\r\n-]|\\(?:sqrt|frac)(?![a-zA-Z]))+$/.test(value) || value.includes('^^')) return;
   const {tree,warnings} = parseLatexSource(value);
   if (tree && !blank(tree) && !warnings.length) return JSON.stringify(tree);
 }
@@ -50,7 +50,7 @@ function mask(source, skip) {
 
 // A node span may omit redundant braces. Locate the second group from
 // the complete fraction and verify its contents against the actual tree.
-function denominator(snapshot,node,wanted,add) {
+function denominator(snapshot,node,wanted,add,original) {
   const span = snapshot.rangeOf(node,'utf16');
   if (!span) return;
   const part = snapshot.source.slice(span.start,span.end);
@@ -63,6 +63,9 @@ function denominator(snapshot,node,wanted,add) {
   }
   if (depth || !part.slice(0,left).trimEnd().endsWith('}')) return;
   const raw = part.slice(left+1,-1);
+  // A masked command at either edge can look like ignorable white
+  // space. The complete original denominator must match its parsed span.
+  if (original.slice(span.start+left+1,span.end-1) !== raw) return;
   const value = raw.trim();
   if (key(value) !== wanted || JSON.stringify(node.denominator) !== wanted) return;
   add(span.start + left + 1 + raw.length - raw.trimStart().length,value);
@@ -103,7 +106,7 @@ function inspect(source,name,query,wanted,skipped,capacity) {
       hits.push(Object.freeze({source,name,environment,line:lines[pos],start:pos,end:pos+value.length,value}));
     }
     function visit(node) {
-      if (node.type === 'fraction') denominator(snapshot,node,wanted,add);
+      if (node.type === 'fraction') denominator(snapshot,node,wanted,add,source.slice(start,end));
       for (const child of Object.values(node)) if (child && typeof child === 'object') visit(child);
     }
     if (wanted) visit(snapshot.tree);
@@ -150,6 +153,6 @@ export async function searchProject(files,query,mode='denominator') {
     if (owner.bytes.length !== bytes.length || !bytes.every((byte,i) => byte === owner.bytes[i])) {
       throw Error('Исходный файл изменился. Выберите файлы и повторите поиск.');
     }
-    return {text,format:'latex',copy:true,originalName:name};
+    return {text,format:'latex',copy:true,originalName:name,reservedNames:selected.map(file=>file.name)};
   }};
 }

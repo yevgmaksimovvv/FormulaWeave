@@ -325,11 +325,18 @@ async function host(ui) {
     const chapter = {name:'chapter.tex',mimeType:'text/plain',buffer:Buffer.from('\\begin{equation}\\frac{a}{x+1}\\end{equation}')};
     await click(trigger);
     await click('.ff-search');
-    await find('.ff-search-files').setInputFiles([chapter]);
+    const blank = {name:'FormulaWeave-copy.tex',mimeType:'text/plain',buffer:Buffer.alloc(0)};
+    await find('.ff-search-files').setInputFiles([chapter,blank]);
     await find('.ff-query').fill('x+1');
     await click('.ff-find');
     await click('.ff-hit');
     await find('.ff-replacement').fill('y+1');
+    await find('.ff-confirm').check();
+    const blocked = await plan({name:'FORMULAWEAVE-copy.tex'});
+    await find('.ff-verify').setInputFiles(chapter);
+    await find(error).waitFor();
+    assert.deepEqual((await result(blocked)).steps,['save','first']);
+    assert.equal((await result(blocked)).options.suggestedName,'FormulaWeave-copy-2.tex');
     await find('.ff-confirm').check();
     const id = await plan({cancel:'save'});
     await find('.ff-verify').setInputFiles(chapter);
@@ -760,7 +767,7 @@ await freshProfile(profile=>run(profile,async ui=>{
   await search([a,tex(copy.suggestedFilename(),bytes),outside],'y+1');
   await click('.ff-skips summary');
   assert.equal(await find('.ff-hit mark').innerText(),'y+1');
-  assert.equal(await find('.ff-skips').innerText(),skips);
+  assert.equal(await find('.ff-skips').innerText(),skips.replace('b.tex ·',copy.suggestedFilename()+' ·'));
   await click('.ff-hit');
   await find('.ff-replacement').fill('z');
   await consent.check();

@@ -57,3 +57,16 @@ test('Use an unambiguous selection of one through sixteen TeX files',async()=>{
     await assert.rejects(searchProject(files,'x+1'),Error);
   }
 });
+
+test('Keep code at both ends out of full-denominator replacements and accept line breaks',async()=>{
+  for (const den of ['x+1\\texttt{kg}','\\texttt{kg}x+1','x+\\texttt{kg}1']) {
+    const source = '\\begin{equation}\\frac{a}{'+den+'}\\end{equation}';
+    assert.deepEqual((await searchProject([file('units.tex',source)],'x+1')).hits,[]);
+  }
+  const sample = '\\begin{equation}\\frac{b}{x +\r\n 1}\\end{equation}';
+  const found = await searchProject([file('line.tex',sample),file('empty.tex','')],'x+1');
+  assert.equal(found.hits.length,1);
+  const out = await found.copy(found.hits[0],'z',file('line.tex',sample));
+  assert.deepEqual(out.reservedNames,['line.tex','empty.tex']);
+  assert.equal(out.text,sample.replace('x +\r\n 1','z'));
+});
