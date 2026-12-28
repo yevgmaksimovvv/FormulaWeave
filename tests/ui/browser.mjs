@@ -13,6 +13,7 @@ import { semantics } from './semantics.mjs';
 import { textMode } from './text-mode.mjs';
 import { textRoundtrip } from './text-roundtrip.mjs';
 import { textPositions } from './text-positions.mjs';
+import { reviewLosses } from './loss-review.mjs';
 import { copyAdvice } from './copy-advice.mjs';
 import { sessions } from './session.mjs';
 import { referencePanel } from './panel.mjs';
@@ -185,6 +186,7 @@ async function docsClipboard(browser,virtual) {
     assert.ok(await id('copy').isEnabled());
     assert.match(await id('warning').innerText(),what);
     assert.notEqual(await source(),'fallback');
+    assert.ok(await id('lossItems').locator('li[data-kind="detached"] mark').first().isVisible());
   }
   await shot('log');
   await finish();
@@ -464,6 +466,7 @@ try {
   await docsClipboard(browser,false);
   await docsClipboard(browser,true);
   await copyAdvice(browser,browserPage,inspectAccessibility);
+  await reviewLosses(browser,browserPage,inspectAccessibility);
   await reorder(browser,browserPage);
   await notation(browser,browserPage);
   await semantics(browser,browserPage,320,640);

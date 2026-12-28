@@ -1,3 +1,4 @@
+import { lossReview, showLossReview } from './loss-review.js';
 import { showMatrix } from './matrix.js';
 import { showReorder } from './reorder.js';
 import { mountMathField } from './mathlive-field.js';
@@ -170,6 +171,7 @@ export function createEditor(mountField=mountMathField) {
     const warning=kind==='slots'
       ? field.disabled ? unique(draft.previewWarnings,field.warning).join('\n') : ''
       : error || copyError || unique(warnings,hints).join('\n');
+    showLossReview(lossReview(draft,output,projection,view),!session.composing && !!draft.source);
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
     toggle($('copy'),'disabled',session.composing || !ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);
@@ -406,6 +408,14 @@ export function createEditor(mountField=mountMathField) {
       format.value=session.current.view;
       shell.notify(error.message,'error');
     }
+  };
+  $('lossSource').onclick=()=>{
+    if(session.composing) return;
+    binding.flush();
+    if($('lossReview').hidden || !session.current.draft.source) return;
+    if(!$('original').hidden) setViewFormat('auto');
+    source.focus();
+    source.select();
   };
   $('original').onclick=()=>{
     session.selectFormat('auto');
