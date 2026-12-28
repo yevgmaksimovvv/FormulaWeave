@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
+import { latexAssist } from './latex-assist.mjs';
 import { paletteSearch } from './palette-search.mjs';
 import { workspace } from './workspace.mjs';
 import { firstFraction } from './first.mjs';
@@ -465,6 +466,7 @@ try {
   await notation(browser,browserPage);
   await semantics(browser,browserPage,320,640);
   await semantics(browser,browserPage,1440,900);
+  report.latexAssist=await latexAssist(browser,browserPage);
   await workspace(browser,browserPage,inspectAccessibility);
   await firstFraction(browser,browserPage,inspectAccessibility);
   await paletteSearch(browser,browserPage,inspectAccessibility);
