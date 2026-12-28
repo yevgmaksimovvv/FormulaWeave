@@ -53,7 +53,13 @@ export async function readings(browser,browserPage,script) {
     await click('restore');
     assert.equal(await source(),raw);
     assert.match(await value(),/\\frac/);
-    await click('undo');
+    assert.equal(await format.inputValue(),'ascii');
+    await click('clear');
+    assert.equal(await format.inputValue(),'ascii');
+    assert.equal(await paste({'text/plain':'a/b'}),false);
+    assert.equal(await source(),'a/b');
+    assert.match(await value(),/\\frac/);
+    for(let i=0;i<3;i++) await click('undo');
     await check(true);
     assert.equal(await page.evaluate(k=>localStorage.getItem(k),key),'slash');
     await page.reload();

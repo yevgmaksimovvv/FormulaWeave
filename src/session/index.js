@@ -79,7 +79,10 @@ export function createSession(initialReading = 'fraction') {
       }
     }
     future.length = 0;
-    state = {preference:state.preference, inputFormat:state.inputFormat, ...next};
+    // A display format assigned by a projection must never silently become
+    // the reader for a subsequent paste, or outlive the displayed format.
+    const inputFormat = state.inputFormat === next.view ? state.inputFormat : 'auto';
+    state = {preference:state.preference, inputFormat, ...next};
     revision++;
   }
 
@@ -185,7 +188,8 @@ export function createSession(initialReading = 'fraction') {
   }
   function restore() {
     const draft=state.saved;
-    record({draft,view:Object.hasOwn(formats,draft.format)?draft.format:'auto',saved:null});
+    const view=Object.hasOwn(formats,draft.format)?draft.format:'auto';
+    record({draft,view,inputFormat:view,saved:null});
     return true;
   }
   // Associate a successful external write with the exact current draft. Do
@@ -230,7 +234,7 @@ export function createSession(initialReading = 'fraction') {
       case 'redo': return travel(future,past);
       case 'restore': return restore();
       case 'clear':
-        record({draft:emptyDraft(state.draft.context),view:state.pinned?'auto':state.view,saved:null});
+        record({draft:emptyDraft(state.draft.context),view:state.pinned?'auto':state.inputFormat ?? 'auto',saved:null});
         return true;
       default: return false;
     }
