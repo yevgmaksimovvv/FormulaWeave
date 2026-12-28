@@ -194,10 +194,11 @@ export function checkLatex(sample,text) {
   return 'different';
 }
 
-export function checkCopy(text) {
+export function checkCopy(text, digit = '3') {
+  if (digit !== '3' && digit !== '4') throw Error('Unexpected reference digit');
   const {standalone,shape} = parseMathML(text);
   const reference = parseMathML(
     '<mfrac><msqrt><mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow></msqrt>' +
-    '<mrow><mi>y</mi><mo>-</mo><mn>3</mn></mrow></mfrac>');
+    '<mrow><mi>y</mi><mo>-</mo><mn>' + digit + '</mn></mrow></mfrac>');
   return {standalone,correct:shape === reference.shape};
 }

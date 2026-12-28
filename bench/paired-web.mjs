@@ -43,14 +43,12 @@ function insist(ok,message) {
   if (!ok) throw Error(message);
 }
 
-// Verify the actual last token first. Normalize it only on a temporary
-// verification tree for the independent y-3 structural check.
+// Compare the original markup to the expected tree for this exact edit.
 function verify(source,digit) {
   const root = xml(source);
   const numbers = Array.from(root.getElementsByTagNameNS('*','mn'));
   insist(numbers.length === 2 && numbers[1].textContent === digit,'Wrong numeric tokens');
-  numbers[1].textContent = '3';
-  const result = checkCopy(root.toString());
+  const result = checkCopy(source,digit);
   insist(result.correct,'Wrong MathML structure');
   return result.standalone;
 }
@@ -200,6 +198,9 @@ groups[0].forEach((a,i) => {
   if (a.ok && b.ok) deltas.push(Object.fromEntries(metrics.map(k => [k,b.ms[k]-a.ms[k]])));
 });
 summary.FormulaWeaveMinusMathLive = {pairs:20,excluded:20-deltas.length,ms:table(deltas)};
+// Only synthetic timings, order and success status belong in the permanent log.
+for (const {route,round,command,ok,ms} of trials)
+  console.log('Paired attempt',JSON.stringify({route,round,command,ok,ms}));
 save(process.argv[3] ?? 'paired-web.json',JSON.stringify(data,null,2)+'\n');
 console.log('Paired environment',JSON.stringify(data.environment));
 for (const [label,group] of Object.entries(summary)) console.log('Paired result',label,JSON.stringify(group));

@@ -163,3 +163,12 @@ test('the failure denominator includes interrupted runs without inventing timing
   assert.equal(result.ms.first.median,null);
   assert.equal(result.counts.copy.keys.n,0);
 });
+
+test('Проверка второго переноса сохраняет вложенные ошибки в числовом токене',()=>{
+  const edited=fragment.replace('<mn>3</mn>','<mn>4</mn>');
+  assert.ok(checkCopy(edited,'4').correct);
+  assert.equal(checkCopy(edited).correct,false);
+  assert.equal(checkCopy(fragment,'4').correct,false);
+  assert.throws(()=>checkCopy(edited.replace('<mn>4</mn>','<mn><merror>4</merror></mn>'),'4'));
+  assert.throws(()=>checkCopy(edited,'<mi/>'));
+});
