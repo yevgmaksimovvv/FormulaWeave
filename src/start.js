@@ -17,7 +17,8 @@ export function startEditor({ installWord, installWordTools } = {}) {
   installLibrary(editor);
   if (word) installWordTools(editor, word);
   const chooseFormula = installFormulaFiles(editor, name => history.remember('formula', name));
-  const recovery = installRecovery(editor, word);
-  const history = installHistory(editor, recovery, { docx:chooseDocx, formula:chooseFormula });
+  const pageId = word ? (globalThis.crypto?.randomUUID?.() ?? '') : null;
+  const recovery = installRecovery(editor, word, pageId);
+  const history = installHistory(editor, recovery, { docx:chooseDocx, formula:chooseFormula }, pageId);
   return editor;
 }

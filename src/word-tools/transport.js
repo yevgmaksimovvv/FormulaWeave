@@ -82,9 +82,10 @@ export function createToolsTransport({ webview, active, onInvalidate, timeout = 
   }
   function receive({ data }) {
     if (!bound() || !data || typeof data !== 'object') return;
-    if (data.action === 'tools.invalidated' && data.id == null) {
+    const moved = data.action === 'address.changed' && Object.keys(data).length === 1;
+    if (moved || (data.action === 'tools.invalidated' && data.id == null)) {
       stop();
-      onInvalidate();
+      onInvalidate(moved);
       return;
     }
     if (!pending || data.id !== pending.id) return;
