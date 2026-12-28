@@ -58,3 +58,25 @@ test('Выбор в Авто не переопределяет формат, с�
     assert.equal(s.revision,revision);
   }
 });
+
+test('Предпочтение охватывает Unicode, а возврат относится к последнему вводу',()=>{
+  const s=createSession();
+  s.edit('x/y');
+  assert.ok(s.chooseReading('slash'));
+  s.edit('α/β');
+  assert.ok(s.current.readings);
+  assert.equal(s.current.draft.format,'latex');
+  assert.deepEqual(s.current.draft.tree,parseFormula('α/β','latex').tree);
+  assert.ok(s.chooseReading('fraction'));
+  assert.equal(s.current.draft.format,'unicodemath');
+  assert.ok(s.restore());
+  assert.equal(s.current.draft.source,'α/β');
+  s.selectFormat('auto');
+  s.edit('x/y');
+  assert.ok(s.chooseReading('slash'));
+  s.edit('a/b');
+  assert.ok(s.chooseReading('fraction'));
+  assert.ok(s.restore());
+  assert.equal(s.current.draft.source,'a/b');
+  assert.equal(s.current.draft.format,'latex');
+});

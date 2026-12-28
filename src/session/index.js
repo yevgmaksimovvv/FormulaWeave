@@ -16,10 +16,10 @@ export function createSession(initialReading = 'fraction') {
   // which a blind switch to LaTeX would silently turn into four letters.
   function read(draft, automatic) {
     const {source, format, context, ready, appearance} = draft;
-    if (automatic && ready && !appearance && format === 'ascii' && draft.preview &&
+    if (automatic && ready && !appearance && ['ascii','unicodemath'].includes(format) && draft.preview &&
         draft.kinds.has('fraction') && source.includes('/') && !source.includes('\\')) {
       try {
-        const literal = parseFormula(source.replaceAll('/', '\\/'), 'ascii');
+        const literal = parseFormula(source.replaceAll('/', '\\/'), format);
         const slash = makeDraft(source,'latex',{context,warnings:draft.provenance});
         if (slash.ready && slash.preview && JSON.stringify(literal.tree) === JSON.stringify(slash.tree)) {
           const samples = {fraction:project(draft,'mathml').text, slash:project(slash,'mathml').text};
@@ -35,7 +35,9 @@ export function createSession(initialReading = 'fraction') {
     if (composing || !readings || !['fraction','slash'].includes(name) || readings[name].format === draft.format) return false;
     const next = readings[name];
     record({...state, draft:next, view:'auto', pinned:false, selection:undefined,
-      preference:name, saved:saved === next ? null : saved ?? draft});
+      preference:name, inputFormat:'auto',
+      savedReading:!saved || state.savedReading,
+      saved:saved === next ? null : saved ?? draft});
     return true;
   }
   let revision = 0;
@@ -77,7 +79,7 @@ export function createSession(initialReading = 'fraction') {
       }
     }
     future.length = 0;
-    state = {preference:state.preference, ...next};
+    state = {preference:state.preference, inputFormat:state.inputFormat, ...next};
     revision++;
   }
 
@@ -91,7 +93,8 @@ export function createSession(initialReading = 'fraction') {
 
   function edit(source, visual = false, view = state.view, textWarning = '', replaceAll = false) {
     requireCommitted();
-    const {saved} = state;
+    // A previous interpretation belongs to that exact input, not a later expression.
+    const saved = state.savedReading && !visual && source !== state.draft.source ? null : state.saved;
     // The quick input is an explicit replacement of the displayed source.
     // Only the visual field edits the base under the toolbar's overrides.
     const appearance = visual ? state.draft.appearance : null;
@@ -131,11 +134,11 @@ export function createSession(initialReading = 'fraction') {
     });
   }
 
-  function load(draft, view=['mathml','omml'].includes(draft.format)?'latex':'auto', automatic=false) {
+  function load(draft, view=['mathml','omml'].includes(draft.format)?'latex':'auto', automatic=false, inputFormat='auto') {
     if(view!=='auto' && !Object.hasOwn(formats,view)) throw Error('Выберите формат ввода.');
     const input=read(draft,automatic);
     project(input.draft,view);
-    record({...input,view,saved:null});
+    record({...input,view,inputFormat,saved:null});
   }
   function setDraft(source, format = 'auto', options = {}) {
     const draft = decorate(makeDraft(source,format,options), options.appearance);
@@ -174,9 +177,10 @@ export function createSession(initialReading = 'fraction') {
     if (state.draft.kind==='invalid') {
       // Re-read the same incomplete text if the user corrects a mistaken format.
       edit(state.draft.source,false,format);
+      state={...state,inputFormat:format};
     } else {
       project(state.draft,format); // Check before changing the display.
-      state={...state,view:format,pinned:false};
+      state={...state,view:format,inputFormat:format,pinned:false};
     }
   }
   function restore() {

@@ -271,7 +271,7 @@ export function createEditor(mountField=mountMathField) {
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>description);
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,
-    checkpoint:binding.checkpoint,load:(item,auto,view)=>{session.load(item,view,auto);update();focus();},
+    checkpoint:binding.checkpoint,load:(item,auto,view)=>{session.load(item,view,auto,view);update();focus();},
   });
 
   const focusTabs=setupPalette(insert);

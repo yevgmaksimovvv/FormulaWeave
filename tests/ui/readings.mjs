@@ -22,6 +22,12 @@ export async function readings(browser,browserPage,script) {
       assert.ok(await id('warning').isHidden());
     }
     await ready();
+    const xml='<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>';
+    for (let i=0;i<2;i++) {
+      assert.equal(await paste({'text/plain':xml}),false);
+      assert.equal(await value(),'x');
+      await page.keyboard.press('Control+a');
+    }
     await insert();
     await check(false);
     assert.ok(await id('readFraction').locator('math mfrac').isVisible());
