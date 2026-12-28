@@ -61,10 +61,13 @@
     </DockPanel>
   </Border>
   <Border DockPanel.Dock="Bottom" Background="#F4F6FB" BorderBrush="#E1E5EF" BorderThickness="0,1,0,0" Padding="26,17">
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+    <StackPanel>
+      <TextBlock x:Name="SignatureNotice" Margin="0,0,0,9" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" Visibility="Collapsed"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
       <Button x:Name="Cancel" Content="Отмена" IsCancel="True" Margin="0,0,10,0"/>
       <Button x:Name="Proceed" Content="Установить" Background="#4D43D9" BorderBrush="#4D43D9"
               Foreground="White" IsDefault="True"/>
+      </StackPanel>
     </StackPanel>
   </Border>
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="True">

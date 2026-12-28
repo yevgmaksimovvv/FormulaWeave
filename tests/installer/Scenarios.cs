@@ -478,6 +478,18 @@ namespace FormulaWeave.Setup
             int h = Math.Min(height, (int)Math.Ceiling(root.DesiredSize.Height));
             root.Arrange(new Rect(0, 0, width, h));
             root.UpdateLayout();
+            var notice = (TextBlock)root.FindName("SignatureNotice");
+            bool installing = state == "install" || state == "repeat" || state == "update";
+            Check((notice.Visibility == Visibility.Visible) == installing, "publisher notice " + state);
+            if (installing)
+            {
+                var point = notice.TranslatePoint(new Point(), root);
+                Check(notice.Text.Contains("без подписи издателя") && notice.ActualHeight > 0 &&
+                    point.X >= 0 && point.Y >= 0 && point.Y + notice.ActualHeight <= h &&
+                    point.X + notice.ActualWidth <= width &&
+                    System.Windows.Automation.AutomationProperties.GetHelpText(view.Proceed) == notice.Text,
+                    "publisher notice in fixed area " + state);
+            }
             foreach (var button in new[] { view.Proceed, view.Cancel })
             {
                 if (button.Visibility == Visibility.Collapsed) continue;
@@ -511,11 +523,12 @@ namespace FormulaWeave.Setup
                 Action<string> render = state => Render(view, state, width, height, scale);
                 view.Intro(null, initial);
                 Check(view.Cancel.IsCancel && view.Proceed.IsDefault, "cancel before mutation");
-                Check(((TextBlock)view.Panel.FindName("Footnote")).Text.Contains("без подписи издателя"), "unsigned installer");
                 render("install");
                 view.Failure(new UnauthorizedAccessException());
                 Check(view.Cancel.IsDefault && !view.Proceed.IsEnabled &&
                     ((TextBlock)view.Panel.FindName("Hint")).Text.Contains("FormulaWeave-Portable"), "denied access offers safe exit");
+                view.Failure(new UnauthorizedAccessException(), true);
+                Check(!((TextBlock)view.Panel.FindName("Hint")).Text.Contains("Portable"), "denied uninstall");
                 view.Intro(installed, initial);
                 render("repeat");
                 view.Intro(installed, next);

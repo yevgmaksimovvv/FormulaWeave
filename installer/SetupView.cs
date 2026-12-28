@@ -37,6 +37,8 @@ namespace FormulaWeave.Setup
         private void Render(string label, string header, string body, string notice, string details,
             string note, string action, bool destructive = false)
         {
+            Text("SignatureNotice").Visibility = Visibility.Collapsed;
+            System.Windows.Automation.AutomationProperties.SetHelpText(Proceed, "");
             version.Text = label;
             heading.Text = header;
             summary.Text = body;
@@ -53,6 +55,14 @@ namespace FormulaWeave.Setup
             Cancel.IsEnabled = true;
         }
 
+        private void ShowPublisher()
+        {
+            var notice = Text("SignatureNotice");
+            notice.Text = "Установщик без подписи издателя.";
+            notice.Visibility = Visibility.Visible;
+            System.Windows.Automation.AutomationProperties.SetHelpText(Proceed, notice.Text);
+        }
+
         internal void Intro(Installation installed, Package package)
         {
             const string close = "Сохраните документы и закройте Word";
@@ -66,7 +76,7 @@ namespace FormulaWeave.Setup
                     keep, "Удалить", true);
                 return;
             }
-            const string trust = "Установщик без подписи издателя. Продолжайте, только если доверяете источнику. " +
+            const string trust = "Продолжайте, только если доверяете источнику. " +
                 "Если установка запрещена, уточните, разрешено ли распаковать FormulaWeave-Portable и открыть index.html.";
             string target = "Версия " + package.Catalog.Version;
             if (installed == null)
@@ -75,6 +85,7 @@ namespace FormulaWeave.Setup
                     "В Word появится вкладка FormulaWeave. Чтобы работать без Word, откройте редактор через меню «Пуск».",
                     close, "Для надстройки нужны Word для Windows (64 бита) и Microsoft Edge WebView2 Runtime.",
                     trust + " Права администратора не нужны.", "Установить");
+                ShowPublisher();
                 return;
             }
             int direction = package.Catalog.Version.CompareTo(installed.Catalog.Version);
@@ -83,6 +94,7 @@ namespace FormulaWeave.Setup
                 "Сейчас установлена версия " + installed.Catalog.Version + ". Программа заменит файлы редактора и надстройки.",
                 close, "Перед заменой версии экспортируйте библиотеку и завершите работу в браузере.",
                 trust + " " + keep, action, direction < 0);
+            ShowPublisher();
         }
 
         internal void Progress(bool remove)
@@ -91,13 +103,14 @@ namespace FormulaWeave.Setup
             Proceed.IsEnabled = Cancel.IsEnabled = false;
         }
 
-        internal void Failure(Exception error)
+        internal void Failure(Exception error, bool removing = false)
         {
             var refusal = error as Refusal;
             int code = refusal == null ? 5 : refusal.Code;
             if (Engine.Denied(error))
             {
-                Render("", "Доступ запрещён", Engine.Explain(error), "Без установки",
+                Render("", "Доступ запрещён", Engine.Explain(error), removing ? "Проверьте состояние установки" : "Без установки",
+                    removing ? "Обратитесь к администратору, чтобы завершить удаление." :
                     "Если администратор разрешит, распакуйте доверенный архив FormulaWeave-Portable и откройте index.html в браузере.",
                     "", "Повторить");
                 Proceed.IsDefault = Proceed.IsEnabled = false;
@@ -181,7 +194,7 @@ namespace FormulaWeave.Setup
                 done = package == null && old == null;
                 if (done) result = 0;
             }
-            catch (Exception error) { needsCheck = true; view.Failure(error); }
+            catch (Exception error) { needsCheck = true; view.Failure(error, package == null); }
             FocusAction();
         }
 
@@ -208,7 +221,7 @@ namespace FormulaWeave.Setup
                 }
                 catch (Exception error)
                 {
-                    view.Failure(error);
+                    view.Failure(error, package == null);
                     var refusal = error as Refusal;
                     result = refusal == null ? 5 : refusal.Code;
                     needsCheck = result == 3 || result == 6;
