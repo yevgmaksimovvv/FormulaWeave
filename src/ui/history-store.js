@@ -101,7 +101,7 @@ export async function closedHistory(pageId) {
     const id = key.slice(prefix.length);
     if (!uuid.test(id) || id === pageId) continue;
     const snapshot = await whileClosed(id, () => readHistory(id), true);
-    if (snapshot?.items.length) snapshots.push(snapshot);
+    if (snapshot?.items.length || snapshot?.damaged) snapshots.push(snapshot);
   }
-  return snapshots.sort((a,b) => b.items[0].time - a.items[0].time);
+  return snapshots.sort((a,b) => (b.items[0]?.time ?? 0) - (a.items[0]?.time ?? 0));
 }

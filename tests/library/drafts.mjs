@@ -429,3 +429,42 @@ await freshProfile(async profile => {
   }, {virtual:true,init:installHost});
 });
 console.log('Previous single-slot Word history opens as a detached copy without enabling new history OK');
+
+await freshProfile(async profile => {
+  await runHost(profile, async ui => {
+    await ui.click('.fw-history summary');
+    const ready = () => ui.find('.fw-history[data-ready=yes]').waitFor();
+    await ready();
+    await ui.set('t+9');
+    await ui.find('.fw-history-toggle').check();
+    await ready();
+    await ui.click('.fw-history-save');
+    await ready();
+    await ui.page.evaluate(async () => {
+      const db = await new Promise((ok,fail) => {
+        const request = indexedDB.open('formulaweave.library');
+        request.onsuccess = () => ok(request.result);
+        request.onerror = () => fail(request.error);
+      });
+      const tx = db.transaction('library','readwrite');
+      tx.objectStore('library').put('broken','history:1');
+      tx.objectStore('library').put('broken','history:word:1:' + crypto.randomUUID());
+      await new Promise((ok,fail) => {tx.oncomplete = ok;tx.onabort = fail;});
+      db.close();
+    });
+    for (const n of [2,1,0]) {
+      await ui.click('.fw-history-archive');
+      await ready();
+      const clear = ui.find('.fw-history-damaged');
+      assert.equal(await clear.count(),n);
+      assert.equal(await ui.find('.fw-history-open').count(),1);
+      if (!n) break;
+      await clear.first().click();
+      assert.equal(await clear.count(),n);
+      await clear.first().click();
+      await ready();
+    }
+    assert.equal(await ui.source(),'t+9');
+  },{virtual:true,init:installHost});
+});
+console.log('Corrupt Word archive cleanup is explicit and preserves active history OK');

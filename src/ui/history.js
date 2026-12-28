@@ -82,6 +82,25 @@ export function installHistory(editor, recovery, choose, pageId = null) {
   }
   function rows(next, archived = false) {
     const active = state;
+    if (archived && next.damaged) {
+      const row = element('div', 'fw-history-row');
+      const del = button('Удалить повреждённую историю', 'fw-history-damaged');
+      row.append(element('span', '', next.pageId === null ? 'Повреждена прежняя общая история.' :
+        'Повреждена история закрытого окна · ' + next.pageId.slice(0, 6)), del);
+      list.append(row);
+      del.onclick = () => {
+        if (pending || state !== active || !list.contains(row) || !box.open) return;
+        if (!confirm(del, 'Подтвердить удаление', () => state === active)) return;
+        run(async () => {
+          const discard = () => writeHistory(next, [], false);
+          if (next.pageId === null) await discard();
+          else await whileClosed(next.pageId, discard);
+          render(active, 'Повреждённая история удалена.');
+          summary.focus();
+        });
+      };
+      return;
+    }
     next.items.forEach((item, index) => {
       const row = element('div', 'fw-history-row');
       row.dataset.kind = item.kind;
@@ -133,7 +152,7 @@ export function installHistory(editor, recovery, choose, pageId = null) {
       list.append(element('p', '', snapshots.length ?
         'Закрытые окна · открывается независимая копия' : 'Нет записей закрытых окон.'));
       for (const snapshot of snapshots) rows(snapshot, true);
-      if (legacy.items.length) {
+      if (legacy.items.length || legacy.damaged) {
         list.append(element('p', '', 'Предыдущая версия надстройки · общая история'));
         rows(legacy, true);
       }
