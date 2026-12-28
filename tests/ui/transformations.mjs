@@ -74,5 +74,10 @@ export async function transformations(browser,browserPage) {
   await sign.selectOption('+');
   await apply();
   assert.deepEqual(tree(await source()),tree('\\begin{aligned}x=a&+b +c\\\\y=d&+e\\end{aligned}'));
+  await fill('\\begin{aligned}x&=50\\%\\\\y&=40\\%\\end{aligned}');
+  await open();
+  assert.ok(await id('transformApply').isEnabled());
+  assert.equal(await lines.inputValue(),'x&=50\\%\ny&=40\\%');
+  await press('Escape');
   await finish();
 }
