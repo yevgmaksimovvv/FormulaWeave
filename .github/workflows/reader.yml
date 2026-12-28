@@ -34,7 +34,8 @@ jobs:
           export FW_READER_LOG="$RUNNER_TEMP/reader.log"
           export XDG_RUNTIME_DIR="$(mktemp -d "$RUNNER_TEMP/atspi.XXXXXXXX")"
           xvfb-run -a dbus-run-session -- bash -eu <<'SHELL'
-          export NO_AT_BRIDGE=0 GTK_MODULES=gail:atk-bridge ACCESSIBILITY_ENABLED=1
+          unset NO_AT_BRIDGE
+          export GTK_MODULES=gail:atk-bridge ACCESSIBILITY_ENABLED=1
           openbox --sm-disable > "$RUNNER_TEMP/window-manager" 2>&1 &
           manager=$!
           sleep 1
@@ -42,10 +43,19 @@ jobs:
           gsettings set org.gnome.desktop.interface toolkit-accessibility true
           orca --version
           export PYTHONUNBUFFERED=1
-          orca --replace --disable=braille --debug --debug-file="$FW_READER_LOG" > "$RUNNER_TEMP/orca-output" 2>&1 &
+          printf 'pcm.!default { type null }\n' > "$XDG_RUNTIME_DIR/virtual-sound"
+          export ALSA_CONFIG_PATH="$XDG_RUNTIME_DIR/virtual-sound"
+          orca --disable=braille --debug-file="$FW_READER_LOG" > "$RUNNER_TEMP/orca-output" 2>&1 &
           reader=$!
           trap 'kill "$reader" "$manager" 2>/dev/null || true' EXIT
-          sleep 4
+          for i in {1..15}; do
+            if test -s "$FW_READER_LOG" && grep -iqE 'activated|initialized|initialization complete|event manager' "$FW_READER_LOG"; then break; fi
+            sleep 1
+          done
+          if test -e "$FW_READER_LOG"; then
+            wc -c < "$FW_READER_LOG"
+            grep -Ei 'initializ|start|error|exception|speech dispatcher' "$FW_READER_LOG" | cut -c1-120 | tail -10 || true
+          fi
           if ! kill -0 "$reader"; then
             grep -Ei 'error|exception|invalid|unrecognized' "$RUNNER_TEMP/orca-output" | head -8 || true
             exit 1
