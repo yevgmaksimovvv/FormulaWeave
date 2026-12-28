@@ -5,7 +5,7 @@ const tag = (name, body) => `<m:${name}>${body}</m:${name}>`;
 const val = (name, value) => `<m:${name} m:val="${escapeXML(value)}"/>`;
 const flag = name => val(name, '1');
 
-function run(value, normal, { variant, color }) {
+function run(value, normal, { variant, color }, aligned = false) {
   const bold = variant?.includes('bold'), italic = variant?.includes('italic');
   let math = '', font = '';
   if (normal) {
@@ -19,13 +19,14 @@ function run(value, normal, { variant, color }) {
     math += val('sty', bold ? italic ? 'bi' : 'b' : italic ? 'i' : 'p');
   }
   if (color) font += `<w:color w:val="${color.slice(1)}"/>`;
+  if (aligned) math += '<m:aln/>';
   const pr = (math ? tag('rPr', math) : '') + (font ? `<w:rPr>${font}</w:rPr>` : '');
   const space = /^\s|\s$/u.test(value) ? ' xml:space="preserve"' : '';
   return tag('r', pr + `<m:t${space}>${escapeXML(value)}</m:t>`);
 }
 
 export function writeOMML(tree, warn) {
-  function write(node, face) {
+  function write(node, face, aligned = false) {
     const child = item => write(item, face);
     function arg(key, item) {
       if (!item) return `<m:${key}/>`;
@@ -39,7 +40,7 @@ export function writeOMML(tree, warn) {
       case 'symbol': {
         if (isBinaryMod(node)) warn('В OMML оператор mod передан прямым шрифтом. Проверьте его роль и интервалы при переносе.');
         const upright = (face.name || isBinaryMod(node)) && !face.variant;
-        return run(node.value, false, upright ? { ...face, variant: 'normal' } : face);
+        return run(node.value, false, upright ? { ...face, variant: 'normal' } : face, aligned);
       }
       case 'text':
         if (face.variant && !['normal', 'bold', 'italic', 'bold-italic'].includes(face.variant)) {
@@ -95,6 +96,18 @@ export function writeOMML(tree, warn) {
         return tag('d', tag('dPr', props) + args);
       }
       case 'matrix': {
+        if (node.aligned) {
+          // m:aln belongs to the first run after the alignment point.
+          const lines = node.rows.map(([left, right]) => {
+            const parts = right.type === 'row' ? right.children : [right];
+            if (parts[0]?.type !== 'symbol') {
+              warn('В Word точка выравнивания перед составным выражением не сохранится. Оставьте исходник LaTeX.');
+              return child(left) + child(right);
+            }
+            return child(left) + write(parts[0], face, true) + parts.slice(1).map(child).join('');
+          });
+          return tag('eqArr', lines.map(line => tag('e', line)).join(''));
+        }
         if (node.layout === 'equations') return tag('eqArr', node.rows.map(([entry]) => arg('e', entry)).join(''));
         if (node.rows.some(r => r.length > 64)) warn('В матрице больше 64 столбцов. Проверьте поддержку в редакторе Office.');
         return tag('m', node.rows.map(r => tag('mr', r.map(c => arg('e', c)).join(''))).join(''));

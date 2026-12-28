@@ -502,8 +502,13 @@ dialog header {gap:8px;margin-bottom:16px}
 }
 .sr-only {position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #sourceOptions {display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 -4px -6px}
-#sourceOptions button,#original {min-width:0;min-height:32px;padding:4px 7px;color:var(--accent-strong);font-size:13px;font-weight:510}
+#sourceOptions button,#original,#transformations {min-width:0;min-height:32px;padding:4px 7px;color:var(--accent-strong);font-size:13px;font-weight:510}
 #warning {overflow-wrap:anywhere;white-space:pre-line}
+#lossReview {margin-top:10px;font-size:14px;overflow-wrap:anywhere}
+#lossItems {padding-inline-start:18px;margin:6px 0}
+#lossItems li+li {margin-top:6px}
+#lossItems mark {background:#fff0cd;color:inherit;font-weight:600;unicode-bidi:isolate}
+#lossSource {max-width:100%;min-width:0;white-space:normal;color:var(--accent-strong);background:var(--tint)}
 #warning.notice {max-height:105px;overflow-y:auto}
 #warning[tabindex="0"]:focus-visible {outline:3px solid var(--focus);outline-offset:3px;border-radius:4px;background:#fff8e9}
 #notice-frame {
@@ -777,6 +782,11 @@ dialog header {gap:8px;margin-bottom:16px}
 #reorderMessage {min-height:1.6em}
 #reorder [data-from] {user-select:none;touch-action:manipulation}
 #reorder [data-to] {min-width:40px;min-height:42px}
+
+#transformSign {max-width:100%;margin:8px 0;padding:7px;border:1px solid var(--line);border-radius:6px}
+#transformLines {max-height:40dvh}
+#transformError {color:var(--warn)}
+#transformations {margin-top:5px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #openMatrix,#matrixEditor button,#matrixIndex {max-width:100%;border:1px solid var(--line);white-space:normal;overflow-wrap:anywhere}
 #matrixIndex {padding:8px}
 #matrixPosition {font-weight:600}
@@ -788,3 +798,7 @@ dialog header {gap:8px;margin-bottom:16px}
 #matrixActions fieldset {margin:8px 0 0;padding:4px;min-width:0;border:1px solid var(--line);border-radius:8px}
 #matrixActions button {margin:3px}
 #confirmMatrix {color:var(--warn)}
+
+#unit {min-height:32px;padding:4px 7px;font-size:13px;color:var(--accent-strong);background:var(--tint);margin-top:6px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#unitPreset {display:block;width:100%;margin:5px 0 12px;border:1px solid var(--line);border-radius:6px;padding:8px}
+#unitPreview {display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--accent-strong)}
