@@ -62,7 +62,7 @@ byId('fraction').onclick = () => {
   // a new formula and for selections that contain LaTeX commands. Keep a
   // surrounding linear expression in its current dialect.
   const { draft } = session.current;
-  if (['mathml', 'omml'].includes(draft.format) || /\$|\\[()[\]]/.test(selected)) {
+  if (/^\s*</.test(source.value) || ['mathml', 'omml'].includes(draft.format) || /\$|\\[()[\]]/.test(selected)) {
     warning.textContent = 'Для шаблона выделите математическую запись без внешних разделителей и XML.';
     return;
   }

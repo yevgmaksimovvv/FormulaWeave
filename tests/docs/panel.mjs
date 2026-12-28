@@ -106,6 +106,20 @@ try {
   await click('fraction');
   assert.equal(await source.inputValue(), '$\\frac{x}{b}$');
   assert.match(await el('warning').innerText(),/разделител/);
+  for (const xml of ['<math><mi>x</mi>', '<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>']) {
+    await source.fill(xml);
+    await click('fraction');
+    assert.equal(await source.inputValue(), xml);
+    assert.match(await el('warning').innerText(),/XML/);
+  }
+  for(const [left,right] of [['\\(','\\)'],['\\[','\\]']]) {
+    const input=left+'x'+right;
+    await source.fill(input);
+    await source.selectText();
+    await click('fraction');
+    assert.equal(await source.inputValue(),input);
+    assert.match(await el('warning').innerText(),/разделител/);
+  }
   await source.fill('');
   await page.keyboard.type('x/y');
   await el('preview').locator('mfrac').waitFor({state:'attached'});
