@@ -51,6 +51,8 @@ export function makeView(editor) {
                 <button id="wt-reset" title="Сбросить условия поиска" aria-label="Сбросить условия поиска">${glyph('reset')}</button>
               </div>
               <form id="wt-filters" autocomplete="off" aria-label="Фильтры открытого документа">
+                ${select('notation', 'Режим поиска')}
+                ${select('notationGroup', 'Группа')}
                 <div class="dw-pair">
                   <label class="dw-field">Найти<input name="symbol" id="wt-symbol" placeholder="T" maxlength="8" spellcheck="false"></label>
                   <span class="dw-swap">${glyph('arrow')}</span>
@@ -134,6 +136,7 @@ export function makeView(editor) {
   $('source').replaceChildren(new Option('Заголовок 1', 'h1'), new Option('Заголовок 2', 'h2'));
   $('separator').replaceChildren(new Option('Точка', 'dot'), new Option('Дефис', 'dash'));
   $('align').replaceChildren(new Option('Справа', 'right'), new Option('Слева', 'left'));
+  options($('notation'), 'Обычный поиск', { symbols: 'Обозначения', repeats: 'Повторы' });
   options($('role'), 'Любая роль', roles);
   options($('shape'), 'Любая структура', shapes);
   options($('place'), 'Везде', { main: 'Вне таблиц', table: 'В таблицах' });

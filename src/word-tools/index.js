@@ -134,6 +134,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
   let scan = null;
   let token = null;
   let pending = null;
+  let proposal = 0;
   let running = false;
   let generation = 0;
   let hits = new WeakMap();
@@ -182,17 +183,24 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
   function search(query = {}) {
     requireValue(scan);
     const results = [];
+    let units = 0;
     const { shape, role, within, symbol, format, fragment, text, similar, includeSkipped } = query;
     const math = { shape, role, within, symbol, format, fragment, text, similar, includeSkipped };
+    if (query.notation) math.notation = query.notation;
     for (const item of scan.items) {
       if (!item.omml || !selectedBy(item, query)) continue;
       for (const hit of searchOmml(item.omml, math)) {
         requireValue(results.length < 5000, 'Уточните запрос или выберите раздел. Найдено больше 5000 совпадений.');
-        const slot = slotFor(item, hit);
+        if (hit.notation) {
+          units += hit.notation.key.length + hit.notation.face.length;
+          requireValue(units <= 4 * 1024 * 1024, 'Слишком много данных для группировки. Выберите раздел или уточните запрос.');
+        }
+        const slot = query.notation === 'repeats' ? null : slotFor(item, hit);
         const row = Object.freeze({
           id: item.id + '.' + hit.id, objectId: item.id, item, matched: hit.matched,
+          ...(hit.notation ? { notation: Object.freeze({ ...hit.notation }) } : {}),
           shape: hit.shape, role: hit.role, roles: hit.roles, canReplace: !!slot,
-          readOnly: item.readOnly || hit.readOnly || (slot ? '' : symbol ? unsupported : 'Для замены задайте точный символ.'),
+          readOnly: item.readOnly || hit.readOnly || (slot ? '' : query.notation === 'repeats' ? 'Повторы доступны только для просмотра.' : symbol || query.notation ? unsupported : 'Для замены задайте точный символ.'),
         });
         if (slot) hits.set(row, { slot, item, hit });
         results.push(row);
@@ -204,6 +212,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
   async function prepare(selection, text) {
     requireValue(scan && !running);
     pending = null;
+    const currentProposal = ++proposal;
     requireValue(Array.isArray(selection) && selection.length > 0 && selection.length <= 128,
       'Выберите от 1 до 128 совпадений.');
     requireValue(typeof text === 'string' && /^[A-Za-z0-9Α-ΡΣ-Ωα-ωА-Яа-яЁё]$/u.test(text),
@@ -242,7 +251,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
       total: picks.length, changes: Object.freeze(changes), warnings: Object.freeze([...warnings]),
     });
     requireValue(requested === generation);
-    pending = { preview, key: reply.plan };
+    if (currentProposal === proposal) pending = { preview, key: reply.plan };
     return preview;
   }
 
@@ -262,6 +271,7 @@ export function createWordTools(request, { searchOmml, planOmml, applyOmml }) {
 
   return Object.freeze({
     refresh, search, prepare, reset,
+    discardPreview() { proposal++; pending = null; },
     get snapshot() { return scan; },
     async apply(preview) {
       requireValue(pending && pending.preview === preview);

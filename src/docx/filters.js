@@ -31,6 +31,24 @@ export function setupFilters({ panel, $, fields }, changed, replacement) {
     sample();
     changed();
   };
+  const group = fields.notationGroup;
+  const grouped = () => mode === 'symbols' || mode === 'repeats';
+  function showRule() {
+    const chosen = !!group.value;
+    fields.replace.parentElement.hidden = mode !== 'symbol' && !(mode === 'symbols' && chosen);
+    $('rule').hidden = !grouped();
+    $('rule').textContent = chosen ? group.selectedOptions[0].textContent : mode === 'repeats'
+      ? 'Повторяющиеся структуры доступны только для просмотра.'
+      : 'Похожие буквы разных алфавитов рассматриваются отдельно. Выберите группу для замены.';
+  }
+  function groups(items = [], value = '') {
+    group.replaceChildren(new Option('Все группы', ''));
+    for (const item of items) group.add(new Option(item.label, item.value));
+    group.disabled = !items.length;
+    group.value = value;
+    if (group.selectedIndex < 0) group.selectedIndex = 0;
+    showRule();
+  }
   function setMode(value) {
     mode = value;
     for (const button of panel.querySelectorAll('button[data-mode]'))
@@ -38,20 +56,26 @@ export function setupFilters({ panel, $, fields }, changed, replacement) {
     filters.dataset.mode = mode;
     const style = mode === 'style';
     $('style').hidden = !style;
-    fields.find.closest('.dw-pair').hidden = fields.role.closest('label').hidden =
-      fields.within.parentElement.hidden = $('advanced').hidden = style;
+    groups();
+    group.closest('label').hidden = !grouped();
+    fields.find.closest('.dw-pair').hidden = style || mode === 'repeats';
+    fields.role.closest('label').hidden = style;
+    fields.within.parentElement.hidden = $('advanced').hidden = style || grouped();
     const place = fields.place.closest('label');
-    if (style) fields.sectionId.closest('label').after(place);
+    if (style || grouped()) fields.sectionId.closest('label').after(place);
     else fields.kind.closest('label').after(place);
     sample();
     $('find-label').textContent = mode === 'symbol' ? 'Найти' : mode === 'text' ? 'Часть текста' : 'Выражение';
     $('role-title').textContent = mode === 'symbol' ? 'Роль символа' : 'Позиция в формуле';
-    fields.replace.parentElement.hidden = mode !== 'symbol';
+    if (mode === 'symbols') {
+      $('find-label').textContent = 'Буква (необязательно)';
+      $('role-title').textContent = 'Роль символа';
+    }
     fields.format.closest('label').hidden = mode !== 'fragment';
     fields.similar.parentElement.hidden = fields.includeSkipped.parentElement.hidden = mode !== 'symbol';
-    fields.find.placeholder = mode === 'symbol' ? 'T' : mode === 'text' ? 'Например, x+1' : 'Например, sqrt(x+1)';
+    fields.find.placeholder = mode === 'symbols' ? 'Все буквы' : mode === 'symbol' ? 'T' : mode === 'text' ? 'Например, x+1' : 'Например, sqrt(x+1)';
     fields.replace.placeholder = 'τ';
-    fields.find.maxLength = mode === 'symbol' ? 8 : 8192;
+    fields.find.maxLength = mode === 'symbol' || mode === 'symbols' ? 8 : 8192;
     fields.replace.maxLength = 8;
     if (mode !== 'text' && fields.kind.value !== 'formula') fields.kind.value = 'formula';
   }
@@ -84,6 +108,8 @@ export function setupFilters({ panel, $, fields }, changed, replacement) {
     if (event.isComposing) return;
     if (event.target === color) sample();
     if (event.target === fields.replace) return replacement();
+    if (event.target === group) showRule();
+    else if (grouped()) groups();
     if (event.target === fields.kind && fields.kind.value !== 'formula') {
       fields.role.value = fields.shape.value = fields.number.value = fields.ordinal.value = '';
       if (mode !== 'text') {
@@ -94,13 +120,17 @@ export function setupFilters({ panel, $, fields }, changed, replacement) {
     }
     changed();
   };
-  filters.oncompositionend = () => changed();
+  filters.oncompositionend = event => {
+    if (event.target === fields.replace) return replacement();
+    if (grouped()) groups();
+    changed();
+  };
   for (const button of panel.querySelectorAll('button[data-mode]')) button.onclick = () => {
     values[mode] = fields.find.value;
     setMode(button.dataset.mode);
     fields.find.value = values[mode] ?? '';
     changed();
-    (mode === 'style' ? color : fields.find).focus();
+    (mode === 'style' ? color : mode === 'repeats' ? fields.sectionId : fields.find).focus();
   };
   $('reset').onclick = () => reset();
   return {
@@ -109,13 +139,19 @@ export function setupFilters({ panel, $, fields }, changed, replacement) {
         [s.id, `${s.title} · с абзаца ${s.paragraph}`])));
       reset(example);
     },
-    reset, fold,
+    reset, fold, groups,
     query() {
       const q = Object.fromEntries(new FormData(filters));
       if (!['table', 'textbox'].includes(q.place)) {
         q.story = q.place;
         delete q.place;
       }
+      if (grouped()) return {
+        notation: mode, notationGroup: group.value, kind: 'formula',
+        ...(mode === 'symbols' && q.find.trim() ? { symbol: q.find.trim() } : {}),
+        sectionId: q.sectionId, role: q.role,
+        ...(q.place ? { place: q.place } : { story: q.story }),
+      };
       if (mode === 'style') return {
         style: color.value.toUpperCase(), sectionId: q.sectionId, kind: 'formula',
         ...(q.place ? { place: q.place } : { story: q.story }),

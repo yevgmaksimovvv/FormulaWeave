@@ -299,3 +299,10 @@ label.wt-choice:hover strong {color:var(--accent-strong)}
   #word-tools .dw-added {text-decoration:underline}
   #word-tools .dw-removed {text-decoration:underline dotted}
 }
+
+#wt-filters:not(.wt-notation) > label:has(#wt-notationGroup),
+#wt-filters.wt-repeats .dw-pair,
+#wt-filters.wt-notation #wt-extra label:has([name=similar],[name=includeSkipped]) {display:none}
+#wt-filters > label:has(#wt-notationGroup,#wt-notation) {grid-column:1/-1;min-width:0}
+#wt-filters.wt-notation #wt-symbol::placeholder {font:13px "Segoe UI",sans-serif}
+#wt-hint {overflow-wrap:anywhere}

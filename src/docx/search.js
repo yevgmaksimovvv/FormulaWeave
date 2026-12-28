@@ -1,5 +1,6 @@
 import { check, limits } from './archive.js';
 import { asOmml, fragmentRange, isProperty, structuralRestriction } from './math.js';
+import { notationReader } from './notation.js';
 import { styleInfo } from './style.js';
 
 const targets = new WeakMap();
@@ -53,7 +54,7 @@ function* symbolMatches(record, query) {
   const positions = runPositions(math.runs);
   const wanted = query.symbol;
   for (const unit of math.runs) {
-    if (!hasRole(unit, query) || (!query.similar && !unit.text.includes(wanted))) continue;
+    if (!hasRole(unit, query) || (wanted && !query.similar && !unit.text.includes(wanted))) continue;
     const { chars, start: first, end } = positions.get(unit);
     let cursor = first;
     for (const node of unit.leaves) {
@@ -69,7 +70,8 @@ function* symbolMatches(record, query) {
       for (const piece of pieces) {
         const pos = cursor++;
         const found = chars[pos];
-        const exact = found === wanted;
+        if (!wanted && !/^\p{L}$/u.test(found)) continue;
+        const exact = !wanted || found === wanted;
         if (!exact && (!query.similar || found.normalize('NFKC') !== wanted.normalize('NFKC'))) continue;
         const inWord = splitsToken(chars, pos) || splitsToken(chars, pos + 1);
         if (inWord && !query.includeSkipped) continue;
@@ -119,10 +121,11 @@ function pattern(query, core) {
 function* unitMatches(record, query, matches) {
   const { doc, math } = record;
   if (!math) {
+    if (query.notation) return;
     if (!query.role && !query.shape && !query.symbol && !query.fragment) yield { matched: record.item.text };
     return;
   }
-  if (query.symbol) {
+  if (query.symbol || query.notation === 'symbols') {
     yield* symbolMatches(record, query);
     return;
   }
@@ -130,7 +133,9 @@ function* unitMatches(record, query, matches) {
   const positions = matches && runPositions(math.runs);
   for (const unit of math.units) {
     if (!hasRole(unit, query)) continue;
-    if (!matches) {
+    if (query.notation === 'repeats') {
+      if (unit.type !== 'shape' || (query.shape && query.shape !== unit.shape)) continue;
+    } else if (!matches) {
       const target = query.role && query.role !== 'formula' ? 'argument' : query.shape ? 'shape' : 'formula';
       if (unit.type !== target) continue;
       if (target === 'shape' && unit.shape !== query.shape) continue;
@@ -170,6 +175,12 @@ export function search(index, query, core, owner, revision) {
       'Для оформления выберите целые формулы.');
     q.kind = 'formula';
   }
+  if (q.notation != null) {
+    check((q.notation === 'symbols' || (q.notation === 'repeats' && !q.symbol)) &&
+      !q.fragment && q.style === undefined, 'Проверьте режим поиска обозначений.');
+    q.kind = 'formula';
+  }
+  const describeNotation = q.notation ? notationReader() : null;
   if (q.symbol) verifySymbol(q.symbol);
   const matches = pattern(q, core);
   const results = [];
@@ -181,7 +192,8 @@ export function search(index, query, core, owner, revision) {
     for (const { unit, symbol, fragment, reason, matched } of unitMatches(record, q, matches)) {
       if (q.text && !matched.includes(q.text)) continue;
       check(results.length < limits.objects * 2, 'Слишком много совпадений. Уточните раздел или запрос.');
-      const readOnly = item.readOnly || reason || '';
+      const readOnly = item.readOnly || reason ||
+        (q.notation === 'repeats' ? 'Повтор выражения доступен для просмотра.' : '');
       let style;
       if (q.style) {
         const info = styleInfo(record, q.style);
@@ -193,6 +205,7 @@ export function search(index, query, core, owner, revision) {
         ...item, id: item.id + '.' + at, readOnly, matched, role: unit?.role ?? null,
         roles: Object.freeze(unit?.roles ?? []), shape: unit?.shape ?? null,
         ...(style ? { style } : {}),
+        ...(describeNotation ? { notation: describeNotation(unit, symbol, matched, doc) } : {}),
         canReplace: !readOnly && !!symbol,
         get formulaRestriction() {
           if (style) return readOnly || 'Для замены откройте формулу вне режима оформления.';

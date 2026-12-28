@@ -349,3 +349,8 @@
 #dw-findings .dw-source,#dw-findings .dw-target {background:var(--tint);margin:3px 6px 3px 0}
 #dw-located {padding:12px;margin:6px 0;border:1px solid var(--accent);border-radius:8px}
 #dw-report-pages {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+
+#dw-rule,.dw-notation {overflow-wrap:anywhere;line-height:1.45}
+#dw-rule {grid-column:1/-1;color:var(--muted);font-size:13px;margin:0}
+#dw-filters[data-mode=symbols] .dw-pair {gap:10px;grid-template-columns:minmax(0,1fr)}
+#dw-filters[data-mode=symbols] .dw-pair input {font-family:"Cambria Math",serif;font-size:19px}

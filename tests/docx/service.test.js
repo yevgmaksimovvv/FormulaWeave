@@ -4,7 +4,7 @@ import { unzipSync } from 'fflate';
 import * as core from '../../src/core/index.js';
 import { demoDocx, openDocx } from '../../src/docx/index.js';
 import { createDocxService, pageSize } from '../../src/docx/processor-entry.js';
-import { basic, formula, p, run, sample } from './fixtures.js';
+import { basic, formula, fraction, p, run, sample } from './fixtures.js';
 
 // Model the data passed between two isolated contexts, including on the local path.
 function client(bytes = sample(), core) {
@@ -343,4 +343,41 @@ test('Оформление сохраняет смысловые различи�
   const result = send('redo');
   assert.equal(result.results.styled, true);
   assert.equal(result.results.applied, 2);
+});
+
+test('Обозначения разделяют алфавиты, начертания, роли и одноимённые главы', () => {
+  const head = p('<w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Расчёты</w:t></w:r>');
+  const vector = '<m:acc><m:accPr><m:chr m:val="⃗"/></m:accPr><m:e>' + run('T') + '</m:e></m:acc>';
+  const bold = '<m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>T</m:t></m:r>';
+  const body = [run('T'), run('Т'), run('τ'), vector, bold].map(v=>p(formula(v))).join('') +
+    p(formula(fraction(run('T'),run('T'))));
+  const bytes = sample(head + body + head + p(formula(run('T'))));
+  const { send } = client(bytes,core);
+  const query = { notation:'symbols' };
+  const all = send('search',{query});
+  const groups = all.notationGroups;
+  assert.equal(groups.length,8);
+  assert.equal(all.available,0);
+  assert.throws(()=>send('all',{searchId:all.searchId}));
+  for (const word of ['Латиница','Кириллица','Греческий','Вектор','Полужирное','Числитель','Знаменатель'])
+    assert.ok(groups.some(g=>g.label.includes(word)),word);
+  const picked=groups.find(g=>g.label.includes('Знаменатель')).value;
+  const { searchId }=send('search',{query:{...query,notationGroup:picked}});
+  const { targetIds }=send('all',{searchId});
+  assert.equal(targetIds.length,1);
+  const { planId }=send('prepare',edit(targetIds[0],'τ'));
+  send('search',{query:{notation:'repeats'}});
+  assert.throws(()=>send('confirm',{planId}));
+  assert.deepEqual(unzipSync(send('export').bytes),unzipSync(bytes));
+});
+
+test('В повторах значимы границы чисел, порядок аргументов и роли', () => {
+  const body = ['1 2','12','12 ','x','y'].map(n=>p(formula(fraction(run(n),run('T'))))).join('');
+  const { send }=client(sample(body),core);
+  const found=send('search',{query:{notation:'repeats'}});
+  assert.equal(found.matchCount,2);
+  assert.equal(found.notationGroups.length,1);
+  const hit=send('page',{searchId:found.searchId}).groups[0][0];
+  assert.throws(()=>send('prepare',edit(hit.id)));
+  assert.throws(()=>send('bind',{targetId:hit.id,scope:'formula'}));
 });

@@ -272,6 +272,59 @@ async function exercise(t) {
   assert.ok(await p.locator('#docx').isVisible());
 }
 
+async function notation() {
+  const { ctx, p, nav, ready, get, prepared, requests } = await open(360, 780);
+  try {
+    const items = structuredClone(data.items);
+    for (const row of items.slice(0, 4)) row.chapter1 = 1;
+    const cyrillic = items[3];
+    const slot = cyrillic.slots[0];
+    cyrillic.omml = cyrillic.omml.slice(0, slot.offset) + 'Т' + cyrillic.omml.slice(slot.offset + 1);
+    slot.symbol = 'Т';
+    items[1].omml = items[0].omml;
+    items[1].slots = items[0].slots.map(s => ({ ...s, key: 'm2.' + s.offset }));
+    await p.evaluate(items => window.chrome.webview.setInventory({
+      items, fields: 0, pictures: 0, embedded: 0,
+    }), items);
+    await nav.click(); await ready();
+    const group = get('notationGroup');
+    const blocked = async () => assert.ok(await get('apply').isHidden() || await get('apply').isDisabled());
+    await get('notation').selectOption('repeats');
+    await group.selectOption({ index: 1 });
+    await blocked();
+    assert.ok(await get('rows').locator('.wt-row').count() >= 2);
+    await get('notation').selectOption('symbols');
+    await blocked();
+    const labels = await group.locator('option').allTextContents();
+    assert.ok(labels.some(label => label.includes('Т')));
+    const latin = labels.flatMap((label, index) =>
+      label.includes('T') && /знаменател/i.test(label) ? [index] : []);
+    assert.ok(latin.length >= 2);
+    for (const index of latin) {
+      await group.selectOption({ index });
+      if (await get('rows').locator('.wt-row[data-id=m1]').count()) break;
+    }
+    assert.deepEqual(await get('rows').locator('.wt-row').evaluateAll(rows => rows.map(r => r.dataset.id)),
+      ['m1', 'm2', 'm3']);
+    await get('replace').fill('τ');
+    await get('all').check(); await prepared();
+    await get('rows').locator('input[data-choice=m2]').uncheck(); await prepared();
+    assert.equal(await get('rows').locator('.dw-added').count(), 2);
+    assert.deepEqual((await requests('tools.prepare')).at(-1).picks.slice().sort(),
+      [items[0].slots[0].key, items[2].slots[0].key]);
+    await get('apply').click(); await get('next').waitFor();
+    assert.equal((await requests('tools.apply')).length, 1);
+    const read = () => p.evaluate(() => window.chrome.webview.read().items);
+    assert.deepEqual((await read()).map(row => row.omml), items.map((row, i) => {
+      if (i !== 0 && i !== 2) return row.omml;
+      const at = row.slots[0].offset;
+      return row.omml.slice(0, at) + 'τ' + row.omml.slice(at + 1);
+    }));
+    await p.evaluate(() => window.chrome.webview.undo());
+    assert.deepEqual(await read(), items);
+  } finally { await ctx.close(); }
+}
+
 async function chapters() {
   const { ctx, p, nav, ready, get, requests, key, shot } = await open(360, 780);
   try {
@@ -398,7 +451,8 @@ try {
     }
     if (!quick) {
       await checkWord(open);
-  await chapters();
+      await notation();
+      await chapters();
       await boundaries();
       for (const w of [360, 1000]) await interrupted(w);
     }
