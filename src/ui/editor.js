@@ -295,10 +295,17 @@ export function createEditor(mountField=mountMathField) {
         if(view!=='latex' && !(view==='auto' && (!value || draft.format==='latex' || /^[A-Za-z0-9+ =-]*$/.test(value)))) {
           return shell.notify('Вставьте знак в визуальное поле или выберите формат LaTeX. Ввод сохранён.','warning');
         }
-        let piece=latex.replace(/#\?/g,'').replace(/#0/g,()=>value.slice(start,end));
+        let selected=value.slice(start,end);
+        if(selected && ['power','index','sum','integral','limit'].includes(template) &&
+            !/^(?:[\p{L}\p{N}]|\\[a-zA-Z]+)$/u.test(selected)) {
+          selected='\\left('+selected+'\\right)';
+        }
+        let piece=latex.replace(/#\?/g,'').replace(/#0/g,()=>selected);
         if (/\\[A-Za-z]+$/.test(piece) && /[A-Za-z]/.test(value[end]??'')) piece+=' ';
         if (/\\[A-Za-z]*$/.test(value.slice(0,start)) && /^[A-Za-z]/.test(piece)) piece=' '+piece;
         source.setRangeText(piece,start,end,'end');
+        const slot = piece.indexOf('{}');
+        if (slot !== -1) source.setSelectionRange(start+slot+1,start+slot+1);
         commitSource();
         return;
       }

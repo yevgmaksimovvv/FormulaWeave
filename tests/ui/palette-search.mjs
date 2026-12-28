@@ -105,6 +105,15 @@ export async function paletteSearch(browser,browserPage,audit) {
     assert.equal(await source(),'\\sqrt{a}+b');
     await press('Control+z');
     assert.equal(await source(),'a+b');
+    for (const [name,op] of [['степень','^'],['индекс','_']]) {
+      await id('source').fill('a+b');
+      await press('Control+a');
+      await open(name);
+      await press('Enter','2');
+      assert.equal(await source(),'\\left(a+b\\right)'+op+'{2}');
+      await press('Control+z','Control+z');
+      assert.equal(await source(),'a+b');
+    }
     await id('source').fill('\\frac{x');
     await open('≈');
     await press('Enter');
