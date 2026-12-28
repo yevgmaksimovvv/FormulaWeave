@@ -294,7 +294,7 @@ namespace FormulaWeave.Setup
         {
             if (error is Refusal) return error.Message;
             if (Denied(error))
-                return "Windows отказала в доступе. Не отключайте защиту. Уточните у администратора, разрешена ли работа с FormulaWeave.";
+                return "Нет доступа к файлам или регистрации в Windows. Не отключайте защиту. Уточните у администратора, разрешена ли работа с FormulaWeave.";
             if (error is InvalidDataException) return Catalog.Invalid;
             if (error is IOException) return "Проверьте свободное место и закройте программы, использующие файлы FormulaWeave.";
             return "Проверьте файлы FormulaWeave и повторите. Код ошибки 0x" + error.HResult.ToString("X8") + ".";
