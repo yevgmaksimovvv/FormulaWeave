@@ -54,7 +54,7 @@ export function simulateWord({ data, delayEditor }) {
     const targets = numbered().map((row, i) => ({ target: row.id, number: row.number, expected: String(i + 1) }));
     return {
       name: channel.name, token: token = 'scan.' + ++stamp, items: structuredClone(items),
-      fields: targets.length + refs.length, pictures: 0, embedded: 0,
+      fields: targets.length + refs.length, pictures: channel.mixed ? 1 : 0, embedded: channel.mixed ? 1 : 0,
       numbering: {
         selected: selected?.id ?? null,
         placement: selected == null ? null : selected.display ? 'below' : 'inline',
@@ -177,6 +177,7 @@ export function simulateWord({ data, delayEditor }) {
         { ...items[1], id: 'm9', ordinal: 9, paragraph: 15, number: null, slots: [], omml: null, readOnly: 'Скрытый фрагмент.' });
     },
     old() { items[0].number = '9'; },
+    setInventory(rows) { items = rows; channel.mixed = true; },
     pages() { items = structuredClone(data.pages); },
     stress() {
       items = Array.from({ length: 14 }, (_, i) => ({

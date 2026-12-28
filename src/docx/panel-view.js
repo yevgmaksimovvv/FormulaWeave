@@ -86,6 +86,7 @@ export function createPanel(editor) {
         <span id="dw-stats"></span>
         <button id="dw-example">${glyph('book')}Пример</button>
       </div>
+      <details id="dw-skips" hidden><summary></summary><ul></ul></details>
       <p class="dw-warning" id="dw-reason" hidden></p>
       <div class="dw-body">
         <form id="dw-filters" aria-label="Поиск и замена">
@@ -127,6 +128,7 @@ export function createPanel(editor) {
           </div>
           <p id="dw-warning" class="dw-warning" role="status" hidden></p>
           <p id="dw-hint" class="dw-hint" hidden></p>
+          <div id="dw-nav" class="dw-nav" role="group" aria-label="Навигация по результатам" hidden></div>
           <div id="dw-page" hidden></div>
           <div id="dw-columns" class="dw-columns">
             <label class="dw-tick"><input type="checkbox" id="dw-all" aria-label="Выбрать все доступные совпадения"><span>Все</span></label>

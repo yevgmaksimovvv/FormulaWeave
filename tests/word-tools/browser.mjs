@@ -1,3 +1,4 @@
+import { checkWord } from '../docx/navigator.mjs';
 // Production editor and offline resources. Only the native WebView is
 // replaced. Neither the system clipboard nor an Office process is used.
 import { chromium } from 'playwright';
@@ -361,7 +362,8 @@ try {
       await example(w, h);
     }
     if (!quick) {
-      await boundaries();
+      await checkWord(open);
+  await boundaries();
       for (const w of [360, 1000]) await interrupted(w);
     }
   }
