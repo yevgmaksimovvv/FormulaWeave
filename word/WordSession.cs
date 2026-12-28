@@ -20,11 +20,12 @@ namespace FormulaWeave.Word
         internal readonly int SelectionStart, SelectionEnd, Start, End, Length, SelectionType;
         internal readonly string Kind, Value, Stamp, Appearance, Formatting;
         internal readonly bool Saved;
+        internal readonly string ExchangeLocation;
         internal readonly string Token = Guid.NewGuid().ToString("N");
 
         internal Target(object document, object window, int selectionStart, int selectionEnd,
             int start, int end, int length, string kind, string value, string stamp, string appearance, bool saved,
-            int selectionType = 0, string formatting = null)
+            int selectionType = 0, string formatting = null, string exchangeLocation = null)
         {
             Document = document;
             Window = window;
@@ -39,6 +40,7 @@ namespace FormulaWeave.Word
             Appearance = appearance;
             SelectionType = selectionType;
             Formatting = formatting;
+            ExchangeLocation = exchangeLocation;
             Saved = saved;
         }
 
@@ -51,7 +53,7 @@ namespace FormulaWeave.Word
 
         internal bool Matches(Target other)
         {
-            return other != null && Writable && Kind == other.Kind &&
+            return other != null && Writable && Kind == other.Kind && ExchangeLocation == other.ExchangeLocation &&
                 Object.ReferenceEquals(Document, other.Document) && Object.ReferenceEquals(Window, other.Window) &&
                 SelectionStart == other.SelectionStart && SelectionEnd == other.SelectionEnd &&
                 Start == other.Start && End == other.End && Length == other.Length &&
@@ -125,6 +127,15 @@ namespace FormulaWeave.Word
         }
 
         // Do not export XML or copy text to detect a whole Word equation.
+        private static string ExchangeLocation(object document)
+        {
+            // Held only in the pending native operation. Never sent to a
+            // page, rendered, logged or used to locate another document.
+            string name = (string)((dynamic)document).FullName;
+            if (String.IsNullOrEmpty(name)) throw new UserError(Bridge.Changed);
+            return name;
+        }
+
         public bool WholeSelection()
         {
             if ((int)app.Documents.Count == 0) return false;
@@ -158,6 +169,8 @@ namespace FormulaWeave.Word
             dynamic doc = app.ActiveDocument;
             dynamic window = app.ActiveWindow;
             if (docs && foreground != null && !foreground((object)window)) return Target.Unsupported();
+            string location = docs ? ExchangeLocation((object)doc) : null;
+            if (docs && expected != null && expected.ExchangeLocation != location) throw new UserError(Bridge.Changed);
             if (expected != null && (!Object.ReferenceEquals(expected.Document, (object)doc) ||
                 !Object.ReferenceEquals(expected.Window, (object)window))) return Target.Unsupported();
             dynamic selection = window.Selection;
@@ -216,7 +229,7 @@ namespace FormulaWeave.Word
             // independently of the Saved flag.
             var snapshot = new Target(doc, window, start, end, from, to, length, kind, value, Digest((string)doc.Content.Text),
                 Appearance((object)range), (bool)doc.Saved, type,
-                kind == "text" ? Digest(EquationXml.SelectionFormatting(ReadXml((object)range))) : null);
+                kind == "text" ? Digest(EquationXml.SelectionFormatting(ReadXml((object)range))) : null, location);
             // Сериализация WordOpenXML может допустить повторный вход в Word.
             // Старый Range остаётся живым и сам по себе не подтверждает выбор.
             if (!SelectionCurrent(snapshot)) throw new UserError(Bridge.Changed);
@@ -301,7 +314,8 @@ namespace FormulaWeave.Word
         {
             return (editorActive == null || editorActive()) && (int)app.Documents.Count != 0 &&
                 Object.ReferenceEquals((object)app.ActiveDocument, target.Document) &&
-                Object.ReferenceEquals((object)app.ActiveWindow, target.Window);
+                Object.ReferenceEquals((object)app.ActiveWindow, target.Window) &&
+                (target.ExchangeLocation == null || ExchangeLocation(target.Document) == target.ExchangeLocation);
         }
 
         private bool SelectionCurrent(Target target)
@@ -387,11 +401,32 @@ namespace FormulaWeave.Word
             return Insert(target, package, null, out normalized);
         }
 
+        // A paste may replace a whole equation without changing selection,
+        // length or Saved. A weak counter is shared by views of that document.
+        private sealed class PasteCounter { internal long Value; }
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, PasteCounter> pastes =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<object, PasteCounter>();
+
+        internal static long PasteVersion(object document)
+        {
+            PasteCounter counter;
+            return pastes.TryGetValue(document, out counter) ? counter.Value : 0;
+        }
+
         public bool InsertDocs(Target target, string package, Func<bool> current)
         {
-            bool normalized;
-            Insert(target, package, current, out normalized);
-            return normalized;
+            var counter = pastes.GetValue(target.Document, _ => new PasteCounter());
+            try
+            {
+                bool normalized;
+                Insert(target, package, current, out normalized);
+                return normalized;
+            }
+            finally
+            {
+                // Invalidate even after an uncertain write, never repeat it.
+                counter.Value++;
+            }
         }
 
         private Target Insert(Target target, string package, Func<bool> current, out bool normalized)
