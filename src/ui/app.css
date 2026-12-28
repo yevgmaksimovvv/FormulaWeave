@@ -734,3 +734,9 @@ dialog header {gap:8px;margin-bottom:16px}
   #latexPair mark {background:Mark}
   #latexHints [aria-selected=true] {outline:2px solid Highlight;outline-offset:-2px}
 }
+
+.task-guide details {padding:8px 0;border-top:1px solid var(--line)}
+.task-guide summary {padding:6px 3px;color:var(--accent-strong);font-weight:600;cursor:pointer}
+.task-guide summary:focus-visible {outline-offset:0}
+.task-guide details p {font-size:14px}
+.task-guide code,.task-guide kbd {white-space:normal;overflow-wrap:anywhere}
