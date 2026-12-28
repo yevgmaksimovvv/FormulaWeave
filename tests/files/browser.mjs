@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readFile, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import {freshProfile,run} from '../library/driver.mjs';
 import {palette,painted} from '../library/contrast.mjs';
 import {types} from '../../src/files/model.js';
@@ -320,6 +321,32 @@ async function host(ui) {
 
   // One independent edit. The previous visual overrides, warning, draft
   // identity and Word/DOCX association must return together on Undo.
+  {
+    const chapter = {name:'chapter.tex',mimeType:'text/plain',buffer:Buffer.from('\\begin{equation}\\frac{a}{x+1}\\end{equation}')};
+    await click(trigger);
+    await click('.ff-search');
+    const blank = {name:'FormulaWeave-copy.tex',mimeType:'text/plain',buffer:Buffer.alloc(0)};
+    await find('.ff-search-files').setInputFiles([chapter,blank]);
+    await find('.ff-query').fill('x+1');
+    await click('.ff-find');
+    await click('.ff-hit');
+    await find('.ff-replacement').fill('y+1');
+    await find('.ff-confirm').check();
+    const blocked = await plan({name:'FORMULAWEAVE-copy.tex'});
+    await find('.ff-verify').setInputFiles(chapter);
+    await find(error).waitFor();
+    assert.deepEqual((await result(blocked)).steps,['save','first']);
+    assert.equal((await result(blocked)).options.suggestedName,'FormulaWeave-copy-2.tex');
+    await find('.ff-confirm').check();
+    const id = await plan({cancel:'save'});
+    await find('.ff-verify').setInputFiles(chapter);
+    await wait(id,'save');
+    await find('.ff-confirm:enabled:not(:checked)').waitFor();
+    assert.deepEqual((await result(id)).steps,['save']);
+    assert.equal(await find('.ff-verify').evaluate(el=>el.files.length),0);
+    await click(cancel);
+    await closed();
+  }
   const before = await page.evaluate(() => {
     testEditor.setDraft('u+2','latex',{context:'test-document',warnings:['Только для прежней формулы.']});
     testEditor.setAppearance({color:'#245BBC',variant:'bold'});
@@ -677,3 +704,76 @@ await freshProfile(async profile => {
   });
 });
 console.log('Two macro projects, byte comparison and independent restart OK');
+
+await freshProfile(profile=>run(profile,async ui=>{
+  const {page,find,click} = ui;
+  const tex = (name,data)=>({name,mimeType:'text/plain',buffer:Buffer.from(data)});
+  const a = tex('a.tex','% \\frac{a}{x+1}\n\\begin{equation}\\frac{a}{x+1}\\end{equation}');
+  const text = '\uFEFF% 𝑥 глава А\r\n\\begin{equation}\n\\frac{b}{x + 1}+\\frac{b}{x + 1}\\label{b}\r\n\\end{equation}\n\\ref{b}\r\n';
+  const b = join(profile,'b.tex'), other = join(profile,'a.tex'), blocked = join(profile,'outside.tex');
+  const outside = tex('outside.tex','\\input{other}');
+  await Promise.all([writeFile(b,text),writeFile(other,a.buffer),writeFile(blocked,outside.buffer)]);
+  const downloads = [];
+  page.on('download',d=>downloads.push(d));
+  await ui.set(formula);
+  async function search(files,query) {
+    await click(trigger);
+    await click('.ff-search');
+    assert.equal(await find('.ff-hit').count(),0);
+    assert.ok(await find('.ff-search-files').evaluate(el=>el.multiple && !el.files.length));
+    await find('.ff-search-files').setInputFiles(files);
+    await find('.ff-query').fill(query);
+    await click('.ff-find');
+    await find('.ff-hit').first().waitFor();
+  }
+  await search([other,b,blocked],'x+1');
+  assert.deepEqual(await find('.ff-hit mark').allTextContents(),['x+1','x + 1','x + 1']);
+  await click('.ff-skips summary');
+  const skips = await find('.ff-skips').innerText();
+  assert.match(skips,/outside\.tex/);
+  const last = find('.ff-hit').last();
+  for (const re of [/b\.tex/,/equation/,/3/]) assert.match(await last.innerText(),re);
+  await last.click();
+  const [ro,src,start,end] = await find('.ff-location').evaluate(el=>[el.readOnly,el.value,el.selectionStart,el.selectionEnd]);
+  assert.ok(ro);
+  assert.equal(src.replace(/^\uFEFF/,''),text.slice(1).replaceAll('\r\n','\n'));
+  assert.equal(start,src.lastIndexOf('x + 1'));
+  assert.equal(src.slice(start,end),'x + 1');
+  await click('.ff-back');
+  assert.equal(await find('.ff-skips').innerText(),skips);
+  await last.click();
+  await find('.ff-replacement').fill('y+1');
+  const consent = find('.ff-confirm'), verify = find('.ff-verify');
+  assert.ok(await verify.isDisabled());
+  await consent.check();
+  assert.ok(await verify.evaluate(el=>!el.multiple && !el.disabled));
+  await writeFile(b,text.replace('А','Б'));
+  await verify.setInputFiles(b);
+  await find(error).waitFor();
+  assert.equal(downloads.length,0);
+  assert.ok(!await consent.isChecked());
+  assert.ok(await verify.isDisabled());
+  assert.equal(await verify.evaluate(el=>el.files.length),0);
+  await consent.check();
+  await writeFile(b,text);
+  const pending = page.waitForEvent('download');
+  await verify.setInputFiles(b);
+  const copy = await pending, bytes = await readFile(await copy.path());
+  assert.equal(copy.suggestedFilename(),'FormulaWeave-copy.tex');
+  assert.deepEqual(bytes,Buffer.from(text.replace('x + 1}\\label','y+1}\\label')));
+  assert.deepEqual(await readFile(other),a.buffer);
+  assert.deepEqual(await readFile(blocked),outside.buffer);
+  assert.deepEqual(await readFile(b),Buffer.from(text));
+  await search([a,tex(copy.suggestedFilename(),bytes),outside],'y+1');
+  await click('.ff-skips summary');
+  assert.equal(await find('.ff-hit mark').innerText(),'y+1');
+  assert.equal(await find('.ff-skips').innerText(),skips.replace('b.tex ·',copy.suggestedFilename()+' ·'));
+  await click('.ff-hit');
+  await find('.ff-replacement').fill('z');
+  await consent.check();
+  await click(cancel);
+  await focused(ui,trigger);
+  assert.equal(await ui.source(),formula);
+  assert.equal(downloads.length,1);
+}));
+console.log('Two chapters, exact range, stale file refusal and single-copy download OK');
