@@ -238,6 +238,7 @@ export function setupSearch({ $, message }, tools, { go, commit, preparing, fail
     draw();
     schedule();
   };
+  $('notation').oninput = form.oninput;
   form.oncompositionend = filter;
   $('all').onchange = () => toggle(visible().flat().filter(hit => hit.canReplace), $('all').checked);
   $('apply').onclick = () => {

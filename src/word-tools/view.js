@@ -46,12 +46,11 @@ export function makeView(editor) {
           <section id="wt-search" class="wt-grid" role="tabpanel" aria-labelledby="wt-search-tab">
             <aside aria-label="Условия поиска в Word">
               <div class="wt-side-title">
-                <h3>Условия поиска</h3>
                 <button id="wt-fold" aria-controls="wt-filters" aria-expanded="true">Свернуть</button>
                 <button id="wt-reset" title="Сбросить условия поиска" aria-label="Сбросить условия поиска">${glyph('reset')}</button>
+                <select id="wt-notation" name="notation" form="wt-filters" aria-label="Режим поиска"></select>
               </div>
               <form id="wt-filters" autocomplete="off" aria-label="Фильтры открытого документа">
-                ${select('notation', 'Режим поиска')}
                 ${select('notationGroup', 'Группа')}
                 <div class="dw-pair">
                   <label class="dw-field">Найти<input name="symbol" id="wt-symbol" placeholder="T" maxlength="8" spellcheck="false"></label>
