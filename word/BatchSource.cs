@@ -187,7 +187,7 @@ namespace FormulaWeave.Word
             var stack = new Stack<StringBuilder>();
             foreach (var node in body.Descendants().Where(InStory))
             {
-                if (node.Name == W + "p" && stack.Count != 0) unsafeItems.Add(node);
+                if (stack.Count != 0 && (node.Name == W + "p" || node.Name == W + "t")) unsafeItems.Add(node);
                 if (node.Name == W + "bookmarkStart")
                 {
                     string name = (string)node.Attribute(W + "name");
@@ -278,7 +278,8 @@ namespace FormulaWeave.Word
                 if (level == 1 || level == 2)
                 {
                     bool visible = heading && !hiddenDefault && !underField.Contains(p) && !MaskedStyle(p, byId) &&
-                        !Concealed(p) && p.Elements(W + "r").Elements(W + "t").Any(t => !String.IsNullOrWhiteSpace(t.Value));
+                        !Concealed(p) && p.Elements(W + "r").Elements(W + "t").Any(t =>
+                            !underField.Contains(t) && !String.IsNullOrWhiteSpace(t.Value));
                     bool known = visible && !p.Descendants().Any(n => n.Name == W + "fldSimple" || n.Name == W + "fldChar");
                     if (level == 1)
                     {

@@ -1,3 +1,4 @@
+import { lossReview, showLossReview } from './loss-review.js';
 import { showMatrix } from './matrix.js';
 import { showReorder } from './reorder.js';
 import { mountMathField } from './mathlive-field.js';
@@ -14,6 +15,7 @@ import { attachLatexAssist } from './latex-assist.js';
 import { attachWorkspace } from './workspace.js';
 import { attachTransformations } from './transformations.js';
 import { attachControls } from './controls.js';
+import { showUnit } from './units.js';
 
 const $ = id=>document.getElementById(id);
 function text(node,value) { if(node.textContent!==value) node.textContent=value; }
@@ -138,7 +140,7 @@ export function createEditor(mountField=mountMathField) {
   alertText.setAttribute('aria-live','assertive');
   alertText.setAttribute('aria-relevant','additions text');
   $('editorPanel').prepend(alertText);
-  let alertTimer, pendingAlert='';
+  let alertTimer, pendingAlert='', lossMessage='';
   function deliverWarning() {
     clearTimeout(alertTimer);
     if(shell.getPanel()!=='editor') {
@@ -148,7 +150,8 @@ export function createEditor(mountField=mountMathField) {
     if(!pendingAlert || alertText.textContent===pendingAlert) return;
     alertTimer=setTimeout(()=>{
       if(shell.getPanel()==='editor' && !document.querySelector('dialog[open]') &&
-          !$('warning').hidden && $('warning').textContent===pendingAlert) {
+          (lossMessage ? !$('lossReview').hidden && lossMessage===pendingAlert :
+            !$('warning').hidden && $('warning').textContent===pendingAlert)) {
         const live=document.createElement('span');
         live.textContent=pendingAlert;
         alertText.replaceChildren(live);
@@ -205,9 +208,14 @@ export function createEditor(mountField=mountMathField) {
     const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,field.warning);
     const hints=ready && !copyError ? unique(draft.advisory?.split('\n'),output?.advisory) : [];
     const hintOnly=hints.length && !warnings.length;
+    const losses=lossReview(draft,output,projection,view);
+    // Keep the focused textbox description and the delayed announcement
+    // consistent. Some readers present the description before the alert.
+    const reason=hintOnly && losses[0]?.kind==='scope' ? losses[0].reason : '';
     const warning=kind==='slots'
       ? field.disabled ? unique(draft.previewWarnings,field.warning).join('\n') : ''
-      : error || copyError || unique(warnings,hints).join('\n');
+      : error || copyError || unique(warnings,reason,hints).join('\n');
+    lossMessage=showLossReview(losses,!session.composing && !!draft.source);
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
     toggle($('copy'),'disabled',session.composing || !ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);
@@ -246,10 +254,10 @@ export function createEditor(mountField=mountMathField) {
     if(box.getAttribute('role')!==role) box.setAttribute('role',role);
     toggle(box,'hidden',!warning);
     if(box.textContent!==warning) box.scrollTop=0;
-    const live=role==='alert'?'off':'polite';
+    const live=role==='alert' || lossMessage?'off':'polite';
     if(box.getAttribute('aria-live')!==live) box.setAttribute('aria-live',live);
     text(box,warning);
-    announceWarning(role==='alert'?warning:'');
+    announceWarning(lossMessage || (role==='alert'?warning:''));
     toggle(box,'className',statusKind);
     if(!warning) box.removeAttribute('tabindex');
     const status=$('status');
@@ -321,6 +329,7 @@ export function createEditor(mountField=mountMathField) {
   const assist=attachLatexAssist(source,format,commitSource,shell.notify);
   const dialogs=setupDialogs(tex=>{setDraft(tex,'latex');focus();},()=>{
     const error=$('warning');
+    if(lossMessage) return lossMessage+' '+description;
     if (!error.hidden && error.getAttribute('role')==='alert' && !description.includes(error.textContent)) {
       return error.textContent+' '+description;
     }
@@ -381,6 +390,9 @@ export function createEditor(mountField=mountMathField) {
     });
   };
   attachControls({field,source,workspace,assist,focus,focusTabs,command,notify:shell.notify,getPanel:shell.getPanel,updateOverflow});
+  $('unit').onclick=()=>{
+    if(!session.composing) showUnit({session,binding,source,dialogs,update});
+  };
   source.addEventListener('focus',showWarning);
   element.addEventListener('focus',()=>requestAnimationFrame(showWarning));
   // A native dialog can return focus to the textarea but collapse its range
@@ -455,6 +467,14 @@ export function createEditor(mountField=mountMathField) {
       format.value=session.current.view;
       shell.notify(error.message,'error');
     }
+  };
+  $('lossSource').onclick=()=>{
+    if(session.composing) return;
+    binding.flush();
+    if($('lossReview').hidden || !session.current.draft.source) return;
+    if(!$('original').hidden) setViewFormat('auto');
+    source.focus();
+    source.select();
   };
   $('original').onclick=()=>{
     session.selectFormat('auto');

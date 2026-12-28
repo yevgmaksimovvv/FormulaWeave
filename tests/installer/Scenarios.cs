@@ -426,7 +426,35 @@ namespace FormulaWeave.Setup
             catch (InvalidDataException) { Check(installed.Snapshot() == saved, "truncated archive preserves installed version"); }
             Reject(() => Example("0.1.0", skip: "WebView2-NOTICE.txt").Verify());
             Reject(() => Example("0.1.0", omit: "web/licenses/fflate.txt").Verify());
-            Reject(() => Example("0.1.0", change: "web/app.js").Verify());
+            foreach (bool existing in new[] { false, true })
+            {
+                var target = Fresh(existing);
+                string original = target.Snapshot();
+                try
+                {
+                    target.Engine().Apply(Example("0.2.0", change: "web/app.js"));
+                    throw new Exception("changed package accepted");
+                }
+                catch (Refusal error)
+                {
+                    string message = Engine.Explain(error);
+                    Check(error.Code == 3 && message.Contains("изменён") && message.Contains("доверенного") &&
+                        !message.Contains("SHA") && target.Write == 0 && target.Snapshot() == original,
+                        "changed package rejected before registration");
+                }
+            }
+
+            var blocked = Fresh(false);
+            string clean = blocked.Snapshot();
+            blocked.DuringCreate = key => {
+                if (key.Path == Registration.Addin) throw new System.ComponentModel.Win32Exception(1260);
+            };
+            try { blocked.Engine().Apply(initial); throw new Exception("expected policy denial"); }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                Check(error.NativeErrorCode == 1260 && blocked.Write > 1 && blocked.Snapshot() == clean &&
+                    Engine.Explain(error).Contains("Не отключайте защиту"), "policy denial rolls back registration");
+            }
 
             // A read error on the second pass (after verification) leaves no
             // successfully extracted prefix of the archive on disk.
@@ -450,6 +478,18 @@ namespace FormulaWeave.Setup
             int h = Math.Min(height, (int)Math.Ceiling(root.DesiredSize.Height));
             root.Arrange(new Rect(0, 0, width, h));
             root.UpdateLayout();
+            var notice = (TextBlock)root.FindName("SignatureNotice");
+            bool installing = state == "install" || state == "repeat" || state == "update";
+            Check((notice.Visibility == Visibility.Visible) == installing, "publisher notice " + state);
+            if (installing)
+            {
+                var point = notice.TranslatePoint(new Point(), root);
+                Check(notice.Text.Contains("без подписи издателя") && notice.ActualHeight > 0 &&
+                    point.X >= 0 && point.Y >= 0 && point.Y + notice.ActualHeight <= h &&
+                    point.X + notice.ActualWidth <= width &&
+                    System.Windows.Automation.AutomationProperties.GetHelpText(view.Proceed) == notice.Text,
+                    "publisher notice in fixed area " + state);
+            }
             foreach (var button in new[] { view.Proceed, view.Cancel })
             {
                 if (button.Visibility == Visibility.Collapsed) continue;
@@ -484,6 +524,11 @@ namespace FormulaWeave.Setup
                 view.Intro(null, initial);
                 Check(view.Cancel.IsCancel && view.Proceed.IsDefault, "cancel before mutation");
                 render("install");
+                view.Failure(new UnauthorizedAccessException());
+                Check(view.Cancel.IsDefault && !view.Proceed.IsEnabled &&
+                    ((TextBlock)view.Panel.FindName("Hint")).Text.Contains("FormulaWeave-Portable"), "denied access offers safe exit");
+                view.Failure(new UnauthorizedAccessException(), true);
+                Check(!((TextBlock)view.Panel.FindName("Hint")).Text.Contains("Portable"), "denied uninstall");
                 view.Intro(installed, initial);
                 render("repeat");
                 view.Intro(installed, next);

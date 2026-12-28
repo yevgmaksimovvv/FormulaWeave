@@ -13,11 +13,13 @@ import { semantics } from './semantics.mjs';
 import { textMode } from './text-mode.mjs';
 import { textRoundtrip } from './text-roundtrip.mjs';
 import { textPositions } from './text-positions.mjs';
+import { reviewLosses } from './loss-review.mjs';
 import { copyAdvice } from './copy-advice.mjs';
 import { sessions } from './session.mjs';
 import { referencePanel } from './panel.mjs';
 import { transformations } from './transformations.mjs';
 import { reorder } from './reorder.mjs';
+import { units } from './units.mjs';
 import { notation } from './notation.mjs';
 import { parseFormula, serializeFormula } from '../../src/core/index.js';
 import { DOCS_MIME } from '../../src/clipboard/index.js';
@@ -186,6 +188,7 @@ async function docsClipboard(browser,virtual) {
     assert.ok(await id('copy').isEnabled());
     assert.match(await id('warning').innerText(),what);
     assert.notEqual(await source(),'fallback');
+    assert.ok(await id('lossItems').locator('li[data-kind="detached"] mark').first().isVisible());
   }
   await shot('log');
   await finish();
@@ -465,8 +468,10 @@ try {
   await docsClipboard(browser,false);
   await docsClipboard(browser,true);
   await copyAdvice(browser,browserPage,inspectAccessibility);
+  await reviewLosses(browser,browserPage,inspectAccessibility);
   await transformations(browser,browserPage);
   await reorder(browser,browserPage);
+  await units(browser,browserPage);
   await notation(browser,browserPage);
   await semantics(browser,browserPage,320,640);
   await semantics(browser,browserPage,1440,900);

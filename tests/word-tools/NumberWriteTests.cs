@@ -276,6 +276,21 @@ namespace FormulaWeave.Word
             var chapters = BatchSource.Parse(Flat(Heading + withField + Paragraph(Ratio("b")) + Heading + Paragraph(Ratio("c"))));
             Assert(chapters.Items[0].Chapter1 == 0 && chapters.Items[1].Chapter1 == 3, "Заголовок с полем сдвинул следующую главу.");
 
+            const string labelRun = "<w:r><w:t>Расчёт</w:t></w:r>";
+            string simple = "<w:fldSimple w:instr=\" REF sample \">" + Text("B") + "</w:fldSimple>";
+            string complex = "<w:r><w:fldChar w:fldCharType=\"begin\"/><w:instrText> REF sample </w:instrText>" +
+                "<w:fldChar w:fldCharType=\"separate\"/><w:t>B</w:t><w:fldChar w:fldCharType=\"end\"/></w:r>";
+            foreach (string reference in new[] { simple, complex })
+            {
+                foreach (string outside in new[] { "", labelRun })
+                {
+                    string heading = Heading.Replace(labelRun, reference + outside);
+                    var counted = BatchSource.Parse(Flat(Heading + heading + Paragraph(Ratio("b")) + Heading + Paragraph(Ratio("c"))));
+                    Assert(counted.Items[0].Chapter1 == 0 && counted.Items[1].Chapter1 == (outside == "" ? 2 : 3),
+                        "Результат поля не должен считаться самостоятельным заголовком.");
+                }
+            }
+
             var conflict = new Labels("update", "1", true);
             conflict.Interrupt = step => { if (step == "code") conflict.Sequence.Locked = true; };
             var interrupted = new Client(conflict);

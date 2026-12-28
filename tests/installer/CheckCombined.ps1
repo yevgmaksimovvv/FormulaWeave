@@ -81,6 +81,19 @@ if ($LASTEXITCODE -ne 0 -or $actual -cne $blob) { throw 'Exported Setup.ps1 diff
 Write-Host "FormulaWeave $($manifest.version) $Revision ZIP 31/31 Word 37/37"
 Write-Host "wordSha256=$($record.wordSha256) editorSha256=$($record.editorSha256)"
 $exe = Join-Path $Folder "FormulaWeave-$($manifest.version)-Setup-x64.exe"
+# Windows checks the actual candidate independently of its JSON.
+$status = (Get-AuthenticodeSignature -LiteralPath $exe).Status.ToString()
+if ($status -cne 'NotSigned' -or $manifest.signed) {
+    throw "Reconcile signature, manifest and publisher notices before release. Authenticode=$status"
+}
+foreach ($page in 'README.md', 'docs/setup.md', 'installer/SetupView.cs') {
+    $copy = Get-Content -LiteralPath (Join-Path $root $page) -Raw
+    if ($copy -notmatch 'без подписи издателя' -or !$copy.Contains('index.html') -or
+        ($page -eq 'docs/setup.md' -and !$copy.Contains('/releases'))) {
+        throw "Missing publisher notice, source or portable instructions in $page."
+    }
+}
+Write-Host "Candidate Authenticode=$status, manifest signed=false, README, setup guide and installer notices checked."
 $check = Start-Process -FilePath $exe -ArgumentList '--verify' -WindowStyle Hidden -Wait -PassThru
 if ($check.ExitCode -ne 0) { throw "Setup --verify failed with exit code $($check.ExitCode)." }
 Write-Host 'Setup --verify passed.'

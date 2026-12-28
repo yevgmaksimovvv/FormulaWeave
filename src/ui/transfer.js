@@ -1,3 +1,4 @@
+import { lossReview } from './loss-review.js';
 import { readFormulaMessage } from '../core/records.js';
 import { makeDraft, prepareCopy, targets, unique } from './model.js';
 import { decorate } from './appearance.js';
@@ -42,6 +43,9 @@ export function attachTransfer({field,session,dialogs,notify,refresh,load,insert
     if(!item.ready) throw Error('Выделите фрагмент целиком, вместе с его аргументами.');
     const result=prepareCopy(item,selector.value,provider);
     const details=unique(result.warnings,result.advisory,item.advisory?.split('\n'));
+    if(allowSelection) {
+      for(const {fragment,reason} of lossReview(item,result)) details.push(fragment+'. '+reason);
+    }
     return { ...result, partial, details };
   }
   function success(result) {

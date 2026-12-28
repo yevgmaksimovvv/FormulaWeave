@@ -96,7 +96,8 @@ namespace FormulaWeave.Setup
         internal const string Name = "FormulaWeave.files";
         internal const int Limit = 48 * 1024 * 1024;
         private const int ListLimit = 128 * 1024;
-        private const string Invalid = "Состав пакета FormulaWeave не совпадает с описью. Проверьте контрольные суммы.";
+        internal const string Invalid = "Пакет FormulaWeave повреждён или изменён. Не используйте эту копию. " +
+            "Запросите новую у доверенного отправителя.";
         internal readonly string Digest;
         internal readonly Version Version;
         internal readonly string Revision;
@@ -288,6 +289,7 @@ namespace FormulaWeave.Setup
             using (var list = assembly.GetManifestResourceStream("FormulaWeave.files"))
             using (var bytes = new MemoryStream())
             {
+                if (list == null) throw new Refusal(Catalog.Invalid);
                 list.CopyTo(bytes);
                 var catalog = new Catalog(bytes.ToArray());
                 var identity = assembly.GetCustomAttributes(typeof(AssemblyMetadataAttribute), false).Cast<AssemblyMetadataAttribute>();
@@ -296,10 +298,14 @@ namespace FormulaWeave.Setup
                 string expected = catalog.Version + ".0";
                 if (assembly.GetName().Version.ToString() != expected || fileVersion == null || fileVersion.Version != expected ||
                     version == null || version.InformationalVersion != catalog.Version + "+" + catalog.Revision)
-                    throw new Refusal("Версия или ревизия установщика не совпадает с описью.");
+                    throw new Refusal(Catalog.Invalid);
                 if (catalog.Digest != identity.Single(x => x.Key == "Catalog").Value)
-                    throw new Refusal("Опись пакета повреждена. Сверьте SHA-256 установщика.");
-                return new Package(catalog, () => assembly.GetManifestResourceStream("Payload.zip"));
+                    throw new Refusal(Catalog.Invalid);
+                return new Package(catalog, () => {
+                    var stream = assembly.GetManifestResourceStream("Payload.zip");
+                    if (stream == null) throw new Refusal(Catalog.Invalid);
+                    return stream;
+                });
             }
         }
     }

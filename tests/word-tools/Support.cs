@@ -18,6 +18,21 @@ namespace FormulaWeave.Word
         {
             try
             {
+                if (args.SequenceEqual(new[] { "--inventory" }))
+                {
+                    Console.InputEncoding = new UTF8Encoding(false);
+                    Console.OutputEncoding = new UTF8Encoding(false);
+                    var source = BatchSource.Parse(Console.In.ReadToEnd());
+                    Assert(source.FieldRisk == "" && source.NumberRisk == "", "Сканирование недоступно.");
+                    Assert(source.Marks.Count == 0 && source.Sequences.Count == 0, "Чужие поля стали целями ссылок.");
+                    Assert(source.Items.Count == 14 && source.Items[13].Omml == null &&
+                        source.Items[13].Reason == BatchRules.Restricted, "Пропуск в основной части.");
+                    Console.WriteLine(Json.Serialize(new {
+                        items = source.Items.Select(i => i.Public()).ToArray(), fields = source.FieldCount,
+                        pictures = source.Pictures, embedded = source.Embedded
+                    }));
+                    return 0;
+                }
                 if (args.SequenceEqual(new[] { "--bridge" }))
                 {
                     // Only the in-memory fixture is available to this test channel.
