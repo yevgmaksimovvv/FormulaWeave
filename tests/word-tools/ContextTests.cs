@@ -50,6 +50,22 @@ namespace FormulaWeave.Word
                     "Смена буквы во время проверки имени группы.");
             }
 
+            {
+                var app = new SimApp();
+                var doc = app.ActiveDocument;
+                var client = new Client(app);
+                var plan = Prepare(client);
+                bool replaced = false;
+                doc.OnStructure = delegate {
+                    if (client.Invalidated == 0) return;
+                    replaced = true;
+                    doc.Record.CustomRecordName = "FormulaWeave — другая группа";
+                };
+                client.Post("apply", new { plan = plan }, false);
+                Assert(replaced && doc.Writes == 0 && doc.Undos == 0 && doc.Record.Ends == 0,
+                    "Потеря группы при обходе структуры перед пакетной записью.");
+            }
+
             foreach (int failure in new[] { 0, 3 })
             {
                 var app = new SimApp();

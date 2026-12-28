@@ -119,15 +119,13 @@ namespace FormulaWeave.Word
                 group.RequireOwned();
                 BatchRules.Require(CurrentInvocation(), BatchRules.Stale);
             };
-            BatchWrite write = delegate(Action validate, Action change) {
+            BatchWrite write = delegate(Action validate, Action change, Action finalCheck) {
                 current();
                 if (!group.Attempted)
                 {
                     proof.Check();
                     current();
                 }
-                validate();
-                current();
                 if (!group.Attempted) invalidateEditor();
                 Func<bool> fresh = delegate {
                     if (!CurrentInvocation()) return false;
@@ -136,7 +134,13 @@ namespace FormulaWeave.Word
                     validate();
                     return CurrentInvocation();
                 };
-                group.BeforeWrite(fresh, fresh);
+                group.BeforeWrite(fresh, delegate {
+                    if (!CurrentInvocation()) return false;
+                    CheckWindow();
+                    BatchState.Writable(document, window);
+                    if (finalCheck != null) finalCheck();
+                    return CurrentInvocation();
+                });
                 change();
                 current();
             };
