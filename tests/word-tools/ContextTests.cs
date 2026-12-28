@@ -39,9 +39,9 @@ namespace FormulaWeave.Word
                 var doc = app.ActiveDocument;
                 var client = new Client(app);
                 var plan = Prepare(client);
-                int reads = 0;
+                int nameChecks = 0;
                 doc.Record.OnNameRead = delegate {
-                    if (client.Invalidated == 0 || ++reads != interrupt) return;
+                    if (client.Invalidated == 0 || ++nameChecks != interrupt) return;
                     doc.Record.OnNameRead = null;
                     doc.Value = "U";
                 };

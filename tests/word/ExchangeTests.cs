@@ -306,16 +306,16 @@ namespace FormulaWeave.Tests
                 string body = nested ? "<m:f><m:num>" + power + "</m:num><m:den>" + Run("p") + "</m:den></m:f>" : power;
                 string changed = Wrap(body.Replace("m:sSup", "m:sSub").Replace("m:sup", "m:sub"));
                 var test = new ExchangeCase(true, Wrap(body));
-                var changedDoc = test.App.ActiveDocument;
-                string original = changedDoc.Text;
+                var doc = test.App.ActiveDocument;
+                string original = doc.Text;
                 string replacement = EquationXml.Package(changed);
                 Check(test.Exchange.Begin(true), "valid selected superscript");
-                test.App.UndoRecord.OnStart = delegate { changedDoc.Record(); changedDoc.Package = replacement; };
+                test.App.UndoRecord.OnStart = delegate { doc.Record(); doc.Package = replacement; };
                 test.Exchange.Receive(test.Response(Fraction("z")));
-                Check(changedDoc.Text == original && changedDoc.Package == replacement && changedDoc.Writes == 0 && changedDoc.Undos == 0 &&
-                    changedDoc.HistoryDepth == 2 && test.App.UndoRecord.Ends == 1 && test.Exchange.Advice != null,
+                Check(doc.Text == original && doc.Package == replacement && doc.Writes == 0 && doc.Undos == 0 &&
+                    doc.HistoryDepth == 2 && test.App.UndoRecord.Ends == 1 && test.Exchange.Advice != null,
                     "same plain text, changed script inside custom undo");
-                Check(changedDoc.Undo(1) && changedDoc.Package == EquationXml.Package(Wrap(body)), "foreign script edit remains undoable");
+                Check(doc.Undo(1) && doc.Package == EquationXml.Package(Wrap(body)), "foreign script edit remains undoable");
             }
         }
 
@@ -328,22 +328,22 @@ namespace FormulaWeave.Tests
                     "</m:num><m:den>" + Run("7") + "</m:den></m:f>";
                 string body = nested ? "<m:f><m:num>" + ratio + "</m:num><m:den>" + Run("p") + "</m:den></m:f>" : ratio;
                 var test = new ExchangeCase(true, Wrap(body));
-                var changedDoc = test.App.ActiveDocument;
-                string original = changedDoc.Package;
+                var doc = test.App.ActiveDocument;
+                string original = doc.Package;
                 string changed = EquationXml.Package(Wrap(body.Replace("\"bar\"", "\"" + type + "\"")));
                 Check(test.Exchange.Begin(true), "selected fraction");
-                test.App.UndoRecord.OnStart = delegate { changedDoc.Record(); changedDoc.Package = changed; };
+                test.App.UndoRecord.OnStart = delegate { doc.Record(); doc.Package = changed; };
                 test.Exchange.Receive(test.Response(Fraction("z")));
-                Check(changedDoc.Package == changed && changedDoc.Writes == 0 && changedDoc.Undos == 0 && changedDoc.HistoryDepth == 2 &&
+                Check(doc.Package == changed && doc.Writes == 0 && doc.Undos == 0 && doc.HistoryDepth == 2 &&
                     test.App.UndoRecord.Ends == 1 && test.Exchange.Advice != null, "fraction type changed before insertion");
-                Check(changedDoc.Undo(1) && changedDoc.Package == original, "preserve foreign fraction edit");
+                Check(doc.Undo(1) && doc.Package == original, "preserve foreign fraction edit");
             }
         }
 
         private static void CheckStructureLimits()
         {
-            var changedDoc = new FakeDocument { Text = new string('w', 48) };
-            var root = new FakeNode { Range = changedDoc.Range(0, 40), Functions = new FakeFunctions() };
+            var doc = new FakeDocument { Text = new string('w', 48) };
+            var root = new FakeNode { Range = doc.Range(0, 40), Functions = new FakeFunctions() };
             var leaf = new FakeNode { Range = root.Range };
             root.Functions.Items.Add(leaf);
             foreach (int type in new[] { 20, 21, 22 })
@@ -354,19 +354,19 @@ namespace FormulaWeave.Tests
             leaf.Type = 7;
             leaf.Fields.Items.Add(root);
             Reject(() => EquationStructure.Read(root, 0, 40), "recursive native argument");
-            var field = new FakeNode { Range = changedDoc.Range(1, 41), Functions = new FakeFunctions() };
+            var field = new FakeNode { Range = doc.Range(1, 41), Functions = new FakeFunctions() };
             leaf.Fields.Items[0] = field;
             Reject(() => EquationStructure.Read(root, 0, 40), "native argument outside function");
-            field.Range = changedDoc.Range(1, 32);
+            field.Range = doc.Range(1, 32);
             string first = EquationStructure.Read(root, 0, 40);
-            field.Range = changedDoc.Range(2, 33);
+            field.Range = doc.Range(2, 33);
             Check(first != EquationStructure.Read(root, 0, 40), "argument position contributes to shape");
-            field.Range = changedDoc.Range(1, 40);
+            field.Range = doc.Range(1, 40);
             for (int i = 2; i < 32; i++)
             {
                 var function = new FakeNode { Type = 7, Range = field.Range };
                 field.Functions.Items.Add(function);
-                field = new FakeNode { Range = changedDoc.Range(i, 40), Functions = new FakeFunctions() };
+                field = new FakeNode { Range = doc.Range(i, 40), Functions = new FakeFunctions() };
                 function.Fields.Items.Add(field);
             }
             Reject(() => EquationStructure.Read(root, 0, 40), "native depth budget");
@@ -390,20 +390,20 @@ namespace FormulaWeave.Tests
             foreach (bool nested in new[] { true, false })
             {
                 var test = new ExchangeCase(true);
-                var changedDoc = test.App.ActiveDocument;
+                var recordDoc = test.App.ActiveDocument;
                 var group = test.App.UndoRecord;
                 int reads = 0;
                 group.OnNameRead = delegate {
                     if (++reads == 2 && nested) group.CustomRecordLevel = 2;
                 };
-                changedDoc.NativeFunctions = delegate {
-                    if (changedDoc.StructureReads == 2 && !nested) group.CustomRecordName = "Other";
-                    return FakeFunctions.From(changedDoc, XElement.Parse(Fraction("j")), changedDoc.EquationStart, changedDoc.EquationEnd);
+                recordDoc.NativeFunctions = delegate {
+                    if (recordDoc.StructureReads == 2 && !nested) group.CustomRecordName = "Other";
+                    return FakeFunctions.From(recordDoc, XElement.Parse(Fraction("j")), recordDoc.EquationStart, recordDoc.EquationEnd);
                 };
                 Check(test.Exchange.Begin(true), "valid formula before record loss");
                 test.Exchange.Receive(test.Response(Fraction("r")));
-                Check(reads >= 2 && changedDoc.StructureReads == (nested ? 1 : 2) &&
-                    changedDoc.Writes == 0 && changedDoc.Undos == 0 && group.Ends == 0,
+                Check(reads >= 2 && recordDoc.StructureReads == (nested ? 1 : 2) &&
+                    recordDoc.Writes == 0 && recordDoc.Undos == 0 && group.Ends == 0,
                     "nested or replaced record must not be written or closed");
             }
 
