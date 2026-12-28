@@ -208,10 +208,14 @@ export function createEditor(mountField=mountMathField) {
     const warnings=unique(draft.warnings,draft.previewWarnings,projection.warnings,output?.warnings,field.warning);
     const hints=ready && !copyError ? unique(draft.advisory?.split('\n'),output?.advisory) : [];
     const hintOnly=hints.length && !warnings.length;
+    const losses=lossReview(draft,output,projection,view);
+    // Keep the focused textbox description and the delayed announcement
+    // consistent. Some readers present the description before the alert.
+    const reason=hintOnly && losses[0]?.kind==='scope' ? losses[0].reason : '';
     const warning=kind==='slots'
       ? field.disabled ? unique(draft.previewWarnings,field.warning).join('\n') : ''
-      : error || copyError || unique(warnings,hints).join('\n');
-    lossMessage=showLossReview(lossReview(draft,output,projection,view),!session.composing && !!draft.source);
+      : error || copyError || unique(warnings,reason,hints).join('\n');
+    lossMessage=showLossReview(losses,!session.composing && !!draft.source);
     const statusKind=copyError?'invalid':ready && warning?'notice':kind;
     toggle($('copy'),'disabled',session.composing || !ready || !!copyError);
     toggle($('undo'),'disabled',!session.canUndo);
