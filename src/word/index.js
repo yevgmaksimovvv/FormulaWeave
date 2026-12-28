@@ -156,7 +156,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
 
       if (!initial) uncertain = false;
       const context = 'word.' + result.revision;
-      const link = { kind: result.kind, revision: result.revision, bindingMark: result.bindingMark, context, warnings: [] };
+      const link = { kind: result.kind, following, revision: result.revision, bindingMark: result.bindingMark, context, warnings: [] };
       const clean = baseline ? before.revision === baseline.revision && before.context === baseline.context :
         before.revision === 0 && !before.source && !before.tree && !before.context;
       if (initial && result.kind === 'equation' && result.equationId &&
@@ -234,6 +234,8 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     }
 
     const warnings = new Set([...target.warnings, ...draft.warnings, ...output.warnings]);
+    if (target.kind === 'caret' && target.following && draft.context && draft.context !== target.context)
+      warnings.add('Черновик из другой цели. Подтвердите вставку копии у курсора.');
     if (target.kind === 'text') warnings.add('Выделенный текст в Word будет заменён уравнением.');
     if (target.kind === 'equation' && (!draft.context || draft.context !== target.context)) {
       warnings.add('Черновик открыт отдельно. Будет заменено ранее выбранное уравнение Word.');
@@ -246,12 +248,6 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       return;
     }
 
-    if (target.kind === 'caret' && draft.context && draft.context !== target.context && !approval) {
-      approval = { draft: draft.revision, target: target.revision, omml: output.text };
-      render(draft);
-      editor.notify('Черновик из другой цели. Подтвердите вставку копии у курсора.', 'warning', localNotice);
-      return;
-    }
     const current = target;
     const epoch = generation;
     writing = true;
