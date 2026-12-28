@@ -44,6 +44,8 @@ try {
   const first=await formula();
   assert.equal(first,'\\frac{x}{y2}');
   const log=()=>readFile(env.FW_READER_LOG,'utf8').catch(()=>'');
+  await page.bringToFront();
+  await pause(5000);
   const offset=(await log()).length;
   console.log('Orca startup trace size',offset);
   await keys('Alt+5');
@@ -51,13 +53,22 @@ try {
   await page.keyboard.type('in',{delay:120});
   await pause(950);
   await keys('ArrowDown','ArrowUp');
-  await pause(1200);
+  await pause(2800);
   await keys('Enter');
   assert.deepEqual(parseFormula(await formula(),'mathlive').tree,parseFormula('\\frac{x}{y\\in 2}','latex').tree);
   await keys('Backspace');
   assert.equal(await formula(),first);
   await pause(800);
+  for(let n=0;n<40;n++) {
+    if((await log()).slice(offset).split('\n').some(line=>/Принадлежит/.test(line) && /speech|speak/i.test(line))) break;
+    await pause(500);
+  }
   const complete=await log();
+  if (!complete.includes('Принадлежит')) {
+    const onlyEvent = line => line.replace(/^.*? - /,'').replace(/[^a-zA-Z _():-].*$/,'').slice(0,68);
+    console.log('Last reader events',complete.split('\n').slice(-14).map(onlyEvent));
+    console.log('Event counts', ['EVENT MANAGER','SPEECH','ACTION','browser','traceback','timeout','Exception','target','FormulaWeave','Редактор','фокус'].map(k=>[k,complete.split(k).length-1]));
+  }
   const trace=complete.slice(offset);
   console.log('Full trace',complete.length,'bytes, browser references',complete.split(/chrom(e|ium)/i).length-1,'palette actions',complete.split('Принадлежит').length-1);
   // Report only counts and fixed synthetic strings, never session logs.
