@@ -46,7 +46,8 @@ namespace FormulaWeave.Word
             get
             {
                 return (bool)record.IsRecordingCustomRecord && (int)record.CustomRecordLevel == 1 &&
-                    (string)record.CustomRecordName == title;
+                    (string)record.CustomRecordName == title &&
+                    (int)record.CustomRecordLevel == 1 && (bool)record.IsRecordingCustomRecord;
             }
         }
 
@@ -55,11 +56,14 @@ namespace FormulaWeave.Word
             if (!Owned) throw new UserError(Attempted ? Unknown : Bridge.Changed);
         }
 
-        internal void BeforeWrite(Func<bool> current)
+        internal void BeforeWrite(Func<bool> validate, Func<bool> current)
         {
             RequireOwned();
-            // Даже чтение имени и уровня записи может пропустить отмену.
-            if (current != null && !current()) throw new UserError(Bridge.Changed);
+            // Reading the native structure may itself change the active record.
+            if (!validate()) throw new UserError(Bridge.Changed);
+            RequireOwned();
+            if (!current() || !(bool)record.IsRecordingCustomRecord ||
+                (int)record.CustomRecordLevel != 1) throw new UserError(Bridge.Changed);
             Attempted = true;
         }
 

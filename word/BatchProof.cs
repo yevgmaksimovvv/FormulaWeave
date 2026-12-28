@@ -5,7 +5,7 @@ using System.Text;
 
 namespace FormulaWeave.Word
 {
-    internal delegate void BatchWrite(Action validate, Action change);
+    internal delegate void BatchWrite(Action validate, Action change, Action finalCheck = null);
 
     // Every setter must still address the equation inspected at preparation.
     // A replacement may change Word character positions (CPs) by one, even

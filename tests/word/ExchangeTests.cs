@@ -387,6 +387,26 @@ namespace FormulaWeave.Tests
             Check(active.StructureReads == 2 && active.Writes == 0 && active.Undos == 0,
                 "selection changed while reading native functions");
 
+            foreach (bool nested in new[] { true, false })
+            {
+                var test = new ExchangeCase(true);
+                var recordDoc = test.App.ActiveDocument;
+                var group = test.App.UndoRecord;
+                int reads = 0;
+                group.OnNameRead = delegate {
+                    if (++reads == 2 && nested) group.CustomRecordLevel = 2;
+                };
+                recordDoc.NativeFunctions = delegate {
+                    if (recordDoc.StructureReads == 2 && !nested) group.CustomRecordName = "Other";
+                    return FakeFunctions.From(recordDoc, XElement.Parse(Fraction("j")), recordDoc.EquationStart, recordDoc.EquationEnd);
+                };
+                Check(test.Exchange.Begin(true), "valid formula before record loss");
+                test.Exchange.Receive(test.Response(Fraction("r")));
+                Check(reads >= 2 && recordDoc.StructureReads == (nested ? 1 : 2) &&
+                    recordDoc.Writes == 0 && recordDoc.Undos == 0 && group.Ends == 0,
+                    "nested or replaced record must not be written or closed");
+            }
+
             var copy = new ExchangeCase(true);
             Check(copy.Exchange.Begin(false), "copy before structure check");
             copy.Exchange.Receive(copy.Response(Latex));
