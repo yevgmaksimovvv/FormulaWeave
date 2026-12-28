@@ -39,7 +39,8 @@ export function stylePatch(record, color) {
     const value = ' w:val="' + after.slice(1) + '"/>';
     const tag = '<w:color' + declaration + value;
     if (!pr) {
-      if (isMath(host, 'r')) colors.add('Наследуется');
+      if (isMath(host, 'ctrlPr')) continue;
+      colors.add('Наследуется');
       const first = children.find(c => isMath(c, 't'));
       const point = first ? doc.span(first).start : doc.span(host).contentEnd;
       insert(host, point, '<w:rPr' + declaration + '><w:color' + value + '</w:rPr>');
@@ -71,7 +72,8 @@ export function stylePatch(record, color) {
         edits.push([span.start, span.end, tag]);
       }
     } else {
-      if (isMath(host, 'r')) colors.add('Наследуется');
+      if (isMath(host, 'ctrlPr')) continue;
+      colors.add('Наследуется');
       const point = boundary ? doc.span(boundary).start : doc.span(pr).contentEnd;
       insert(pr, point, tag);
     }

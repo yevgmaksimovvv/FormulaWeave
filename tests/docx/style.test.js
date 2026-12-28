@@ -120,3 +120,23 @@ test('Несколько цветов или стиль символов нел�
     assert.equal(doc.dirty, false);
   }
 });
+
+test('У знака без прямого цвета не появляется отдельная заливка', () => {
+  for (const empty of ['<m:ctrlPr/>', '<m:ctrlPr><w:rPr/></m:ctrlPr>']) {
+    const input = sample(p(formula(six[4].replace(ctrl, empty))));
+    const doc = openDocx(input);
+    const [hit] = doc.search({ style: '#993311' });
+    assert.match(hit.style.reason, /совпадает/);
+    doc.apply(doc.plan(doc.search(query).map(edit)));
+    assert.equal(xmlText(doc.exportCopy()), xmlText(input).replaceAll('993311', '2855A5'));
+  }
+});
+
+test('Определённый в документе стиль символов сохраняет свой цвет', () => {
+  const title = '<w:style w:type="character" w:styleId="Important"><w:rPr>' + old + '</w:rPr></w:style>';
+  const content = x.replace(props, '<w:rPr><w:rStyle w:val="Important"/></w:rPr>');
+  const doc = openDocx(sample(p(formula(content)), { related: [['styles', 'styles', title]] }));
+  const [hit] = doc.search(query);
+  assert.match(hit.style.reason, /стилем символов/);
+  assert.throws(() => doc.plan([edit(hit)]));
+});
