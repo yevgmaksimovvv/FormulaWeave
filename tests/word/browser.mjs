@@ -270,6 +270,11 @@ async function check(browser, width, height, fromCaret = false) {
     const returned = await reply('return',selected('b'));
     assert.ok(returned.token && !returned.omml);
     assert.equal(await source.inputValue(),'q');
+    await page.keyboard.press('Alt+1');
+    await page.keyboard.press('Escape');
+    const fromField = await reply('return',selected('b'));
+    assert.notEqual(fromField.token,returned.token);
+    assert.equal(await source.inputValue(),'q');
     assert.deepEqual(errors,[]);
     console.log('Word panel 320: keyboard, Enter, both boundaries, Escape and dirty draft OK.');
     console.log('Word editor ' + width + 'x' + height + ': import, export, confirmation, stale responses, undo and axe OK.');

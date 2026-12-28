@@ -180,16 +180,6 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     return refresh(false, false, action);
   }
 
-  function escape(event) {
-    if (closed || !navigation || busy || !target?.equationId || event.key !== 'Escape' || event.defaultPrevented ||
-        event.isComposing || event.altKey || event.ctrlKey || event.shiftKey || event.metaKey ||
-        editor.getPanel?.() !== 'editor' || apply.ownerDocument.querySelector('dialog[open]') ||
-        event.target?.closest?.('[aria-expanded="true"],[role="menu"],[role="listbox"]')) return;
-    event.preventDefault();
-    void move('return');
-  }
-  apply.ownerDocument?.addEventListener('keydown', escape);
-
   async function refresh(initial, following = false, direction = null) {
     if (closed || busy) return;
     const { draft: before, isCurrent } = capture();
@@ -389,7 +379,6 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     unsubscribe();
     leave?.();
     client.dispose();
-    apply.ownerDocument?.removeEventListener('keydown', escape);
     before.remove();
     after.remove();
     leaveWord.remove();

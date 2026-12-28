@@ -74,6 +74,9 @@ export function attachControls({field:port,source,workspace,assist,focus,focusTa
     else if(event.altKey&&!ctrl&&!event.shiftKey && key==='Digit7') handle(workspace.settings);
     else if(event.altKey&&!ctrl&&!event.shiftKey && key==='Digit8') handle(()=>command('reorder'));
     else if(key==='Escape' && document.body.classList.contains('expanded')) handle(()=>$('expand').click());
+    else if(key==='Escape' && !event.defaultPrevented && !ctrl && !event.altKey && !event.shiftKey &&
+        (active===source || active===field) && $('word-return') && !$('word-return').hidden &&
+        !$('word-return').disabled) handle(()=>$('word-return').click());
     else if(key==='Escape' && active!==field) handle(focus);
     else if(key==='Enter'&&ctrl&&active===source) handle(focus);
     else if(active===field && event.key==='\\' && !ctrl) {
