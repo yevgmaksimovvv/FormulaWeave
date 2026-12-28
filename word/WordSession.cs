@@ -336,14 +336,24 @@ namespace FormulaWeave.Word
                 int end = 0;
                 string stamp = null;
                 group.Execute(delegate {
-                    // Resolve native structure exactly once inside the group.
+                    // Recheck the native structure if reading the record name
+                    // dispatched an edit with identical visible text. As with all
+                    // COM checks these snapshots are not an atomic Word write.
                     // Neither validation callback may access WordOpenXML.
                     group.BeforeWrite(() => (current == null || current()) &&
                         ReadyToInsert(target, (object)range, structure) && (current == null || current()),
-                        () => (current == null || current()) && SelectionCurrent(target) &&
-                            Digest((string)doc.Content.Text) == target.Stamp &&
-                            Appearance((object)range) == target.Appearance && Active(target) &&
-                            (current == null || current()));
+                        delegate {
+                            if (target.Kind == "equation")
+                            {
+                                if (current != null && !current() || !ReadyToInsert(target, (object)range, structure))
+                                    return false;
+                                group.RequireOwned();
+                            }
+                            return (current == null || current()) && SelectionCurrent(target) &&
+                                Digest((string)doc.Content.Text) == target.Stamp &&
+                                Appearance((object)range) == target.Appearance && Active(target) &&
+                                (current == null || current());
+                        });
                     range.InsertXML(package);
                     group.RequireOwned();
                     if (!Active(target)) throw new UserError(WordRecord.Unknown);
