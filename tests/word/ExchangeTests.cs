@@ -322,6 +322,7 @@ namespace FormulaWeave.Tests
         private static void CheckFractionChanges()
         {
             foreach (bool nested in new[] { false, true })
+            foreach (int interrupt in new[] { 0, 3 })
             foreach (string type in new[] { "noBar", "skw", "lin" })
             {
                 string ratio = "<m:f><m:fPr><m:type m:val=\"bar\"/></m:fPr><m:num>" + Run("q") +
@@ -332,7 +333,12 @@ namespace FormulaWeave.Tests
                 string original = doc.Package;
                 string changed = EquationXml.Package(Wrap(body.Replace("\"bar\"", "\"" + type + "\"")));
                 Check(test.Exchange.Begin(true), "selected fraction");
-                test.App.UndoRecord.OnStart = delegate { doc.Record(); doc.Package = changed; };
+                int reads = 0;
+                Action alter = delegate { doc.Record(); doc.Package = changed; };
+                if (interrupt == 0) test.App.UndoRecord.OnStart = alter;
+                else test.App.UndoRecord.OnNameRead = delegate {
+                    if (++reads == interrupt) alter();
+                };
                 test.Exchange.Receive(test.Response(Fraction("z")));
                 Check(doc.Package == changed && doc.Writes == 0 && doc.Undos == 0 && doc.HistoryDepth == 2 &&
                     test.App.UndoRecord.Ends == 1 && test.Exchange.Advice != null, "fraction type changed before insertion");
