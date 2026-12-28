@@ -117,6 +117,11 @@ namespace FormulaWeave.Word
                 target.SelectionEnd == target.End && target.Start < target.End;
         }
 
+        internal bool RejectPrevious()
+        {
+            return GuardingCopy && (busy || PreviousClipboard());
+        }
+
         private bool PreviousClipboard()
         {
             if (!GuardingCopy) return false;

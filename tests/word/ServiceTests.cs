@@ -379,6 +379,18 @@ namespace FormulaWeave.Tests
                 guarded.End(true, null);
                 Check(!guarded.RejectPaste(null, version), "explicit off releases guard");
             }
+            {
+                var guarded = new EarlyCopy();
+                var owner = new ServiceCase(Selected());
+                owner.Connect();
+                owner.Clipboard.Sequence = 0;
+                Check(!owner.Service.Begin(false, true, () => true), "native copy with unknown sequence");
+                owner.Clipboard.Sequence = 15;
+                Check(guarded.RejectPaste(owner.Service, () => 15) && guarded.RejectPaste(owner.Service, () => 15),
+                    "the first known version after zero is a baseline");
+                owner.Clipboard.Sequence = 16;
+                Check(!guarded.RejectPaste(owner.Service, () => 16), "new version releases live guard after zero");
+            }
             var uncertain = new ExchangeCase(true);
             var active = uncertain.App.ActiveWindow;
             uncertain.App.ActiveWindow = null;

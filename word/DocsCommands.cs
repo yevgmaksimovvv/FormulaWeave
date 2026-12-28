@@ -81,8 +81,9 @@ namespace FormulaWeave.Word
         // converter call. A technical disconnect does not release a guard.
         internal bool RejectPaste(DocsService service, Func<uint> sequence)
         {
-            End(false, service);
-            return Blocks(sequence);
+            // The live service owns its baseline, including the first
+            // non-zero value after an initially unavailable clipboard.
+            return service != null && service.RejectPrevious() || Blocks(sequence);
         }
         internal void Observe(Func<bool> whole, Func<uint> sequence)
         {
