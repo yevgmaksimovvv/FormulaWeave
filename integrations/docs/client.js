@@ -58,13 +58,17 @@ byId('fraction').onclick = () => {
   const start = source.selectionStart;
   const end = source.selectionEnd;
   const selected = source.value.slice(start, end);
-  const template = '(' + (selected || 'a') + ')/(b)';
+  // A slash is a literal operator in LaTeX. Use the fraction command for
+  // a new formula and for selections that contain LaTeX commands. Keep a
+  // surrounding linear expression in its current dialect.
+  const latex = !source.value.trim() || source.value.includes('\\');
+  const template = latex ? '\\frac{' + (selected || 'a') + '}{b}' : '(' + (selected || 'a') + ')/(b)';
   if (source.value.length - (end - start) + template.length > source.maxLength) {
     warning.textContent = 'Для шаблона не хватает места. Сократите запись.';
     return;
   }
   source.setRangeText(template, start, end, 'end');
-  const slot = start + (selected ? template.length - 2 : 1);
+  const slot = start + (selected ? template.length - 2 : latex ? 6 : 1);
   source.focus();
   source.setSelectionRange(slot, slot + 1);
   render();
