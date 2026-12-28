@@ -33,13 +33,15 @@ namespace FormulaWeave.Word
                     (duringActive ? "активности панели." : "имени группы отмены."));
             }
 
+            foreach (int interrupt in new[] { 1, 2 })
             {
                 var app = new SimApp();
                 var doc = app.ActiveDocument;
                 var client = new Client(app);
                 var plan = Prepare(client);
+                int reads = 0;
                 doc.Record.OnNameRead = delegate {
-                    if (client.Invalidated == 0) return;
+                    if (client.Invalidated == 0 || ++reads != interrupt) return;
                     doc.Record.OnNameRead = null;
                     doc.Value = "U";
                 };

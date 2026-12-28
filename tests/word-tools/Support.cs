@@ -79,6 +79,7 @@ namespace FormulaWeave.Word
 
         private sealed class Client
         {
+            internal Action OnActive { get; set; }
             internal readonly object Sender = new object();
             internal readonly WordTools Tools;
             internal const string Page = "https://formulaweave.invalid/index.html";
@@ -88,7 +89,10 @@ namespace FormulaWeave.Word
             internal Client(object app)
             {
                 Tools = new WordTools(app, Sender, (object)((dynamic)app).ActiveDocument,
-                    (object)((dynamic)app).ActiveWindow, () => Active, () => Invalidated++);
+                    (object)((dynamic)app).ActiveWindow, delegate {
+                        if (OnActive != null) OnActive();
+                        return Active;
+                    }, () => Invalidated++);
             }
 
             internal Dictionary<string, object> Post(string action, object data = null, bool ok = true)
