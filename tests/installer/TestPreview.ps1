@@ -87,5 +87,12 @@ foreach ($required in $names + @($version, $Revision, $record.files[$exe], $reco
 if (![IO.File]::ReadAllText((Join-Path $preview 'checklist.md')).Equals($checklist)) {
     throw 'Preview checklist changed.'
 }
+$steps = @($checklist -split '\r?\n' | Where-Object { $_.StartsWith('- [ ] ') })
+if ($steps.Count -ne 4 -or !$steps[0].Contains('CheckCandidate.ps1') -or
+    !$steps[1].Contains('без средств разработки') -or !$steps[1].Contains('index.html') -or
+    !$steps[2].Contains('редактируемое уравнение') -or !$steps[2].Contains('удалить программу') -or
+    !$steps[3].Contains('после отдельного решения') -or !$steps[3].Contains('процедуру отзыва')) {
+    throw 'Missing independent acceptance step.'
+}
 Assert-CandidateInventory $record.files (Get-CandidateInventory $assets $version)
 Write-Host "Local preview only. FormulaWeave $version $Revision · 4/4 files, notes and checklist verified."

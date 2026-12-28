@@ -229,6 +229,54 @@ try {
     if(await el('editor').isHidden()) await open();
     assert.equal(await source.inputValue(),sample);
   }
+  // Two independent visible copies. The simulated viewer has no extension
+  // and a read-only surface. The author keeps their draft when choosing cancel.
+  const ownerDraft=await source.inputValue();
+  const shared=await el('portable').inputValue();
+  const second=await browser.newPage({offline:true,permissions:[],serviceWorkers:'block'});
+  second.setDefaultTimeout(5000);
+  second.on('request',req=>requests.push(req.url()));
+  second.on('pageerror',err=>errors.push(err.message));
+  await second.evaluate(host);
+  await second.setContent(html.replace('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002'));
+  await second.locator('#resume').click();
+  await second.locator('#source').fill(ownerDraft);
+  await second.locator('#transfer summary').click();
+  assert.equal(await second.locator('#portable').inputValue(),shared);
+  const revised=ownerDraft.replace('^2','^4');
+  await second.locator('#source').fill(revised);
+  const otherEdit=await second.locator('#portable').inputValue();
+  if(await el('editor').isHidden()) await open();
+  assert.notEqual(shared,otherEdit);
+  await el('incoming').fill(otherEdit);
+  await click('inspect');
+  assert.equal(await el('extracted').inputValue(),ownerDraft.replace('^2','^4'));
+  assert.ok(await el('apply').isEnabled());
+  await click('cancel');
+  assert.ok(await el('apply').isDisabled());
+  assert.equal(await el('extracted').inputValue(),'');
+  assert.equal(await el('incoming').inputValue(),otherEdit);
+  assert.match(await el('transferStatus').innerText(),/не изменился/);
+  assert.equal(await source.inputValue(),ownerDraft);
+  assert.equal(await el('portable').inputValue(),shared);
+  assert.equal(await second.locator('#portable').inputValue(),otherEdit);
+  assert.equal(await second.locator('#source').inputValue(),revised);
+  await second.close();
+  const viewer=await browser.newPage({offline:true,permissions:[],serviceWorkers:'block'});
+  try {
+    await viewer.setContent('<textarea></textarea>');
+    await viewer.locator('textarea').evaluate((node,value)=>node.value=value,otherEdit);
+    const contents=viewer.locator('textarea');
+    assert.ok(await contents.isEditable());
+    await contents.evaluate(node=>{node.readOnly=true;});
+    assert.equal(await contents.isEditable(),false);
+    await contents.focus();
+    await viewer.keyboard.type('x');
+    assert.equal(await contents.inputValue(),otherEdit);
+    assert.equal(await viewer.locator('#editor').count(),0);
+  } finally {await viewer.close();}
+  if(await el('editor').isHidden()) await open();
+  console.log('Coauthor source change, decline and read-only viewer without panel OK');
   console.log('Visible source across isolated profiles OK: padded matrix, sum, refused edits and manual changes');
   assert.equal(await text.inputValue(), 'Абзац для проверки');
   const calls = await frame.evaluate(()=>window.calls);
@@ -280,12 +328,17 @@ try {
 
   await frame.evaluate(()=>window.kind='equation');
   await locate();
+  const beforeConflict=await el('portable').inputValue();
+  const versionA=await source.inputValue();
   await frame.evaluate(()=>window.locationKey='B'.repeat(43));
   await prepare();
   assert.equal(await el('outgoing').inputValue(),'');
   assert.match(await el('nativeStatus').innerText(),/заново/);
   assert.ok(await el('pasteHelp').isHidden());
   assert.deepEqual(buffer,original);
+  assert.equal(await source.inputValue(),versionA);
+  assert.equal(await el('portable').inputValue(),beforeConflict);
+  assert.ok(beforeConflict.includes(versionA));
   await locate();
   await prepare();
   await gesture();
