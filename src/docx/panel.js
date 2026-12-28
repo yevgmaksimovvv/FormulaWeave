@@ -1,4 +1,5 @@
 import { createNavigator, showSkips } from '../ui/formula-navigator.js';
+import { setupNumberReport } from './number-report.js';
 import { createProcessor } from './processor.js';
 import { demoDocx, limits, pageSize } from './index.js';
 import { createDialog, linkEditor } from './editor-link.js';
@@ -23,6 +24,7 @@ export function attachDocx(editor, opened) {
   let operation = 0, saved = -1, requested = -1, batch = false;
   let opening, cancelOffer, lock, update, indicator, exporting;
   const filters = setupFilters(view, search, () => results?.applied ? search() : render());
+  const report = setupNumberReport($, command, exclusive, showError, scheduleScroll);
   const bridge = linkEditor(editor, {
     $, ask, current: () => doc, fileVersion: () => operation,
     command(type, data) {
@@ -48,6 +50,8 @@ export function attachDocx(editor, opened) {
     panel.setAttribute('aria-busy', String(busy || !!opening));
     $('filters').inert = !!lock;
     $('nav').inert = $('rows').inert = $('page').inert = busy;
+    $('diagnose').disabled = busy || !doc;
+    $('report').inert = busy;
     $('skips').inert = busy || selected.size > 0;
     $('single').disabled = $('open').disabled = $('example').disabled = !!lock;
     $('undo').disabled = busy || !doc?.canUndo;
@@ -92,6 +96,7 @@ export function attachDocx(editor, opened) {
     cancelOffer?.();
     stopOpening();
     update = service = doc = results = plan = null;
+    report.reset();
     selected.clear();
     bridge.expire();
     delete panel.dataset.processor;
@@ -130,6 +135,7 @@ export function attachDocx(editor, opened) {
       service = candidate;
       panel.dataset.processor = candidate.mode;
       doc = next;
+      report.reset();
       saved = -1;
       requested = -1;
       bridge.expire();
@@ -407,6 +413,7 @@ export function attachDocx(editor, opened) {
   async function changed(next) {
     const { results: review, ...status } = next;
     doc = { ...doc, ...status };
+    report.reset();
     describeCopy();
     bridge.expire();
     message('alert');
