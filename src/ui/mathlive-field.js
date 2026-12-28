@@ -222,6 +222,41 @@ export function mountMathField(container, {notify,atLimit}) {
     }
   }
 
+  // Match cell coordinates only when the rendered matrices have the same
+  // count and dimensions as the verified draft, including nested matrices.
+  function matrixCursor(matrices, destination) {
+    const model = field._mathfield?.model;
+    if (!model || field.disabled || !lastValue) return;
+    const tables = new Set();
+    for (let i=0;i<=field.lastOffset;i++) {
+      const ancestors = [];
+      for (let atom=model.at(i);atom;atom=atom.parent) {
+        if (atom.type==='array' && !atom.isMultiline) ancestors.push(atom);
+      }
+      for (const table of ancestors.reverse()) tables.add(table);
+    }
+    const list = [...tables];
+    if (list.length!==matrices.length || list.some((matrix,i)=>
+      matrix.rowCount!==matrices[i].rows.length || matrix.colCount!==matrices[i].rows[0].length)) return;
+    if (!destination) {
+      for (let atom=model.at(model.position);atom?.parent;atom=atom.parent) {
+        if (Array.isArray(atom.parentBranch) && tables.has(atom.parent)) {
+          const [row,column]=atom.parentBranch;
+          return {index:list.indexOf(atom.parent),row,column};
+        }
+      }
+      return;
+    }
+    const {index,row,column}=destination;
+    const cell=list[index]?.getCell(row,column);
+    if (!cell?.length) return;
+    const last=cell.at(-1), offset=model.offsetOf(last);
+    if (!(offset>=0 && offset<=field.lastOffset)) return;
+    if (last.type==='placeholder' && offset>0) field.selection={ranges:[[offset-1,offset]],direction:'forward'};
+    else field.position=offset;
+    return true;
+  }
+
   function selectionKind() {
     const {ranges}=field.selection;
     if(ranges.length===1 && Math.min(...ranges[0])===0 && Math.max(...ranges[0])===field.lastOffset) return 'all';
@@ -234,7 +269,7 @@ export function mountMathField(container, {notify,atLimit}) {
   }
 
   return {
-    show,read,listen,focus,insert,selectionKind,positionNotice,runTool,toolContext:()=>toolTarget().kind,
+    show,read,listen,focus,insert,selectionKind,positionNotice,runTool,matrixCursor,toolContext:()=>toolTarget().kind,
     readSelection(warnings) {
       const fragment=readFieldText(field,fieldText,field.selection);
       return makeDraft(fromField(fragment.source),'mathlive',{warnings:unique(warnings,fragment.warning)},true);

@@ -157,12 +157,34 @@ export function createSession(initialReading = 'fraction') {
     record({...state, draft, readings:undefined, view:state.view==='auto'?'latex':state.view,
       saved:draft===base && saved===base ? null : saved});
   }
-  function setTree(tree, options = {}) {
-    const {text, warnings} = serializeFormula(tree,'omml');
-    const draft = makeDraft(text,'omml',{
+  function setTree(tree, options = {}, exact = false) {
+    // Large matrices can exceed the OMML source budget. Some single-column
+    // matrices lose their final empty line in LaTeX. Require a safe spelling.
+    let format='omml', encoded;
+    if (exact) {
+      for (format of ['latex','omml','mathml']) {
+        try {
+          const candidate=serializeFormula(tree,format);
+          if (candidate.warnings.length) continue;
+          const parsed=parseFormula(candidate.text,format);
+          if (parsed.warnings.length || JSON.stringify(parsed.tree)!==JSON.stringify(tree)) continue;
+          encoded=candidate;
+          break;
+        } catch { /* Try the next supported spelling before refusing the change. */ }
+      }
+      if (!encoded) throw Error('Не удалось сохранить матрицу без потерь. Исходная запись оставлена.');
+    }
+    const {text, warnings} = encoded ?? serializeFormula(tree,format);
+    const draft = makeDraft(text,format,{
       context:state.draft.context, ...options, tree, warnings:[...warnings,...(options.warnings??[])],
     });
-    record({draft:decorate(draft,options.appearance), view:state.view==='auto'?'latex':state.view, saved:state.saved ?? (state.draft.ready?state.draft:null)});
+    const next=decorate(draft,options.appearance);
+    let view=state.view==='auto'?'latex':state.view;
+    if (exact) {
+      try { if (project(next,view).warnings.length) view=next.format; }
+      catch { view=next.format; }
+    }
+    record({draft:next, view, saved:state.saved ?? (state.draft.ready?state.draft:null)});
   }
   // A local recovery is independent even if the source came from Word.
   // An incomplete draft must remain editable without parsing a host address.

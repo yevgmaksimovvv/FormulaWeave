@@ -58,7 +58,10 @@ export function writeLatex(tree, warn, mathlive) {
   function rowsOf(node) {
     return node.rows.map(r => {
       const line = r.map(write).join('&');
-      if (node.layout !== 'equations') return line;
+      if (node.layout !== 'equations') {
+        // A trailing row separator on its own does not create another row.
+        return !mathlive && r.length===1 && empty(r[0]) ? '{}' : line;
+      }
       // Явная пустая группа отличает пустую строку от завершающего переноса.
       // Звёздочка и квадратная скобка после \\ могут быть параметрами переноса.
       if (!line || line.startsWith('*') || line.startsWith('[') || line.startsWith('\\left[')) {
