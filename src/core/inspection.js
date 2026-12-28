@@ -1,5 +1,5 @@
 /** @import { FormulaNode, NodeOf } from '../contracts/tree.js' */
-/** @typedef {{ rows: FormulaNode[][], left: string | undefined, right: string | undefined }} MatrixInfo */
+/** @typedef {{ rows: FormulaNode[][], left: string | undefined, right: string | undefined, aligned?: true }} MatrixInfo */
 import { blank } from './tree.js';
 
 // A trailing binary operator may be deliberate. Look only at the top line
@@ -88,10 +88,14 @@ export function inspectTree(tree, supplied=false) {
         break;
       case 'matrix':
         if (node.layout === 'matrix') matrices.push({ rows:node.rows, left:fence?.left, right:fence?.right });
-        if (node.layout==='equations' && blank(node.rows[node.rows.length - 1][0])) emptyLastLine=true;
+        if (node.aligned) matrices.push({ rows:node.rows, aligned:true, left:undefined, right:undefined });
+        if (node.layout==='equations' && node.rows[node.rows.length - 1].every(blank)) emptyLastLine=true;
         for (const [index,line] of node.rows.entries()) for (const item of line) {
           cells++;
-          if (node.layout==='equations') required(item, `Заполните строку ${index+1} многострочного выражения.`);
+          if (node.aligned) {
+            if (item===line[0] && line.every(blank)) missing.push(`Заполните строку ${index+1} многострочного выражения.`);
+            visit(item);
+          } else if (node.layout==='equations') required(item, `Заполните строку ${index+1} многострочного выражения.`);
           else {
             if (blank(item)) emptyCell = true;
             visit(item);

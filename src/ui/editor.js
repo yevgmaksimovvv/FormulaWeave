@@ -12,6 +12,7 @@ import { createShell, populateOptions } from './extensions.js';
 import { attachTransfer } from './transfer.js';
 import { attachLatexAssist } from './latex-assist.js';
 import { attachWorkspace } from './workspace.js';
+import { attachTransformations } from './transformations.js';
 import { attachControls } from './controls.js';
 
 const $ = id=>document.getElementById(id);
@@ -325,6 +326,7 @@ export function createEditor(mountField=mountMathField) {
     }
     return description;
   },assist.settings,()=>command('reorder'),{available:()=>session.current.draft.matrices?.length,open:()=>command('matrix')});
+  attachTransformations({session,checkpoint:binding.checkpoint,open:dialogs.open,update,source});
   const transfer=attachTransfer({
     field,session,dialogs,notify:shell.notify,onPanelChange:shell.onPanelChange,refresh:render,insert,
     checkpoint:binding.checkpoint,load:(item,auto,view)=>{session.load(item,view,auto,view);update();focus();},

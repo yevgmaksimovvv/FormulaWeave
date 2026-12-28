@@ -152,7 +152,8 @@ export function writeKeyboard(tree, ascii, warn) {
         return left + contents + right;
       }
       case 'matrix': {
-        const prefix = node.layout === 'equations' ? ascii ? 'gathered' : '█' : ascii ? 'matrix' : '■';
+        if (node.aligned) warn('В линейной записи блок преобразований передан матрицей. Точки выравнивания не сохраняются.');
+        const prefix = node.layout === 'equations' && !node.aligned ? ascii ? 'gathered' : '█' : ascii ? 'matrix' : '■';
         const cell = item => {
           const value = write(item);
           return (ascii ? /[,;&@]/ : /[;&@]/).test(value) ? invisible(value) : value;

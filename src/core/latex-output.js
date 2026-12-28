@@ -45,7 +45,7 @@ export function writeLatex(tree, warn, mathlive) {
     return index > 0 && item.type === 'symbol' && isPrime(item.value) ? braced(item) : write(item);
   }
   function bound(item) {
-    if (item.type === 'matrix' && item.layout === 'equations') {
+    if (item.type === 'matrix' && item.layout === 'equations' && !item.aligned) {
       if (!mathlive) return '{\\substack{' + rowsOf(item) + '}}';
       warn('В MathLive могут отличаться размер многострочного индекса и расстояние между строками.');
     }
@@ -57,7 +57,12 @@ export function writeLatex(tree, warn, mathlive) {
   }
   function rowsOf(node) {
     return node.rows.map(r => {
-      const line = r.map(write).join('&');
+      const parts = r.map(write);
+      if (node.aligned) {
+        if (/^(?:\*|\[|\\left\[)/.test(parts[0])) parts[0] = '{' + parts[0] + '}';
+        return parts.join('&');
+      }
+      const line = parts.join('&');
       if (node.layout !== 'equations') {
         // A trailing row separator on its own does not create another row.
         return !mathlive && r.length===1 && empty(r[0]) ? '{}' : line;
@@ -150,7 +155,7 @@ export function writeLatex(tree, warn, mathlive) {
             ? '\\middle' + (item.value === '‖' ? '\\Vert' : '|') : member(item, index));
         return join(['\\left' + delim(left), ...inner, '\\right' + delim(right)]);
       }
-      case 'matrix': return matrix(node, node.layout === 'equations' ? 'gathered' : 'matrix');
+      case 'matrix': return matrix(node, node.aligned ? 'aligned' : node.layout === 'equations' ? 'gathered' : 'matrix');
       case 'accent': {
         const name = markNames.get(node.mark);
         if (name && name.startsWith('under') === (node.position === 'under')) return '\\' + name + braced(node.body);
