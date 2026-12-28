@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, sep } from 'node:path';
 import { chromium } from 'playwright';
 import { paletteSearch } from './palette-search.mjs';
+import { workspace } from './workspace.mjs';
 import { firstFraction } from './first.mjs';
 import { extensions, palette } from './additional.mjs';
 import { wideMatrices } from './wide-matrices.mjs';
@@ -464,6 +465,7 @@ try {
   await notation(browser,browserPage);
   await semantics(browser,browserPage,320,640);
   await semantics(browser,browserPage,1440,900);
+  await workspace(browser,browserPage,inspectAccessibility);
   await firstFraction(browser,browserPage,inspectAccessibility);
   await paletteSearch(browser,browserPage,inspectAccessibility);
   await extensions(browser,browserPage);

@@ -180,6 +180,48 @@ export function mountMathField(container, {notify,atLimit}) {
     });
   }
 
+  // MathLive 0.111.4 omits parent branches in getElementInfo(). Keep this
+  // read-only walk inside the adapter. All changes use public commands.
+  function toolTarget() {
+    if(field.disabled || !lastValue) return {kind:'empty'};
+    const model=field._mathfield?.model;
+    const selecting=!field.selectionIsCollapsed && !model?.selectionIsPlaceholder;
+    const fallback={kind:selecting?'selection':'plain'};
+    if(!model || field.selection.ranges.length!==1) return fallback;
+    const {position,anchor}=model;
+    const last=model.at(Math.max(position,anchor));
+    const first=model.at(Math.min(position,anchor));
+    if(!last?.parent || !first || selecting && first.parent!==last.parent) return fallback;
+    for(let atom=last;atom?.parent;atom=atom.parent) {
+      if(atom.type==='extensible-symbol' && '∫∬∭∮∯∰'.includes(atom.value)) {
+        if(selecting && atom===last && first!==atom.leftSibling) return fallback;
+        return {kind:'integral',offset:model.offsetOf(atom)};
+      }
+      if(atom.type==='array' && !atom.isMultiline) {
+        if(selecting && (atom!==last || first!==atom.leftSibling)) return fallback;
+        // After the complete matrix, append at its last cell.
+        const cell=atom.getCell(atom.rowCount-1,atom.colCount-1);
+        return cell?.length ? {kind:'matrix',offset:model.offsetOf(cell[0])} : fallback;
+      }
+      if(Array.isArray(atom.parentBranch) && !atom.parent.isMultiline) {
+        return selecting ? fallback : {kind:'matrix',offset:position};
+      }
+    }
+    return fallback;
+  }
+  function runTool(action) {
+    focus();
+    const {kind,offset}=toolTarget();
+    if(kind==='matrix' && (action==='addRowAfter' || action==='addColumnAfter')) {
+      field.position=offset;
+      field.executeCommand(action);
+    } else if(kind==='integral' && (action==='lower' || action==='upper')) {
+      field.position=offset;
+      if(field.executeCommand(action==='lower'?'moveToSubscript':'moveToSuperscript') &&
+          field.selectionIsCollapsed) insert('#?');
+    }
+  }
+
   function selectionKind() {
     const {ranges}=field.selection;
     if(ranges.length===1 && Math.min(...ranges[0])===0 && Math.max(...ranges[0])===field.lastOffset) return 'all';
@@ -192,7 +234,7 @@ export function mountMathField(container, {notify,atLimit}) {
   }
 
   return {
-    show,read,listen,focus,insert,selectionKind,positionNotice,
+    show,read,listen,focus,insert,selectionKind,positionNotice,runTool,toolContext:()=>toolTarget().kind,
     readSelection(warnings) {
       const fragment=readFieldText(field,fieldText,field.selection);
       return makeDraft(fromField(fragment.source),'mathlive',{warnings:unique(warnings,fragment.warning)},true);
