@@ -62,7 +62,10 @@ export function attachLatexAssist(source,format,commit,notify) {
     const toggle=$('latexEnabled'), snippets=$('latexSnippets');
     toggle.checked=enabled;
     snippets.value=text;
-    snippets.oninput=()=>snippets.setCustomValidity('');
+    toggle.onchange=snippets.oninput=()=>{
+      snippets.setCustomValidity('');
+      $('latexSave').dataset.pending='true';
+    };
     $('latexSave').onclick=()=>{
       try {commands=dictionary(snippets.value);}
       catch(error) {
@@ -71,7 +74,11 @@ export function attachLatexAssist(source,format,commit,notify) {
       }
       enabled=toggle.checked;
       text=snippets.value;
-      $('dialog').close();
+      delete $('latexSave').dataset.pending;
+      if ($('workspaceSave')?.dataset.pending) {
+        $('workspaceOptions').open=true;
+        $('workspaceMode').focus();
+      } else $('dialog').close();
       try {localStorage.setItem(storage,JSON.stringify({enabled,text}));}
       catch {notify('Настройки LaTeX действуют до закрытия редактора.','warning');}
     };

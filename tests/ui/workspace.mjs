@@ -88,7 +88,12 @@ export async function workspace(browser,browserPage,audit) {
     await id('workspaceMode').selectOption('extended');
     await pin.check();
     await audit(page,mode+'-settings');
+    await id('latexSnippets').fill('zz = \\sqrt{}');
     await click('workspaceSave');
+    assert.ok(await id('dialog').isVisible());
+    assert.equal(await id('latexSnippets').inputValue(),'zz = \\sqrt{}');
+    await click('latexSave');
+    assert.ok(await id('dialog').isHidden());
     assert.deepEqual(await page.evaluate(k=>JSON.parse(localStorage.getItem(k)),key),
       {mode:'extended',pins:['fraction']});
     await page.reload();
@@ -101,6 +106,11 @@ export async function workspace(browser,browserPage,audit) {
     await press('Alt+7');
     assert.equal(await focused(),'workspaceMode');
     assert.ok(await pin.isChecked());
+    await pin.uncheck();
+    await id('latexSnippets').fill('abc = \\sqrt{}');
+    await click('latexSave');
+    assert.ok(await id('dialog').isVisible());
+    assert.ok(!await pin.isChecked());
     await click('workspaceReset');
     assert.ok(await id('dialog').isHidden());
     assert.equal(await tools.getAttribute('data-mode'),'compact');

@@ -91,7 +91,12 @@ export function attachWorkspace({field,source,session,insert,flush,notify}) {
       else localStorage.setItem(key,JSON.stringify(next));
       layout=next;
     } catch {layout=defaults;failed=true;}
-    $('dialog').close();
+    delete $('workspaceSave').dataset.pending;
+    if ($('latexSave')?.dataset.pending) {
+      $('workspaceMode').value=layout.mode;
+      for(const pin of $('workspacePins').querySelectorAll('input')) pin.checked=layout.pins.includes(pin.value);
+      $('latexSnippets').focus();
+    } else $('dialog').close();
     refresh();
     if(failed) notify('Не удалось сохранить настройки. В этом сеансе включён компактный вид без закреплений.','warning');
   }
@@ -115,6 +120,7 @@ export function attachWorkspace({field,source,session,insert,flush,notify}) {
       label.append(box,item.name);
       $('workspacePins').append(label);
     }
+    options.addEventListener('change',()=>{ $('workspaceSave').dataset.pending='true'; });
     $('workspaceSave').onclick=()=>save({mode:$('workspaceMode').value,
       pins:[...$('workspacePins').querySelectorAll('input:checked')].map(box=>box.value)});
     $('workspaceReset').onclick=()=>save(defaults);
