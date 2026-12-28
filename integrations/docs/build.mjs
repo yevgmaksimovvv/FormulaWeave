@@ -12,7 +12,7 @@ export function panel() {
     format: 'iife', platform: 'browser', minify: true, target: 'es2022',
   });
   for (const path of Object.keys(result.metafile.inputs)) {
-    if (path !== 'integrations/docs/client.js' && !/^(src\/(contracts|core|session)|node_modules\/@xmldom\/xmldom)\//.test(path)) {
+    if (path !== 'integrations/docs/client.js' && !/^(src\/(contracts|core|session|clipboard)|node_modules\/@xmldom\/xmldom)\//.test(path)) {
       throw Error('Unexpected panel dependency: ' + path);
     }
   }

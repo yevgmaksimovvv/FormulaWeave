@@ -16,7 +16,7 @@
   :focus-visible { outline: 3px solid #955100; outline-offset: 2px }
   #preview { background: #f3f7fc; border-radius: 8px; overflow-x: auto; font-size: 24px; padding: 8px }
   #preview:empty { display: none }
-  #warning, #transferStatus { color: #823600; overflow-wrap: anywhere }
+  #warning, #transferStatus, #nativeStatus { color: #823600; overflow-wrap: anywhere }
   details { margin-top: 12px }
   summary { cursor: pointer }
 </style>
@@ -38,6 +38,23 @@
   <p id="warning" role="status"></p>
   <strong id="output-label">Результат LaTeX</strong>
   <pre id="result" aria-labelledby="output-label"></pre>
+  <details id="native">
+    <summary>Перенос в Google Документы</summary>
+    <p>Оставьте курсор в строке или выделите одну формулу целиком. Сохраните исходник отдельно. Вставка поверх выделения может заменить оригинал.</p>
+    <button type="button" id="locate">Проверить место</button>
+    <button type="button" id="prepare" disabled>Сверить и подготовить</button>
+    <p id="nativeStatus" role="status"></p>
+    <label for="outgoing">LaTeX для ручного копирования</label>
+    <textarea id="outgoing" rows="3" readonly autocomplete="off" spellcheck="false"></textarea>
+    <p id="pasteHelp" hidden>Нажмите Ctrl+C для выделенной записи. Если скопировать не удалось, не вставляйте прежнее содержимое. После копирования проверьте место в документе и нажмите Ctrl+V. Попробуйте изменить знаменатель отдельно. Если остался текст или потерялась структура, отмените вставку в документе и воспользуйтесь меню «Вставка → Формула».</p>
+    <label for="pasteEquation">Возврат из Google Документов</label>
+    <p>Скопируйте одну целую формулу в документе и вставьте в поле ниже. Для картинки или обычного текста потребуется сохранённый исходник.</p>
+    <textarea id="pasteEquation" rows="2" maxlength="0" autocomplete="off" spellcheck="false"></textarea>
+    <label for="equationReview">Восстановленная запись для сверки</label>
+    <textarea id="equationReview" rows="3" readonly autocomplete="off" spellcheck="false"></textarea>
+    <button type="button" id="acceptEquation" disabled>Заменить черновик формулой</button>
+    <button type="button" id="keepDraft">Оставить черновик</button>
+  </details>
   <details id="transfer">
     <summary>Исходник в документе</summary>
     <p>Выделите и скопируйте всю запись в документ рядом с формулой. Этот текст увидят все читатели. После правки обновите его вручную.</p>
@@ -58,7 +75,7 @@
 <details>
   <summary>Зачем нужны разрешения</summary>
   <p>Доступ к интерфейсу Google Документов нужен для показа панели. Доступ к текущему документу позволяет проверить файл, вкладку и абзац с курсором. Это разрешение шире самой проверки.</p>
-  <p>Панель не читает текст документа. Вставьте нужную запись вручную. Формула обрабатывается в этой панели и не отправляется скрипту.</p>
+  <p>Для сверки скрипт проверяет позицию курсора или структуру одной выделенной формулы. В панель возвращается отпечаток. Черновик не отправляется скрипту. Для возврата формулы панель читает специальные данные только при вставке в поле возврата.</p>
 </details>
 </main>
 <?!= client ?>
