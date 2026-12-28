@@ -242,6 +242,42 @@ async function check(browser, width, height, fromCaret = false) {
     assert.equal(await apply.innerText(), 'Подтвердить замену');
     assert.equal(await page.evaluate(() => window.chrome.webview.requests.length), index);
     assert.deepEqual(errors, []);
+    const selected = c => ({kind:'equation', omml:omml(c), equationId:c.repeat(32)});
+    const notify = action => page.evaluate(action => window.chrome.webview.dispatchEvent(
+      new MessageEvent('message',{data:{action}})), action);
+    const next = page.locator('#word-next');
+    const previous = page.locator('#word-previous');
+    await refresh(selected('a'));
+    assert.ok(await next.isHidden());
+    await notify('navigation.available');
+    await notify('editor.quick');
+    await reply('selection',selected('a'));
+    await page.setViewportSize({width:320,height});
+    await next.waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),320);
+    for (const [command,button,letter] of [['previous',previous,'a'],['next',next,'b'],
+      ['next',next,'c'],['next',next,'c'],['previous',previous,'b']]) {
+      const boundary = (command === 'previous' && letter === 'a') ||
+        (command === 'next' && await source.inputValue() === 'c');
+      await button.focus();
+      await page.keyboard.press('Enter');
+      const sent = await reply(command,{...selected(letter),...(boundary ? {boundary:true} : {})});
+      assert.ok(sent.token && !sent.omml);
+      assert.equal(await source.inputValue(),letter);
+    }
+    await source.fill('q');
+    await source.press('Escape');
+    const returned = await reply('return',selected('b'));
+    assert.ok(returned.token && !returned.omml);
+    assert.equal(await source.inputValue(),'q');
+    await page.keyboard.press('Alt+1');
+    assert.equal(await page.evaluate(() => document.activeElement.id),'editor');
+    await page.keyboard.press('Escape');
+    const fromField = await reply('return',selected('b'));
+    assert.notEqual(fromField.token,returned.token);
+    assert.equal(await source.inputValue(),'q');
+    assert.deepEqual(errors,[]);
+    console.log('Word panel 320: keyboard, Enter, both boundaries, Escape and dirty draft OK.');
     console.log('Word editor ' + width + 'x' + height + ': import, export, confirmation, stale responses, undo and axe OK.');
   } finally {
     await context.close();

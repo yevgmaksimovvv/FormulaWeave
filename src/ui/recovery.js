@@ -1,8 +1,10 @@
 import { button, element } from '../library/components.js';
 import { Conflict, InvalidRecord } from '../storage/database.js';
-import { records, enabled, enable, probe, writer, read, erase, resumeDeletes, directoryEvent } from './draft-store.js';
+import { draftStore, enabled, enable, directoryEvent } from './draft-store.js';
 
-export function installRecovery(editor, word) {
+export function installRecovery(editor, word, pageId) {
+  const store = draftStore(word ? (pageId ?? '') : null);
+  let listing = 0;
   const box = element('details', 'fw-recovery');
   const summary = element('summary'), status = element('span');
   const list = element('div'), toggle = element('input');
@@ -76,7 +78,7 @@ export function installRecovery(editor, word) {
     say('Черновик изменился. Проверьте обновлённый список.');
     summary.focus();
   }
-  async function restore(k, open, same) {
+  async function restore(k, open, same, read) {
     if (busy) return;
     try { if (!same()) return outdated(); }
     catch (error) { fail(error); return; }
@@ -91,7 +93,7 @@ export function installRecovery(editor, word) {
     }
     busy = true;
     try {
-      const result = await read(k);
+      const result = await read();
       if (!same()) return outdated();
       if (!valid() || !result.current() || editor.getPanel() !== 'editor' || inFlight()) {
         say('Ввод изменился. Выберите черновик заново.');
@@ -103,10 +105,18 @@ export function installRecovery(editor, word) {
     } catch (error) { fail(error); }
     finally { busy = false; }
   }
-  function refresh() {
+  async function refresh() {
+    const version = ++listing;
     consent = null;
     list.replaceChildren();
-    for (const { k, label, damaged, same } of records()) {
+    let entries;
+    try { entries = await store.records(); }
+    catch (error) {
+      if (version === listing && box.open) fail(error);
+      return;
+    }
+    if (version !== listing || !box.open) return;
+    for (const { k, label, damaged, same, read, erase } of entries) {
       const row = element('div', 'fw-draft-row');
       const open = button('Восстановить', 'fw-draft-open');
       const del = button('Удалить', 'fw-draft-delete');
@@ -116,13 +126,13 @@ export function installRecovery(editor, word) {
       row.setAttribute('aria-label', label);
       row.append(title, open, del);
       list.append(row);
-      open.onclick = () => restore(k, open, same);
+      open.onclick = () => restore(k, open, same, read);
       del.onclick = async () => {
         if (busy) return;
         busy = true;
         try {
           if (!same()) return outdated();
-          const deletion = erase(k, same);
+          const deletion = erase();
           if (current?.k === k) detach();
           await deletion;
           refresh();
@@ -155,16 +165,16 @@ export function installRecovery(editor, word) {
       const value = snapshot(draft);
       const id = ++epoch;
       if (value.source === '') {
-        const key = current?.started && current.k;
-        if (!key) return;
+        if (!current?.started) return;
+        const previous = current;
         detach();
         const token = epoch;
-        erase(key).then(() => {
+        previous.erase().then(() => {
           if (token === epoch) { say('Очищено'); if (box.open) refresh(); }
         }).catch(error => { if (token === epoch) fail(error); });
         return;
       }
-      current ??= writer(context?.startsWith('docx-') ? 'docx' : word ? 'word' : 'web');
+      current ??= store.writer(context?.startsWith('docx-') ? 'docx' : word ? 'word' : 'web');
       say('Сохраняем…',true);
       current.save(value).then(saved => {
         if (id === epoch && saved) {
@@ -188,14 +198,13 @@ export function installRecovery(editor, word) {
     probing = true;
     box.dataset.ready = 'pending';
     say('Проверяем хранилище. Ввод пока не сохранён.');
-    probe().then(() => {
+    store.probe().then(count => {
       if (version !== generation || !toggle.checked) return;
       probing = false;
       writing = true;
       box.dataset.ready = 'yes';
       const last = queued;
       queued = null;
-      const count = records().length;
       say(count ? 'Доступно ' + count : 'На этом устройстве');
       if (last && last.revision === editor.getDraft().revision) changed(last);
     }).catch(error => {
@@ -216,7 +225,7 @@ export function installRecovery(editor, word) {
   };
   box.ontoggle = () => {
     if (box.open) { try { refresh(); } catch (error) { fail(error); } }
-    else { list.replaceChildren(); consent = null; manual.hidden = true; manual.value = ''; }
+    else { listing++; list.replaceChildren(); consent = null; manual.hidden = true; manual.value = ''; }
   };
   window.addEventListener('beforeunload', event => {
     if (probing && queued?.source) {
@@ -226,6 +235,7 @@ export function installRecovery(editor, word) {
   });
   window.addEventListener('storage', event => {
     if (!directoryEvent(event)) return;
+    if (word && event.newValue === '1' && event.key !== 'fw.draft1.off') return;
     try {
       if (!enabled()) {
         generation++;
@@ -247,7 +257,7 @@ export function installRecovery(editor, word) {
     toggle.checked = enabled();
     if (toggle.checked) checkStorage();
     else say('Выключено');
-    resumeDeletes().catch(() => say('Очистка данных ещё не подтверждена.'));
+    store.resumeDeletes().catch(() => say('Очистка данных ещё не подтверждена.'));
   } catch (error) { block(error); }
-  return { snapshot, recoverCopy, blocked:() => busy || inFlight() };
+  return { snapshot, recoverCopy, ready:store.ready, blocked:() => busy || inFlight() };
 }

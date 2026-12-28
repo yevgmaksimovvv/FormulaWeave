@@ -88,8 +88,114 @@ namespace FormulaWeave.Tests
             }
         }
 
+        // Compare dispatcher scheduling and a synthetic handshake separately.
+        // No real process, document, WebView2 or operating system clipboard.
+        private static void CompareStartup()
+        {
+            var samples = new List<object>();
+            for (int pair = -1; pair < 20; pair++)
+                foreach (bool withDocument in new[] { false, true })
+                    foreach (bool prepare in new[] { pair % 2 == 0, pair % 2 != 0 })
+                    {
+                        var app = new FakeWord();
+                        if (!withDocument)
+                        {
+                            app.ActiveWindow = null;
+                            app.ActiveDocument = null;
+                            app.Documents.Count = 0;
+                        }
+                        var host = new ServiceCase(app);
+                        var queue = new Queue<Action>();
+                        var clock = Stopwatch.StartNew();
+                        var startup = new DocsStartup(queue.Enqueue, host.Service.Start);
+                        if (prepare) startup.Queue();
+                        var posted = clock.ElapsedTicks;
+                        while (queue.Count != 0) queue.Dequeue()();
+                        if (prepare)
+                        {
+                            host.Loaded();
+                            host.Receive(host.Ready());
+                        }
+                        var elapsed = clock.ElapsedTicks;
+                        Check(!startup.Requested && host.Service.Ready == prepare && host.Untouched &&
+                            host.Starts == (prepare ? 1 : 0), "model startup ownership");
+                        if (pair >= 0) samples.Add(new { pair, withDocument, prepare, posted, elapsed });
+                        startup.Disable();
+                        host.Service.Dispose();
+                    }
+            Console.WriteLine("Synthetic startup frequency " + Stopwatch.Frequency);
+            foreach (var sample in samples) Console.WriteLine("Synthetic startup " + Json.Serialize(sample));
+        }
+
+        private static void StartupChecks()
+        {
+            var queue = new Queue<Action>();
+            var cold = new ServiceCase(new FakeWord());
+            cold.App.ActiveDocument.OnReadXml = delegate { throw new Exception("document read during startup"); };
+            var startup = new DocsStartup(queue.Enqueue, cold.Service.Start);
+            Check(startup.Enabled && !startup.Requested && cold.Untouched, "preparation only");
+            startup.Queue();
+            startup.Queue();
+            Check(cold.Starts == 0 && queue.Count == 1 && cold.Untouched, "defer outside connection");
+            startup.Disable();
+            queue.Dequeue()();
+            startup.Queue();
+            Check(cold.Starts == 0 && queue.Count == 0 && !startup.Enabled && cold.Untouched,
+                "cancel old connection without touching clipboard");
+            startup.Enable();
+            Check(startup.Requested && startup.Enabled && queue.Count == 1, "explicit preparation");
+            queue.Dequeue()();
+            Check(cold.Starts == 1 && !cold.Service.Begin(true) && !cold.Service.Begin(false) &&
+                cold.Untouched && cold.Posts == 0, "native commands until ready");
+            cold.Loaded();
+            cold.Receive(cold.Ready());
+            Check(cold.Service.Ready && cold.Posts == 1 && cold.Untouched, "no queued paste or copy");
+            startup.Disable();
+            cold.Service.Dispose();
+
+            int calls = 0;
+            var abandoned = new DocsStartup(queue.Enqueue, () => calls++);
+            abandoned.Queue();
+            abandoned.Disable();
+            abandoned.Enable();
+            queue.Dequeue()();
+            Check(calls == 0, "queued callback from previous generation");
+            queue.Dequeue()();
+            Check(calls == 1, "new generation starts once");
+
+            var prior = new DocsStartup(queue.Enqueue, delegate { throw new Exception("old callback"); });
+            prior.Queue();
+            prior.Disable();
+            var emptyWord = new FakeWord { ActiveDocument = null, ActiveWindow = null };
+            emptyWord.Documents.Count = 0;
+            var idle = new ServiceCase(emptyWord);
+            var active = new DocsStartup(queue.Enqueue, idle.Service.Start);
+            active.Queue();
+            while (queue.Count != 0) queue.Dequeue()();
+            Check(idle.Starts == 1 && !active.Requested && idle.Untouched, "restart while disabled");
+            idle.Loaded();
+            idle.Receive(idle.Ready());
+            Check(idle.Service.Ready && !active.Requested && idle.Untouched, "ready without command interception");
+            active.Enable();
+            active.Enable();
+            while (queue.Count != 0) queue.Dequeue()();
+            Check(active.Requested && idle.Starts == 1 && idle.Untouched, "no duplicate converter on enabling");
+            active.Disable();
+            idle.Service.Dispose();
+
+            var unavailable = new ServiceCase(new FakeWord()) { ThrowOnStart = true };
+            var failed = new DocsStartup(queue.Enqueue, unavailable.Service.Start);
+            failed.Queue();
+            queue.Dequeue()();
+            Check(!unavailable.Service.Enabled && !unavailable.Service.Ready &&
+                !unavailable.Service.Begin(false) && !unavailable.Service.Begin(true) && unavailable.Untouched,
+                "no access on converter failure");
+        }
+
         private static void ServiceTests()
         {
+            StartupChecks();
+            CompareStartup();
             Check(DocsCopy.Prepare(null) == null && DocsCopy.Prepare("bad") == null &&
                 DocsCopy.Prepare(Latex).UnicodeText.SequenceEqual(System.Text.Encoding.Unicode.GetBytes(Latex + "\0")),
                 "prepare a complete CF_UNICODETEXT value without clipboard");
@@ -231,6 +337,81 @@ namespace FormulaWeave.Tests
 
         private static void CheckInitialCopyGuard()
         {
+            var early = new EarlyCopy();
+            var cold = new ServiceCase(Selected());
+            early.Observe(() => new WordSession(cold.App).WholeSelection(), () => cold.Clipboard.Sequence);
+            cold.Connect();
+            Check(early.Blocks(() => cold.Clipboard.Sequence) && cold.Clipboard.Reads == 0 &&
+                cold.App.ActiveDocument.Writes == 0, "native copy failure before converter startup");
+            cold.Clipboard.Sequence++;
+            Check(!early.Blocks(() => cold.Clipboard.Sequence), "new native data after startup");
+            early.Observe(() => false, () => { throw new Exception(); });
+            Check(!early.Blocks(() => 1), "ordinary copy during startup");
+            early.Observe(() => { throw new Exception(); }, () => 0);
+            Check(early.Blocks(() => 15) && early.Blocks(() => 15) && !early.Blocks(() => 16),
+                "unknown initial selection and busy clipboard");
+            foreach (bool initiallyReady in new[] { false, true })
+            {
+                var guarded = new EarlyCopy();
+                var owner = new ServiceCase(Selected());
+                Func<uint> version = () => owner.Clipboard.Sequence;
+                if (initiallyReady)
+                {
+                    owner.Connect();
+                    Check(!owner.Service.Begin(false, true, () => true), "native copy before event registration");
+                    Check(guarded.RejectPaste(owner.Service, version), "reject before fallible subscription");
+                    guarded.End(false, owner.Service);
+                    owner.Service.Dispose();
+                }
+                else
+                {
+                    guarded.Observe(() => true, version);
+                    owner.Service.Start();
+                    owner.Fail();
+                    Check(!owner.Service.Enabled, "synthetic failed startup");
+                    guarded.End(false, owner.Service);
+                }
+                Check(guarded.Pending && guarded.RejectPaste(null, version) && owner.Unchanged &&
+                    owner.Clipboard.Reads == 0, "technical failure does not release a previous copy");
+                owner.Clipboard.Sequence++;
+                Check(!guarded.RejectPaste(null, version) && !guarded.Pending, "fresh clipboard after outage");
+                guarded.Observe(() => true, version);
+                guarded.End(true, null);
+                Check(!guarded.RejectPaste(null, version), "explicit off releases guard");
+            }
+            {
+                var guarded = new EarlyCopy();
+                var owner = new ServiceCase(Selected());
+                owner.Connect();
+                owner.Clipboard.Sequence = 0;
+                Check(!owner.Service.Begin(false, true, () => true), "native copy with unknown sequence");
+                owner.Clipboard.Sequence = 15;
+                Check(guarded.RejectPaste(owner.Service, () => 15) && guarded.RejectPaste(owner.Service, () => 15),
+                    "the first known version after zero is a baseline");
+                owner.Clipboard.Sequence = 16;
+                Check(!guarded.RejectPaste(owner.Service, () => 16), "new version releases live guard after zero");
+            }
+            var uncertain = new ExchangeCase(true);
+            var active = uncertain.App.ActiveWindow;
+            uncertain.App.ActiveWindow = null;
+            Check(!uncertain.Exchange.Begin(false, true, () => true), "native copy when selection probe fails");
+            uncertain.App.ActiveWindow = active;
+            Check(uncertain.Exchange.Begin(true, true, () => true) && uncertain.Clipboard.Reads == 0 &&
+                uncertain.App.ActiveDocument.Writes == 0, "invalid probe guards previous version");
+            using (var focus = new WordFocus())
+            {
+                var switched = new ServiceCase(new FakeWord());
+                switched.Connect();
+                bool front = true;
+                Check(switched.Service.Begin(true, true, focus.Capture(() => front)), "paste before round trip");
+                string response = switched.Reply(true);
+                front = false;
+                focus.Deactivate(null, null);
+                front = true;
+                switched.Receive(response);
+                Check(switched.Unchanged && switched.App.ActiveDocument.Writes == 0,
+                    "deactivation remains effective after return");
+            }
             foreach (bool failed in new[] { false, true })
             foreach (uint initial in new uint[] { 130, 0 })
             {

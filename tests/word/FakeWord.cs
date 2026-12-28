@@ -26,6 +26,9 @@ namespace FormulaWeave.Tests
     public sealed class FakeWindow
     {
         public FakeSelection Selection;
+        public FakeWindow ActivePane { get { return this; } }
+        public int Returns;
+        public void Activate() { Returns++; }
         public readonly FakeDocument Document;
         public FakeWindow(FakeDocument document)
         {
@@ -88,6 +91,9 @@ namespace FormulaWeave.Tests
     public sealed class FakeDocument
     {
         public FakeWindow Window;
+        public string Name = "same.docx";
+        public string FullName = @"C:\A\same.docx";
+        public int[] Examples;
         public string Text = "Head | Tail\r", Package, Failure;
         private readonly Stack<Action> history = new Stack<Action>(), future = new Stack<Action>();
         public int HistoryDepth { get { return history.Count; } }
@@ -152,20 +158,39 @@ namespace FormulaWeave.Tests
     {
         private readonly FakeDocument doc;
         public int Count;
+        private int[] hits;
+        private int? position;
         public FakeMaths(FakeDocument doc, int start, int end)
         {
             this.doc = doc;
+            if (doc.Examples != null)
+            {
+                var found = new List<int>();
+                foreach (int i in doc.Examples)
+                    if (start <= i + 3 && end >= i) found.Add(i);
+                hits = found.ToArray();
+                Count = hits.Length;
+                return;
+            }
             Count = doc.Package != null && start <= doc.EquationEnd && end >= doc.EquationStart ? 1 : 0;
         }
         public FakeMaths this[int index]
         {
             get
             {
+                if (hits != null)
+                {
+                    if (index < 1 || index > hits.Length) throw new InvalidOperationException();
+                    var item = new FakeMaths(doc, hits[index - 1], hits[index - 1] + 3);
+                    item.position = hits[index - 1];
+                    return item;
+                }
                 if (index != 1 || Count != 1) throw new InvalidOperationException();
                 return this;
             }
         }
-        public FakeRange Range { get { return doc.Range(doc.EquationStart, doc.EquationEnd); } }
+        public FakeRange Range { get { return position.HasValue ? doc.Range(position.Value, position.Value + 3)
+                : doc.Range(doc.EquationStart, doc.EquationEnd); } }
         public FakeFunctions Functions
         {
             get
@@ -240,6 +265,7 @@ namespace FormulaWeave.Tests
     {
         private readonly FakeDocument doc;
         public int Start, End;
+        public int StoryType = 1;
         public FakeRange(FakeDocument doc, int start, int end)
         {
             this.doc = doc;

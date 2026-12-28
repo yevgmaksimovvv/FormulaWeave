@@ -2,6 +2,59 @@ using System;
 
 namespace FormulaWeave.Word
 {
+    // Один экземпляр на подключение. Все переходы выполняются на STA.
+    internal sealed class DocsStartup
+    {
+        private readonly Action<Action> post;
+        private readonly Action prepare;
+        private bool scheduled;
+        private int generation;
+
+        internal bool Enabled { get; private set; }
+        internal bool Requested { get; private set; }
+
+        internal DocsStartup(Action<Action> post, Action prepare)
+        {
+            this.post = post;
+            this.prepare = prepare;
+            Enabled = true;
+        }
+
+        internal void Queue()
+        {
+            if (!Enabled || scheduled) return;
+            scheduled = true;
+            int ticket = ++generation;
+            try
+            {
+                post(delegate
+                {
+                    if (Enabled && ticket == generation) prepare();
+                });
+            }
+            catch
+            {
+                if (ticket == generation) Disable();
+                throw;
+            }
+        }
+
+        internal void Disable()
+        {
+            generation++;
+            scheduled = false;
+            Requested = false;
+            Enabled = false;
+        }
+
+        internal void Enable(bool docsCopy = true)
+        {
+            Enabled = true;
+            Requested = docsCopy;
+            Queue();
+        }
+    }
+
     internal interface IDocsConverter : IDisposable
     {
         void Start(Action loaded, Action<string> received, Action failed);
@@ -28,6 +81,9 @@ namespace FormulaWeave.Word
 
         internal bool Ready { get { return session.Ready; } }
         internal bool Waiting { get { return session.Waiting; } }
+        internal bool RejectPrevious() { return session.RejectPrevious(); }
+        internal uint? ProtectedSequence { get { return session.ProtectedSequence; } }
+        internal bool Focused { get { return session.Focused; } }
         internal string Status { get { return session.Status; } }
         internal string Advice { get { return session.Advice; } }
         internal int Generation { get { return session.Generation; } }
@@ -89,15 +145,22 @@ namespace FormulaWeave.Word
             changed(this);
         }
 
+        internal void CancelCommand()
+        {
+            if (disposed || !session.Ready) return;
+            session.CancelCommand();
+            Disarm();
+        }
+
         // true означает, что Word должен отменить штатную команду. Никогда
         // не сохраняем команду на время подключения и не воспроизводим её.
-        internal bool Begin(bool paste)
+        internal bool Begin(bool paste, bool automatic = false, Func<bool> focused = null)
         {
             if (disposed || !active()) return false;
             bool available = Live() && session.Ready;
             if (!available && !session.GuardingCopy) return false;
             int previous = session.Generation;
-            bool handled = session.Begin(paste);
+            bool handled = session.Begin(paste, automatic, focused);
             if (disposed || !active()) return handled;
             if (!session.Ready) CloseChannel();
             else if (session.Generation != previous)

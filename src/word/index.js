@@ -26,6 +26,64 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
   let busy = false;
   let closed = false;
   let visit = 0;
+  let generation = 0;
+  let queued = false;
+  let writing = false;
+  let uncertain = false;
+  let moved = false;
+  // Only a successful import or checked write establishes a clean baseline.
+  // Never identify a range by its visible formula or window label.
+  let baseline = null;
+  let pendingMove = null;
+  let navigation = false;
+
+  function remember(result, context) {
+    baseline = { revision: editor.getDraft().revision, context,
+      equationId: result.equationId, omml: result.omml };
+  }
+
+  function changed({ data }) {
+    if (closed || data?.id != null) return;
+    if (data?.action === 'navigation.available' && Object.keys(data).length === 1) {
+      navigation = true;
+      render();
+      return;
+    }
+    if (navigation && data?.action === 'editor.quick' && Object.keys(data).length === 1) {
+      if (!writing && !uncertain && !moved && !apply.ownerDocument?.querySelector('dialog[open]')) {
+        if (editor.getPanel && editor.getPanel() !== 'editor') editor.openPanel('editor');
+        if (editor.getPanel && editor.getPanel() !== 'editor') return;
+        editor.focus();
+        if (!busy) changed({data:{action:'selection.changed'}});
+      }
+      return;
+    }
+    const automatic = data?.action === 'selection.changed' && Object.keys(data).length === 1;
+    const addressChanged = data?.action === 'address.changed' && Object.keys(data).length === 1;
+    if (!automatic && !addressChanged && data?.action !== 'tools.invalidated') return;
+    if (addressChanged) {
+      baseline = null;
+      moved = true;
+    }
+    generation++;
+    target = approval = null;
+    queued = automatic && !uncertain && !moved;
+    render();
+    if (!editor.getPanel || editor.getPanel() === 'editor') {
+      if (uncertain) editor.notify('Сначала проверьте результат записи в Word и нажмите «Получить из Word».', 'warning');
+      else if (moved) editor.notify('Адрес документа изменился. Черновик оставлен. Нажмите «Получить из Word» для нового адреса.', 'warning');
+      else editor.notify('');
+    }
+    // A pending write must complete its readback, never be resubmitted.
+    if (automatic && !writing) client.invalidate();
+    drain();
+  }
+
+  function drain() {
+    if (closed || busy || !queued || uncertain || (editor.getPanel && editor.getPanel() !== 'editor')) return;
+    queued = false;
+    void refresh(true, true);
+  }
   const localNotice = { untilPanelChange: true };
 
   const read = editor.addAction({
@@ -37,6 +95,12 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     id: 'word-insert', label: command, title: command, primary: true, onClick: insert,
   });
 
+  const before = editor.addAction({id:'word-previous',label:'← Назад',
+    title:'Предыдущее уравнение',onClick:() => move('previous')});
+  const after = editor.addAction({id:'word-next',label:'Далее →',
+    title:'Следующее уравнение',onClick:() => move('next')});
+  const leaveWord = editor.addAction({id:'word-return',label:'К тексту',
+    title:'Вернуться к выделению в Word (Esc)',onClick:() => move('return')});
   const destination = apply.ownerDocument?.createElement('small');
   if (destination) {
     destination.id = 'word-target';
@@ -51,6 +115,15 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
   function render(draft = editor.getDraft()) {
     if (closed) return;
     if (approval && approval.draft !== draft.revision) approval = null;
+    if (pendingMove && (draft.revision !== pendingMove.revision ||
+        target?.revision !== pendingMove.target || pendingMove.visit !== visit)) pendingMove = null;
+    const available = navigation && !!target?.equationId;
+    for (const button of [before, after, leaveWord]) {
+      button.disabled = busy || !available;
+      button.hidden = !navigation || !available && !busy;
+    }
+    before.textContent = pendingMove?.action === 'previous' ? 'Подтвердить переход' : '← Назад';
+    after.textContent = pendingMove?.action === 'next' ? 'Подтвердить переход' : 'Далее →';
     read.disabled = busy;
     apply.disabled = !canWrite(draft);
     apply.textContent = approval ? (target.kind === 'caret' ? 'Подтвердить вставку' : 'Подтвердить замену') :
@@ -73,16 +146,19 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     visit++;
     // A linked equation survives reading another panel, a pending second
     // click on a destructive command does not.
-    if (approval) {
-      approval = null;
+    if (approval || pendingMove) {
+      pendingMove = approval = null;
       render();
     }
+    drain();
   });
 
-  function load(source, format, context) {
+  function load(source, format, context, automatic = false) {
     editor.setDraft(source, format, { context });
-    editor.openPanel('editor');
-    editor.focus();
+    if (!automatic) {
+      editor.openPanel('editor');
+      editor.focus();
+    }
   }
 
   // The host checks its own target revision independently. The editor
@@ -94,18 +170,42 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     return { draft, isCurrent: check ?? (() => editor.getDraft().revision === draft.revision) };
   }
 
-  async function refresh(initial) {
+  function move(action) {
+    if (closed || !navigation || busy || !target?.equationId || (editor.getPanel && editor.getPanel() !== 'editor')) return;
+    const {draft, isCurrent} = capture();
+    if (!isCurrent()) return;
+    const dirty = !baseline || draft.revision !== baseline.revision || draft.context !== baseline.context;
+    if (action !== 'return' && dirty && !(pendingMove?.action === action && pendingMove.revision === draft.revision &&
+        pendingMove.target === target.revision && pendingMove.visit === visit)) {
+      approval = null;
+      pendingMove = {action,revision:draft.revision,target:target.revision,visit};
+      render();
+      editor.notify('Есть неприменённая правка. Переход заменит ввод. Сохраните версию или подтвердите переход.', 'warning');
+      return;
+    }
+    pendingMove = null;
+    return refresh(false, false, action);
+  }
+
+  async function refresh(initial, following = false, direction = null) {
     if (closed || busy) return;
     const { draft: before, isCurrent } = capture();
     if (!isCurrent()) return;
+    const origin = target;
     const requested = visit;
+    const epoch = generation;
+    if (!initial) queued = false;
     busy = true;
     target = approval = null;
     render(before);
     try {
-      const result = await client.selection({ explicit: !initial });
-      if (closed || requested !== visit || result.revision !== client.state.revision ||
-          (editor.getPanel && editor.getPanel() !== 'editor')) return;
+      const result = direction ? await client.navigate(direction, origin.revision) :
+        await client.selection({ explicit: !initial });
+      if (closed || epoch !== generation || result.revision !== client.state.revision) return;
+      if (requested !== visit || (editor.getPanel && editor.getPanel() !== 'editor')) {
+        if (following) queued = true;
+        return;
+      }
       if (result.kind === 'unsupported') {
         editor.notify(result.reason, 'warning');
         return;
@@ -115,16 +215,42 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
         return;
       }
 
+      if (direction === 'return' || result.boundary) {
+        if (result.equationId !== origin.equationId || result.omml !== origin.omml)
+          throw Error('Выделение изменилось. Нажмите «Получить из Word».');
+        target = {...origin, revision:result.revision};
+        editor.notify(result.boundary ? (direction === 'previous' ? 'Это первое уравнение.' :
+          'Это последнее уравнение.') : 'Ввод в редакторе сохранён. Выделение осталось в Word.', 'info', localNotice);
+        return;
+      }
+      if (!initial) uncertain = moved = false;
       const context = 'word.' + result.revision;
-      const link = { kind: result.kind, revision: result.revision, bindingMark: result.bindingMark, context, warnings: [] };
+      const link = { kind: result.kind, equationId:result.equationId, omml:result.omml, following, revision: result.revision, bindingMark: result.bindingMark, context, warnings: [] };
+      const clean = baseline ? before.revision === baseline.revision && before.context === baseline.context :
+        before.revision === 0 && !before.source && !before.tree && !before.context;
+      if (initial && result.kind === 'equation' && result.equationId &&
+          result.equationId === baseline?.equationId && result.omml === baseline.omml &&
+          before.context === baseline.context) {
+        target = { ...link, context: baseline.context, warnings: result.warnings };
+        editor.notify(clean ? 'Открыто уравнение Word.' : 'Можно продолжить правку выбранного уравнения.',
+          'info', localNotice);
+        return;
+      }
+      if (initial && !clean && (following || result.kind === 'equation')) {
+        editor.notify('Черновик сохранён. Вернитесь к исходному уравнению или нажмите «Получить из Word» для нового выделения.', 'warning');
+        return;
+      }
+      if (following && result.kind !== 'equation' && baseline && (before.source || before.tree)) {
+        // Start a new insertion. An undo to an earlier Word snapshot must
+        // not turn a previous equation into an insertion without review.
+        load('', 'auto', null, true);
+        remember(result, null);
+      }
       if (result.kind === 'equation') {
-        if (initial && (before.revision !== 0 || before.source || before.tree || before.context)) {
-          editor.notify('Черновик сохранён. Чтобы открыть выбранное уравнение, нажмите «Получить из Word».');
-          return;
-        }
         try {
           link.warnings = result.warnings;
-          load(result.omml, 'omml', context);
+          load(result.omml, 'omml', context, initial);
+          remember(result, context);
         } catch {
           editor.notify('Не удалось полностью прочитать уравнение. Замена отключена. Проверьте исходник в Word.', 'error');
           return;
@@ -137,7 +263,10 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       } else if (result.kind === 'text') {
         let message = 'В Word выделен текст. Для его замены потребуется подтверждение.';
         if (!initial) {
-          try { load(result.text, 'auto', context); }
+          try {
+            load(result.text, 'auto', context);
+            remember(result, context);
+          }
           catch {
             // A rejected import must not offer a one-click path to the unrelated
             // formula that happened to be open before the user requested it.
@@ -151,10 +280,11 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       }
       target = link;
     } catch (error) {
-      if (!closed && requested === visit && (!editor.getPanel || editor.getPanel() === 'editor')) editor.notify(error.message, 'error');
+      if (!closed && epoch === generation && requested === visit && (!editor.getPanel || editor.getPanel() === 'editor')) editor.notify(error.message, 'error');
     } finally {
       busy = false;
       if (!closed) render();
+      drain();
     }
   }
 
@@ -172,7 +302,10 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       return;
     }
 
+    pendingMove = null;
     const warnings = new Set([...target.warnings, ...draft.warnings, ...output.warnings]);
+    if (target.kind === 'caret' && target.following && draft.context && draft.context !== target.context)
+      warnings.add('Черновик из другой цели. Подтвердите вставку копии у курсора.');
     if (target.kind === 'text') warnings.add('Выделенный текст в Word будет заменён уравнением.');
     if (target.kind === 'equation' && (!draft.context || draft.context !== target.context)) {
       warnings.add('Черновик открыт отдельно. Будет заменено ранее выбранное уравнение Word.');
@@ -186,6 +319,8 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     }
 
     const current = target;
+    const epoch = generation;
+    writing = true;
     const confirmWarnings = !!approval;
     busy = true;
     target = approval = null;
@@ -220,17 +355,26 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
         editor.notify('Запись принята Word. Чтобы продолжить правку, получите уравнение из Word.', 'warning');
         return;
       }
-      target = { kind: result.kind, revision: result.revision, bindingMark: result.bindingMark, context, warnings: imported };
+      target = { kind: result.kind, equationId:result.equationId, omml:result.omml, revision: result.revision, bindingMark: result.bindingMark, context, warnings: imported };
+      remember(result, context);
+      if (generation !== epoch) {
+        target = null;
+        return;
+      }
       const message = current.kind === 'caret' ? 'Уравнение вставлено в Word.' : 'Замена в Word выполнена.';
       const notices = result.normalizedAsterisk ?
         ['Word сохранил математический знак ∗ как *. Исходник в редакторе сохранён.', ...imported] : imported;
       editor.notify([message, ...notices].join(' '), notices.length ? 'warning' : 'success',
         notices.length ? undefined : localNotice);
     } catch (error) {
+      uncertain = true;
+      queued = false;
       if (!closed) editor.notify(error.message, 'error');
     } finally {
+      writing = false;
       busy = false;
       if (!closed) render();
+      drain();
     }
   }
 
@@ -238,13 +382,22 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     if (closed) return;
     closed = true;
     target = approval = null;
+    webview.removeEventListener('message', changed);
     unsubscribe();
     leave?.();
     client.dispose();
+    before.remove();
+    after.remove();
+    leaveWord.remove();
     read.remove();
     destination?.remove();
     apply.remove();
   }
 
-  return Object.freeze({ ready: refresh(true), refresh: () => refresh(false), invalidate: client.invalidate, dispose });
+  webview.addEventListener('message', changed);
+  return Object.freeze({ ready: refresh(true), refresh: () => refresh(false), invalidate() {
+    if (closed) return;
+    changed({ data: { action: 'tools.invalidated' } });
+    client.invalidate();
+  }, dispose });
 }

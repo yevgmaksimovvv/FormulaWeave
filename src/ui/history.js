@@ -1,8 +1,8 @@
 import { button, element } from '../library/components.js';
 import { Conflict, InvalidRecord } from '../storage/database.js';
-import { currentHistory, fileEntry, limit, readHistory, writeHistory } from './history-store.js';
+import { closedHistory, whileClosed, currentHistory, fileEntry, limit, readHistory, writeHistory } from './history-store.js';
 
-export function installHistory(editor, recovery, choose) {
+export function installHistory(editor, recovery, choose, pageId = null) {
   const box = element('details', 'fw-history');
   const summary = element('summary'), status = element('span');
   const label = element('label'), toggle = element('input', 'fw-history-toggle');
@@ -14,7 +14,15 @@ export function installHistory(editor, recovery, choose) {
   status.setAttribute('role', 'status');
   summary.append('История · ', status);
   const help = element('p', '', 'До ' + limit + ' последних записей в этом профиле. Версии сохраняются по кнопке. Для открытых файлов запоминаются только имя, тип и время. Файл нужно выбрать заново. Черновики сохраняются отдельно.');
-  box.append(summary, label, help, save, clear, list);
+  const archive = button('История закрытых окон', 'fw-history-archive');
+  box.append(summary, label, help, save, clear);
+  if (pageId !== null) {
+    label.lastChild.textContent = ' Вести историю этого окна';
+    help.textContent = 'До ' + limit + ' записей в этом окне. Версии сохраняются по кнопке. Для файлов сохраняются только имя, тип и время. Очистка касается только этого окна. Копии из закрытых окон доступны отдельно.';
+    clear.textContent = 'Очистить историю окна';
+    box.append(archive);
+  }
+  box.append(list);
   document.querySelector('#editorPanel .quick').append(box);
 
   let state, confirmation, suspended = false, channel;
@@ -41,11 +49,15 @@ export function installHistory(editor, recovery, choose) {
     clear.disabled = !!pending || !(state?.items.length || state?.damaged);
     box.dataset.ready = pending ? 'pending' : state ? 'yes' : 'no';
     list.inert = !!pending;
+    archive.disabled = !!pending || !state;
   }
   function run(action) {
     pending++;
     controls();
-    queue = queue.then(action).catch(error => {
+    queue = queue.then(async () => {
+      if (pageId !== null) await recovery.ready;
+      return action();
+    }).catch(error => {
       cancel();
       state = null;
       list.replaceChildren();
@@ -66,6 +78,29 @@ export function installHistory(editor, recovery, choose) {
     say(message || (suspended ? 'Настройка не сохранена. Проверьте её повторно.' :
       next.enabled ? 'Записей — ' + next.items.length : 'Выключена'));
     if (!box.open) return;
+    rows(next);
+  }
+  function rows(next, archived = false) {
+    const active = state;
+    if (archived && next.damaged) {
+      const row = element('div', 'fw-history-row');
+      const del = button('Удалить повреждённую историю', 'fw-history-damaged');
+      row.append(element('span', '', next.pageId === null ? 'Повреждена прежняя общая история.' :
+        'Повреждена история закрытого окна · ' + next.pageId.slice(0, 6)), del);
+      list.append(row);
+      del.onclick = () => {
+        if (pending || state !== active || !list.contains(row) || !box.open) return;
+        if (!confirm(del, 'Подтвердить удаление', () => state === active)) return;
+        run(async () => {
+          const discard = () => writeHistory(next, [], false);
+          if (next.pageId === null) await discard();
+          else await whileClosed(next.pageId, discard);
+          render(active, 'Повреждённая история удалена.');
+          summary.focus();
+        });
+      };
+      return;
+    }
     next.items.forEach((item, index) => {
       const row = element('div', 'fw-history-row');
       row.dataset.kind = item.kind;
@@ -80,15 +115,20 @@ export function installHistory(editor, recovery, choose) {
       row.append(element('span', '', caption), open, del);
       list.append(row);
       open.onclick = () => {
-        if (pending || state !== next || !box.open) return;
-        if (isVersion) return restore(item, open);
+        if (pending || state !== active || !list.contains(row) || !box.open) return;
+        if (isVersion) return restore(item, open, next, archived);
         cancel();
         choose[item.kind]();
       };
       del.onclick = () => {
-        if (pending || state !== next) return;
+        if (pending || state !== active || !list.contains(row)) return;
         run(async () => {
-          await change(next, next.items.filter((_, i) => i !== index), 'Запись удалена.');
+          const items = next.items.filter((_, i) => i !== index);
+          if (archived) {
+            if (next.pageId === null) await writeHistory(next, items);
+            else await whileClosed(next.pageId, () => writeHistory(next, items, false));
+            render(active, 'Запись закрытого окна удалена.');
+          } else await change(next, items, 'Запись удалена.');
           summary.focus();
         });
       };
@@ -99,7 +139,26 @@ export function installHistory(editor, recovery, choose) {
     try { channel?.postMessage('changed'); } catch { /* Revalidate on use. */ }
     render(next, message);
   }
-  function restore(item, open) {
+  archive.onclick = () => {
+    if (pending || !state || !pageId || !box.open) return;
+    const token = generation, active = state;
+    run(async () => {
+      const snapshots = await closedHistory(pageId);
+      // Earlier Word builds used the single history:1 slot in the
+      // private editor origin. Never adopt its opt-in or write authority.
+      const legacy = await readHistory();
+      if (token !== generation || !box.open || state !== active) return;
+      render(active);
+      list.append(element('p', '', snapshots.length ?
+        'Закрытые окна · открывается независимая копия' : 'Нет записей закрытых окон.'));
+      for (const snapshot of snapshots) rows(snapshot, true);
+      if (legacy.items.length || legacy.damaged) {
+        list.append(element('p', '', 'Предыдущая версия надстройки · общая история'));
+        rows(legacy, true);
+      }
+    });
+  };
+  function restore(item, open, before, archived) {
     if (recovery.blocked()) return say('Дождитесь завершения операции.');
     const valid = editor.checkpoint();
     if (!valid()) return say('Завершите ввод символа.');
@@ -107,8 +166,8 @@ export function installHistory(editor, recovery, choose) {
     if ((draft.source || draft.context != null) && !confirm(open, 'Заменить текущий ввод', valid)) {
       return say('Подтвердите замену. Ctrl + Z вернёт прежний ввод.');
     }
-    const before = state, token = generation;
-    run(async () => {
+    const token = generation;
+    async function apply() {
       await currentHistory(before);
       if (token !== generation || !box.open || editor.getPanel() !== 'editor' ||
           document.querySelector('dialog[open]') || recovery.blocked() || !valid()) {
@@ -117,7 +176,8 @@ export function installHistory(editor, recovery, choose) {
       recovery.recoverCopy(item.value);
       say('Открыта независимая копия.');
       box.open = false;
-    });
+    }
+    run(() => archived && before.pageId !== null ? whileClosed(before.pageId, apply) : apply());
   }
   save.onclick = () => {
     if (pending || suspended || !state?.enabled) return;
@@ -157,20 +217,26 @@ export function installHistory(editor, recovery, choose) {
   function refresh() {
     generation++;
     cancel();
-    if (box.open) run(async () => render(await readHistory()));
+    if (box.open) run(async () => render(await readHistory(pageId)));
     else {
       state = null;
       list.replaceChildren();
       controls();
     }
   }
+  if (pageId === '') {
+    controls();
+    say('Изоляция окна недоступна. История отключена.');
+    return {remember() {}};
+  }
   box.ontoggle = refresh;
   editor.onChange(cancel);
   editor.onBind(cancel);
   editor.onPanelChange(() => { generation++; cancel(); });
   try {
-    channel = new BroadcastChannel('fw.history.1');
-    channel.onmessage = refresh;
+    if (pageId === null) channel = new BroadcastChannel('fw.history.1');
+    else if (pageId) channel = new BroadcastChannel('fw.history.word.' + pageId);
+    if (channel) channel.onmessage = refresh;
   } catch { /* Read and compare the stored snapshot even without notifications. */ }
   controls();
   say('Версии и файлы');
@@ -179,7 +245,7 @@ export function installHistory(editor, recovery, choose) {
     const item = fileEntry(kind, path);
     if (!item.name || item.name.length > 255) return;
     run(async () => {
-      const before = await readHistory();
+      const before = await readHistory(pageId);
       if (suspended || !before.enabled) return render(before);
       const others = before.items.filter(old => old.kind !== kind || old.name !== item.name);
       await change(before, [item, ...others], 'Имя файла сохранено.');
