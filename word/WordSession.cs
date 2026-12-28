@@ -316,7 +316,10 @@ namespace FormulaWeave.Word
                 group.Execute(delegate {
                     if (!ReadyToInsert(target, (object)range, structure))
                         throw new UserError(Bridge.Changed);
-                    group.BeforeWrite(current ?? editorActive);
+                    // Reading the final COM undo properties can run a selection
+                    // callback even when the document and window did not change.
+                    group.BeforeWrite(() => (current == null || current()) &&
+                        SelectionCurrent(target) && (current == null || current()));
                     range.InsertXML(package);
                     group.RequireOwned();
                     if (!Active(target)) throw new UserError(WordRecord.Unknown);

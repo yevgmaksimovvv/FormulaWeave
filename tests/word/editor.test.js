@@ -564,3 +564,32 @@ test('Запоздалый ответ не возвращает доступ к 
   assert.ok(apply.disabled);
   assert.equal(editor.notices.at(-1).message, '');
 });
+
+test('Возврат из библиотеки перечитывает цель, чужой адрес не принимается', async t => {
+  const view = new Editor();
+  let active = 'editor', switchTo;
+  view.getPanel = () => active;
+  view.onPanelChange = fn => {
+    switchTo = id => {const prior=active;active=id;fn(id,prior);};
+    return () => {};
+  };
+  const {webview, controller, apply} = open(view);
+  t.after(() => controller.dispose());
+  webview.select('equation', { omml:omml('a'), equationId:'1'.repeat(32) });
+  await controller.ready;
+  switchTo('library');
+  webview.deliver({action:'selection.changed'});
+  assert.equal(webview.sent.length,1);
+  switchTo('editor');
+  assert.equal(webview.sent.length,2);
+  assert.equal(webview.sent[1].windowId,'w1');
+  assert.equal(webview.sent[1].documentId,'d1');
+  webview.select('equation',{omml:omml('b'),equationId:'2'.repeat(32)});
+  await settleSelection();
+  assert.equal(view.getDraft().source,omml('b'));
+  webview.deliver({action:'selection.changed'});
+  webview.select('equation',{omml:omml('z'),equationId:'3'.repeat(32),windowId:'w2',documentId:'d2'});
+  await settleSelection();
+  assert.equal(view.getDraft().source,omml('b'));
+  assert.ok(apply.disabled);
+});

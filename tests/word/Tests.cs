@@ -243,6 +243,17 @@ namespace FormulaWeave.Tests
                     "editor reset during the final CustomRecordName read");
                 app.UndoRecord.OnNameRead = null;
                 selection = send(read(true));
+                int beforeMove = app.ActiveWindow.Selection.Range.Start;
+                nameReads = 0;
+                app.UndoRecord.OnNameRead = delegate {
+                    if (++nameReads == 2) first.Range(beforeMove == 4 ? 3 : 4, beforeMove == 4 ? 3 : 4).Select();
+                };
+                Check(!(bool)send(write(selection))["ok"] && nameReads >= 2 &&
+                    first.Writes == 0 && first.Undos == 0 && app.UndoRecord.Ends == 2,
+                    "move within the same document while reading final CustomRecordName");
+                app.UndoRecord.OnNameRead = null;
+                first.Range(beforeMove, beforeMove).Select();
+                selection = send(read(true));
                 Check((bool)send(write(selection))["ok"] && first.Writes == 1, "active insertion");
                 selection = send(read(true));
                 Check((string)selection["kind"] == "equation", "explicit active read");

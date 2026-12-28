@@ -57,9 +57,9 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
   }
 
   function drain() {
-    if (closed || busy || !queued || uncertain) return;
+    if (closed || busy || !queued || uncertain || (editor.getPanel && editor.getPanel() !== 'editor')) return;
     queued = false;
-    if (!editor.getPanel || editor.getPanel() === 'editor') void refresh(true, true);
+    void refresh(true, true);
   }
   const localNotice = { untilPanelChange: true };
 
@@ -112,6 +112,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
       approval = null;
       render();
     }
+    drain();
   });
 
   function load(source, format, context, automatic = false) {
@@ -142,7 +143,7 @@ export function installWord(editor, { webview = wordWebView(), timeoutMs, onStat
     target = approval = null;
     render(before);
     try {
-      const result = await client.selection({ explicit: !initial || following });
+      const result = await client.selection({ explicit: !initial });
       if (closed || epoch !== generation || requested !== visit || result.revision !== client.state.revision ||
           (editor.getPanel && editor.getPanel() !== 'editor')) return;
       if (result.kind === 'unsupported') {
