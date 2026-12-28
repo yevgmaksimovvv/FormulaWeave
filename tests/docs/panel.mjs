@@ -229,6 +229,28 @@ try {
     if(await el('editor').isHidden()) await open();
     assert.equal(await source.inputValue(),sample);
   }
+  // Two independent visible copies. The simulated viewer has no extension
+  // and a read-only surface. The author keeps their draft when choosing cancel.
+  const ownerDraft=await source.inputValue();
+  const shared=await el('portable').inputValue();
+  const otherEdit=shared.replace('^2','^4');
+  assert.notEqual(shared,otherEdit);
+  await el('incoming').fill(otherEdit);
+  await click('inspect');
+  assert.equal(await el('extracted').inputValue(),ownerDraft.replace('^2','^4'));
+  await click('cancel');
+  assert.equal(await source.inputValue(),ownerDraft);
+  assert.equal(await el('portable').inputValue(),shared);
+  const viewer=await browser.newPage({offline:true,permissions:[],serviceWorkers:'block'});
+  try {
+    await viewer.setContent('<textarea readonly></textarea>');
+    await viewer.locator('textarea').evaluate((node,value)=>node.value=value,otherEdit);
+    assert.equal(await viewer.locator('textarea').inputValue(),otherEdit);
+    assert.equal(await viewer.locator('textarea').isEditable(),false);
+    assert.equal(await viewer.locator('#editor').count(),0);
+  } finally {await viewer.close();}
+  if(await el('editor').isHidden()) await open();
+  console.log('Coauthor source change, decline and read-only viewer without panel OK');
   console.log('Visible source across isolated profiles OK: padded matrix, sum, refused edits and manual changes');
   assert.equal(await text.inputValue(), 'Абзац для проверки');
   const calls = await frame.evaluate(()=>window.calls);
@@ -280,12 +302,17 @@ try {
 
   await frame.evaluate(()=>window.kind='equation');
   await locate();
+  const beforeConflict=await el('portable').inputValue();
+  const versionA=await source.inputValue();
   await frame.evaluate(()=>window.locationKey='B'.repeat(43));
   await prepare();
   assert.equal(await el('outgoing').inputValue(),'');
   assert.match(await el('nativeStatus').innerText(),/заново/);
   assert.ok(await el('pasteHelp').isHidden());
   assert.deepEqual(buffer,original);
+  assert.equal(await source.inputValue(),versionA);
+  assert.equal(await el('portable').inputValue(),beforeConflict);
+  assert.ok(beforeConflict.includes(versionA));
   await locate();
   await prepare();
   await gesture();

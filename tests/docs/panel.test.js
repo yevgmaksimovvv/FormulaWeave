@@ -22,7 +22,7 @@ function open(initial = {}) {
     getParent: () => paragraph,
     asEquation() {
       const args = state.regroup ? [leaf('xy'), separator, leaf('z')] :
-        [leaf('x'), separator, leaf('y' + (state.last ?? 'z'))];
+        [leaf('x'), separator, leaf('y' + (state.files?.get(state.file)?.[index] ?? state.last ?? 'z'))];
       const fn = { getType: () => 'FUNCTION', asEquationFunction: () => ({
         getCode: () => state.code ?? 'frac', getNumChildren: () => args.length, getChild: i => args[i],
       }) };
@@ -59,7 +59,12 @@ function open(initial = {}) {
     Utilities: { getUuid: () => windowId, DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
       computeDigest: (algo, input, charset) => createHash(algo).update(input, charset).digest(),
       base64EncodeWebSafe: bytes => bytes.toString('base64url') },
-    DocumentApp: { getActiveDocument: () => doc, getUi: () => ui,
+    DocumentApp: {
+      getActiveDocument() {
+        if (state.appDenied) throw Error('private-access-error');
+        return doc;
+      },
+      getUi: () => ui,
       ElementType: { EQUATION: 'EQUATION', EQUATION_FUNCTION: 'FUNCTION', EQUATION_FUNCTION_ARGUMENT_SEPARATOR: 'SEPARATOR', TEXT: 'TEXT', PARAGRAPH: 'PARAGRAPH', BODY_SECTION: 'BODY_SECTION' } },
     HtmlService: {
       createHtmlOutputFromFile: name => ({ getContent: () => bundle[name + '.html'] }),
@@ -160,5 +165,81 @@ test('Часть формулы, смешанное выделение и рис
     const { state, check, transfer } = open({ selected: 0 });
     Object.assign(state, change);
     assert.throws(() => transfer(null));
+  }
+});
+
+function sharedFiles() {
+  const files = new Map([['original', { 1: 'z', 3: 'z' }]]);
+  for (const name of ['copy-one', 'copy-two']) files.set(name, { ...files.get('original') });
+  files.set('destination', { 1: 'a', 3: 'b' });
+  return files;
+}
+
+test('Два автора сверяют одну дробь. После правки второго нужна новая проверка цели', () => {
+  const files = sharedFiles();
+  const first = open({ files, file: 'original', selected: 0 });
+  const second = open({ files, file: 'original', selected: 0 });
+  const saved = first.transfer(null);
+  const own = second.transfer(null);
+  assert.notEqual(first.request.windowId, second.request.windowId);
+  assert.equal(second.transfer(own.position, { id: 2 }).ok, true);
+  files.get(second.state.file)[1] = 'q';
+  assert.equal(first.check().ok, true);
+  assert.throws(() => first.transfer(saved.position, { id: 2 }), /заново выберите/);
+  assert.throws(() => second.transfer(own.position, { id: 3 }), /заново выберите/);
+  const fresh = first.transfer(null, { id: 3 });
+  assert.notEqual(fresh.position, saved.position);
+  assert.equal(first.transfer(fresh.position, { id: 4 }).ok, true);
+  assert.deepEqual(files.get('original'), { 1: 'q', 3: 'z' });
+  assert.deepEqual(files.get('copy-one'), { 1: 'z', 3: 'z' });
+});
+
+test('Копии и другой файл требуют своей сверки даже при одинаковом содержимом', () => {
+  const files = sharedFiles();
+  for (const selected of [null, 0]) {
+    const original = open({ files, file: 'original', selected });
+    const saved = original.transfer(null);
+    for (const file of ['copy-one', 'copy-two', 'destination']) {
+      const other = open({ files, file, selected });
+      assert.throws(() => other.transfer(saved.position, original.request));
+      const local = other.transfer(null);
+      assert.equal(other.transfer(local.position, { id: 2 }).ok, true);
+      original.state.file = file;
+      assert.throws(() => original.transfer(saved.position));
+      original.state.file = 'original';
+      assert.equal(original.transfer(saved.position).ok, true);
+    }
+  }
+  const source = open({ files, file: 'copy-one', selected: 0 });
+  const target = open({ files, file: 'destination', selected: 0 });
+  const before = target.transfer(null);
+  const copy = source.transfer(null);
+  files.get('destination')[1] = files.get('copy-one')[1];
+  assert.throws(() => target.transfer(before.position));
+  assert.equal(source.transfer(copy.position).ok, true);
+  assert.deepEqual(files.get('destination'), { 1: 'z', 3: 'b' });
+  assert.deepEqual(files.get('copy-two'), { 1: 'z', 3: 'z' });
+});
+
+test('Отказ DocumentApp для одного автора и смена его позиции не мешают второму', () => {
+  for (const selected of [null, 0]) {
+    const files = sharedFiles();
+    const first = open({ files, file: 'original', selected });
+    const second = open({ files, file: 'original', selected });
+    const saved = first.transfer(null);
+    const own = second.transfer(null);
+    const reads = first.state.reads;
+    first.state.appDenied = true;
+    assert.throws(() => first.check(), /Проверьте доступ/);
+    assert.throws(() => first.transfer(saved.position), /Проверьте доступ/);
+    assert.equal(first.state.reads, reads);
+    assert.equal(second.transfer(own.position).ok, true);
+    first.state.appDenied = false;
+    if (selected === null) first.state.offset = 3;
+    else first.state.selected = 1;
+    assert.throws(() => first.transfer(saved.position));
+    assert.equal(first.transfer(null).ok, true);
+    assert.equal(second.transfer(own.position).ok, true);
+    assert.deepEqual(files.get('original'), { 1: 'z', 3: 'z' });
   }
 });
