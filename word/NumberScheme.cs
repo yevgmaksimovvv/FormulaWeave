@@ -54,12 +54,27 @@ namespace FormulaWeave.Word
             return Prefix(chapter) + index.ToString(CultureInfo.InvariantCulture);
         }
 
+        internal string Sequence
+        {
+            get
+            {
+                if (Level == 0) return Alignment == 0 ? "FormulaWeaveLeft" : "FormulaWeave";
+                return "FormulaWeaveH" + Level + (Alignment == 0 ? "L" : "R");
+            }
+        }
+
+        internal static readonly string[] Keys = {
+            "continuous.dot.right", "continuous.dot.left",
+            "h1.dot.left", "h1.dot.right", "h1.dash.left", "h1.dash.right",
+            "h2.dot.left", "h2.dot.right", "h2.dash.left", "h2.dash.right"
+        };
+
         internal string Code(int chapter, int index)
         {
             BatchRules.Require(index > 0 && index <= 512, NumberBook.Invalid);
-            if (Level == 0) return Alignment == 0 ? "SEQ FormulaWeaveLeft" : "SEQ FormulaWeave";
+            if (Level == 0) return "SEQ " + Sequence;
             // The chapter prefix is literal even when the locale uses a decimal comma.
-            return "SEQ FormulaWeaveH" + Level + (Alignment == 0 ? "L" : "R") + @" \r " +
+            return "SEQ " + Sequence + @" \r " +
                 index.ToString(CultureInfo.InvariantCulture) + " \\# \"'" + Prefix(chapter) + "'0\"";
         }
     }

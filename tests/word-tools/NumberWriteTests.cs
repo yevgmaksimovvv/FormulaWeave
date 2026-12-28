@@ -260,6 +260,22 @@ namespace FormulaWeave.Word
             Assert(page.Sequence.CodeText.Trim() == "SEQ FormulaWeave" && page.Link.Value == "1" && page.Other.Updates == 0,
                 "Возврат к прежней схеме.");
 
+            var mixed = new Labels("update", "9", true);
+            mixed.Other.CodeText = " seq \"FormulaWeaveH1L\" ";
+            mixed.EventForScan();
+            var proposal = new Client(mixed);
+            var view = proposal.Scan();
+            Assert(Dict(view["numbering"])["scheme"].ToString() == "continuous.dot.right", "Потеря прежней схемы.");
+            var denied = proposal.Post("update", new { token = view["token"], scheme = "h1.dash.left" }, false);
+            Assert(denied["error"].ToString().Contains("занято") && mixed.UndoRecord.Starts == 0, "Конфликт имён до записи.");
+            proposal.Post("update", new { token = proposal.Scan()["token"] });
+            Assert(mixed.Sequence.Value == "1" && mixed.Link.Value == "1" && mixed.Other.Updates == 0 &&
+                mixed.Other.Value == "9" && mixed.Other.CodeText == " seq \"FormulaWeaveH1L\" ", "Изменена чужая последовательность.");
+
+            var withField = Heading.Replace("</w:p>", "<w:fldSimple w:instr=\" REF sample \">" + Text("B") + "</w:fldSimple></w:p>");
+            var chapters = BatchSource.Parse(Flat(Heading + withField + Paragraph(Ratio("b")) + Heading + Paragraph(Ratio("c"))));
+            Assert(chapters.Items[0].Chapter1 == 0 && chapters.Items[1].Chapter1 == 3, "Заголовок с полем сдвинул следующую главу.");
+
             var conflict = new Labels("update", "1", true);
             conflict.Interrupt = step => { if (step == "code") conflict.Sequence.Locked = true; };
             var interrupted = new Client(conflict);

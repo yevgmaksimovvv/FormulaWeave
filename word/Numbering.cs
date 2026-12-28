@@ -50,16 +50,25 @@ namespace FormulaWeave.Word
         internal int References { get { return marks.Length - Equations.Length; } }
         internal bool Touches(int cp) { return marks.Any(m => cp >= m.Start - 2 && cp <= m.End); }
 
+        internal bool Conflicts(BatchSource source, NumberScheme scheme)
+        {
+            int own = scheme.Sequence == Plan.Scheme.Sequence ? Equations.Length : 0;
+            return source.CountSequence(scheme.Sequence) != own;
+        }
+
         internal static bool OwnName(string name)
         {
             return name != null && Regex.IsMatch(name, @"\AFW(?:Equ|Ref)[0-9a-f]{32}\z");
         }
 
-        internal static bool Reserved(string instruction)
+        internal static string SequenceName(string instruction)
         {
-            return Regex.IsMatch(instruction, "^\\s*SEQ\\s+\"?FormulaWeave(?:Left|H[12][LR])?\\b",
+            var match = Regex.Match(instruction, "^\\s*SEQ\\s+\"?(FormulaWeave(?:Left|H[12][LR])?)\\b",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            return match.Success ? match.Groups[1].Value : null;
         }
+
+        internal static bool Reserved(string instruction) { return SequenceName(instruction) != null; }
 
         internal static string VerifyCode(string name, string instruction, int type)
         {
@@ -80,12 +89,14 @@ namespace FormulaWeave.Word
         {
             marks = input.OrderBy(m => m.Start).ToArray();
             Equations = marks.Where(m => !m.IsReference).ToArray();
-            BatchRules.Require(Equations.Length == source.Candidates &&
-                marks.Select(m => m.Name).Distinct().Count() == marks.Length && marks.Length == source.Marks.Count, Invalid);
+            BatchRules.Require(marks.Select(m => m.Name).Distinct().Count() == marks.Length && marks.Length == source.Marks.Count, Invalid);
             int last = -1;
             var numbers = new Dictionary<string, string>();
             var scheme = Equations.Length == 0 ? NumberScheme.Parse(NumberScheme.Default) :
                 NumberScheme.FromCode(Equations[0].Instruction);
+            // A foreign sequence using another scheme's name must not prevent
+            // verification and updates of all existing, independently bound fields.
+            BatchRules.Require(Equations.Length == 0 || Equations.Length == source.CountSequence(scheme.Sequence), Invalid);
             foreach (var mark in marks)
             {
                 BatchRules.Require(mark.Start > last && mark.End > mark.Start &&

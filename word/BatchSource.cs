@@ -19,7 +19,13 @@ namespace FormulaWeave.Word
         internal readonly List<BatchEntry> Items = new List<BatchEntry>();
         internal readonly List<string> Marks = new List<string>();
         internal string Stamp, Expected, Styles;
-        internal int FieldCount, Candidates, Pictures, Embedded, ParagraphCount;
+        internal int FieldCount, Pictures, Embedded, ParagraphCount;
+        internal readonly Dictionary<string, int> Sequences = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        internal int CountSequence(string name)
+        {
+            int value;
+            return Sequences.TryGetValue(name, out value) ? value : 0;
+        }
         internal bool HasHiddenRows;
         internal string FieldRisk = "", NumberRisk = "";
 
@@ -171,7 +177,8 @@ namespace FormulaWeave.Word
             if (Regex.IsMatch(code, @"^\s*(?:DDE(?:AUTO)?|INCLUDETEXT|INCLUDEPICTURE|LINK|DATABASE)\b",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
                 FieldRisk = "В документе есть поля обращения к внешним данным. Запись недоступна.";
-            if (NumberBook.Reserved(code)) Candidates++;
+            string sequence = NumberBook.SequenceName(code);
+            if (sequence != null) Sequences[sequence] = CountSequence(sequence) + 1;
         }
 
         private HashSet<XElement> InspectFields(XElement body)
@@ -270,15 +277,20 @@ namespace FormulaWeave.Word
                 // level closes the previous subsection even before the next H2.
                 if (level == 1 || level == 2)
                 {
-                    bool known = heading && !hiddenDefault && !underField.Contains(p) && !MaskedStyle(p, byId) &&
-                        !Concealed(p) && !p.Descendants().Any(n => n.Name == W + "fldSimple" || n.Name == W + "fldChar") &&
-                        p.Elements(W + "r").Elements(W + "t").Any(t => !String.IsNullOrWhiteSpace(t.Value));
+                    bool visible = heading && !hiddenDefault && !underField.Contains(p) && !MaskedStyle(p, byId) &&
+                        !Concealed(p) && p.Elements(W + "r").Elements(W + "t").Any(t => !String.IsNullOrWhiteSpace(t.Value));
+                    bool known = visible && !p.Descendants().Any(n => n.Name == W + "fldSimple" || n.Name == W + "fldChar");
                     if (level == 1)
                     {
-                        chapter1 = known ? ++total1 : 0;
+                        if (visible) total1++;
+                        chapter1 = known ? total1 : 0;
                         chapter2 = 0;
                     }
-                    else chapter2 = known ? ++total2 : 0;
+                    else
+                    {
+                        if (visible) total2++;
+                        chapter2 = known ? total2 : 0;
+                    }
                 }
                 if (heading || boundaryKey != null)
                 {

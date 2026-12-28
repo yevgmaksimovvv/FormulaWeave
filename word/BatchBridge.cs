@@ -198,6 +198,8 @@ namespace FormulaWeave.Word
             }
             var book = before.Numbers;
             var format = scheme == null ? book.Plan.Scheme : NumberScheme.Parse(scheme);
+            BatchRules.Require(!book.Conflicts(before.Source, format),
+                "Имя последовательности занято другим полем. Выберите другую схему или верните прежнюю.");
             bool switching = format.Key != book.Plan.Scheme.Key;
             BatchRules.Require(!switching || action == "tools.update" || book.Equations.Length == 0,
                 "Сначала обновите существующие номера по выбранной схеме.");

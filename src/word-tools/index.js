@@ -33,6 +33,7 @@ export function knownToolsReply(action, data) {
     return listOf(data.items, 512, item => knownRecord(item) && validChapters(item) && listOf(item.slots, 128)) &&
       knownRecord(n) && listOf(n.targets, data.items.length) &&
       (!Object.hasOwn(n, 'scheme') || validScheme(n.scheme)) &&
+      (!Object.hasOwn(n, 'conflicts') || listOf(n.conflicts, 10, validScheme)) &&
       (!Object.hasOwn(n, 'schemeError') || (typeof n.schemeError === 'string' &&
         n.schemeError.length <= 1024 && !/[\p{Cc}\p{Cs}]/u.test(n.schemeError)));
   }
@@ -71,7 +72,9 @@ export function numberingPlan(scan, scheme = scan.numbering.scheme) {
   const [source, separator] = scheme.split('.');
   const chapter = row => source === 'continuous' ? 1 : source === 'h1' ? row.chapter1 : row.chapter2;
   const missing = 'Не определена глава. Проверьте заголовок перед формулой или выберите другую схему.';
-  const problem = (!changed && n.schemeError) || (n.targets.some(t => !chapter(t.item)) ? missing : '');
+  const conflict = n.conflicts?.includes(scheme) ?
+    'Имя последовательности занято другим полем. Выберите другую схему или верните прежнюю.' : '';
+  const problem = conflict || (!changed && n.schemeError) || (n.targets.some(t => !chapter(t.item)) ? missing : '');
   const addError = n.addError || problem || (item && !chapter(item) ? missing : '');
   function value(row) {
     const prefix = source === 'continuous' ? '' : chapter(row) + (separator === 'dot' ? '.' : '-');
@@ -103,6 +106,7 @@ function inventory(reply) {
   const scheme = reply.numbering.scheme ?? 'continuous.dot.right';
   const numbering = Object.freeze({
     schemeError: '', ...reply.numbering, scheme, targets: Object.freeze(targets),
+    conflicts: Object.freeze([...(reply.numbering.conflicts ?? [])]),
     location: location(reply.numbering.placement, scheme),
   });
   return Object.freeze({

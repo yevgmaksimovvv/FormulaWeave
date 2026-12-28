@@ -33,7 +33,7 @@ test('Схема, порядок формул и граница смены пр�
     number: i === 1 ? null : String(i < 1 ? 1 : i),
   }));
   Object.assign(data.numbering, {
-    scheme: 'continuous.dot.right', schemeError: '', selected: 'm2', placement: 'below',
+    scheme: 'continuous.dot.right', schemeError: '', conflicts: ['h1.dash.left'], selected: 'm2', placement: 'below',
     addError: '', updateError: '', targets: data.items.filter(x => x.number).map(x =>
       ({ target: x.id, number: x.number, expected: x.number })),
   });
@@ -50,12 +50,16 @@ test('Схема, порядок формул и граница смены пр�
   assert.deepEqual(plan.sample, ['1.1', '2.1', '2.2']);
   assert.equal(plan.proposed, '1.2');
   assert.ok(numberingPlan(scan, 'h2.dot.right').problem);
+  assert.match(numberingPlan(scan, 'h1.dash.left').problem, /занято/);
+  assert.equal(numberingPlan(scan).problem, '');
+  await assert.rejects(client.update('h1.dash.left'), /занято/);
   await assert.rejects(client.number('h1.dot.right'));
   assert.equal(writes.length, 0);
   await client.refresh();
   await client.update('h1.dot.right');
   assert.deepEqual(writes, [{ action: 'tools.update', payload: { token: 'origin', scheme: 'h1.dot.right' } }]);
   data.numbering.targets = [];
+  data.numbering.conflicts = [];
   for (const item of data.items) item.number = null;
   await client.refresh();
   await client.number('h1.dash.left');

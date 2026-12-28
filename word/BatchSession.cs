@@ -180,6 +180,8 @@ namespace FormulaWeave.Word
                 numbering = new {
                     scheme = Numbers == null ? NumberScheme.Default : Numbers.Plan.Scheme.Key,
                     schemeError = Numbers == null ? "" : Numbers.Plan.Error,
+                    conflicts = Numbers == null ? new string[0] : NumberScheme.Keys.Where(key =>
+                        Numbers.Conflicts(Source, NumberScheme.Parse(key))).ToArray(),
                     selected = Selected == null ? null : Selected.Id,
                     placement = Selected == null ? null : Selected.Display ? "below" : "inline",
                     addError = AddError, linkError = LinkError, updateError = NumberError,
