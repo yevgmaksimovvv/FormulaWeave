@@ -39,7 +39,7 @@ export function setupNumberReport($, command, exclusive, showError, scheduleScro
 
   function link(item, target, article) {
     const { kind, objectId, location } = item;
-    const label = (target ? 'К цели · ' : 'К месту · ') + location;
+    const label = (target ? item.candidate ? 'К возможной цели · ' : 'К цели · ' : 'К месту · ') + location;
     const jump = button(label, async () => {
       if (!list.contains(article)) return;
       try {

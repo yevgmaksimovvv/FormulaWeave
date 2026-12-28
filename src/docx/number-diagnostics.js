@@ -16,7 +16,8 @@ export function diagnose({ facts, records, readOnly }) {
   }
   function report(code, label, reason, fact, related = []) {
     if (findings.length >= limit) { truncated = true; return; }
-    const targets = related.slice(0, 8).map(other => location(other.formulaId ?? other.id));
+    const targets = related.slice(0, 8).map(other => ({ ...location(other.formulaId ?? other.id),
+      candidate: code === 'broken' || code === 'ambiguous' }));
     if (related.length > 8) reason += ' Показаны первые восемь возможных целей.';
     findings.push({ id:code + '.' + fact.id, code, label, reason, source:location(fact.id), targets });
   }
@@ -28,7 +29,7 @@ export function diagnose({ facts, records, readOnly }) {
   const numbers = facts.filter(f => f.kind === 'seq');
   for (const f of numbers) {
     group(names, f.name, f);
-    if (f.formulaId && f.valid) group(printed, f.number, f);
+    if (f.formulaId && (f.valid || f.canSuggest)) group(printed, f.number, f);
   }
   for (const f of facts) {
     if (f.kind === 'manual') {

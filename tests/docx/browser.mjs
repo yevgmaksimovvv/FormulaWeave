@@ -317,7 +317,7 @@ async function allNumberLocations() {
   await dw('document').waitFor();
   await idle(page);
   await click('diagnose');
-  const expected={gap:['o4','o1','o3'],duplicate:['o6','o3','o5'],missing:['o10','o9'],broken:['o11']};
+  const expected={gap:['o4','o1','o3'],duplicate:['o6','o3','o5'],missing:['o10','o9'],broken:['o11','o9']};
   const rows=dw('findings').locator('article');
   assert.equal(await rows.count(),Object.keys(expected).length);
   for (const [code,ids] of Object.entries(expected)) {

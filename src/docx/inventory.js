@@ -170,13 +170,15 @@ function readStory(model, part, index, state) {
           formulaId = formula;
         else if (entries.length === 1 && before === 1) formulaId = below;
       }
-      const exact = clean && wrapped && number && !f.nested && f.result && f.end &&
-        f.instruction.length <= 80 && (kind === 'ref' ? ref && name?.startsWith('FWRef') :
-          scheme && formulaId && name?.startsWith('FWEqu') &&
-          (seq ? number.includes(seq[5]) : /^\d+$/.test(number)));
+      const reliable = clean && wrapped && number && !f.nested && f.result && f.end && f.instruction.length <= 80;
+      const plausible = reliable && scheme && formulaId &&
+        (seq ? number.includes(seq[5]) : /^\d+$/.test(number));
+      const exact = kind === 'ref' ? reliable && ref && name?.startsWith('FWRef') :
+        plausible && name?.startsWith('FWEqu');
       const encoded = seq && scheme ? seq[4] + seq[5] + seq[3] : null;
       const fact = { ...base, kind, id: entry.item.id, formulaId, name, number: clean ? number : null,
-        scheme, target, fieldOrdinal, uncertain: !clean, encoded: clean ? encoded : null };
+        scheme, target, fieldOrdinal, uncertain: !clean, encoded: clean ? encoded : null,
+        canSuggest: !!(plausible && !mark && (!encoded || encoded === number)) };
       candidates.push({ fact, mark, end: f.end, p, exact });
     }
   }
@@ -186,6 +188,7 @@ function readStory(model, part, index, state) {
       const close = ends.get(mark?.id);
       fact.valid = !!(exact && !overflow && mark?.exact && mark.id !== null &&
         mark.p === p && close?.p === p && close.pos === end && names.get(fact.name) === 1);
+      if (overflow) fact.canSuggest = false;
       state.facts.push(Object.freeze(fact));
     }
   }

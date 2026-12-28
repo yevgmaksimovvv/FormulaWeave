@@ -63,6 +63,11 @@ test('removing the equation bookmark leaves a broken REF despite matching digits
   const findings = inspect(eq(1, 1, '') + ref(1, 1));
   assert.ok(findings.some(f => f.code === 'broken' && f.source.objectId === 'o3'));
   assert.ok(findings.some(f => f.code === 'missing'));
+  const [candidate] = findings.find(f => f.code === 'broken').targets;
+  assert.equal(candidate.objectId,'o1');
+  assert.equal(candidate.candidate,true);
+  const hidden = eq(1,1,'').replace(text(1),'<w:r><w:rPr><w:vanish/></w:rPr><w:t>1</w:t></w:r>');
+  assert.equal(inspect(hidden + ref(1,1)).find(f=>f.code==='broken').targets.length,0);
 });
 
 test('a repeated number and a gap survive export without renumbering', () => {
