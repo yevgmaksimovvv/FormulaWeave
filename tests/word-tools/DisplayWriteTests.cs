@@ -95,7 +95,7 @@ namespace FormulaWeave.Word
                 }
                 else
                 {
-                    Assert(span.Start == Position + 1 && span.End == span.Start + (Brackets ? 2 : 0),
+                    Assert(span.Start == Position + 1 && span.End == span.Start + (Brackets ? 2 : 0) + (Sequence == null ? 0 : Sequence.End - Sequence.At),
                         "Правка затронула соседний абзац.");
                     if (key == "suffix") Brackets = true;
                     if (key == "align") alignment = value;

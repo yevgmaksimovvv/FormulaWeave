@@ -113,7 +113,7 @@ namespace FormulaWeave.Word
             var source = BatchSource.Parse(Flat(Paragraph(Ratio("x")) + Paragraph(Ratio("y"))));
             source.Items[0].End = 10;
             source.Items[1].End = 60;
-            source.Candidates = 2;
+            source.Sequences["FormulaWeave"] = 2;
             source.Marks.AddRange(new[] { first, second, link });
             var marks = new[] {
                 new NumberMark { Name = second, Start = 62, End = 86, Current = "1" },

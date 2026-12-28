@@ -272,6 +272,41 @@ async function exercise(t) {
   assert.ok(await p.locator('#docx').isVisible());
 }
 
+async function chapters() {
+  const { ctx, p, nav, ready, get, requests, key, shot } = await open(360, 780);
+  try {
+    await nav.click(); await ready(); await get('numbers-tab').click();
+    await get('number').focus(); await key('Tab');
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'wt-mode');
+    const before = await p.evaluate(() => window.chrome.webview.read());
+    await get('mode').selectOption('chapter');
+    await get('source').selectOption('h2');
+    assert.ok(await get('update').isDisabled());
+    await get('revert').click();
+    assert.equal(await get('mode').inputValue(), 'continuous');
+    assert.ok(await get('number').isEnabled());
+    await get('mode').selectOption('chapter');
+    await get('source').selectOption('h1');
+    await get('separator').selectOption('dash');
+    await get('align').selectOption('left');
+    assert.match(await get('sample').innerText(), /\d+-\d+/);
+    assert.ok(await get('number').isDisabled());
+    assert.equal((await requests('tools.update')).length, 0);
+    assert.deepEqual(await p.evaluate(() => window.chrome.webview.read()), before);
+    await shot('chapters', true);
+    await get('update').click(); await get('next').waitFor();
+    assert.deepEqual((await requests('tools.update')).map(r => r.scheme), ['h1.dash.left']);
+    await get('next').click(); await ready();
+    assert.equal(await get('align').inputValue(), 'left');
+    assert.match(await get('number').innerText(), /2-3/);
+    await get('number').click(); await get('next').waitFor();
+    const rows = await p.evaluate(() => window.chrome.webview.read().items);
+    assert.deepEqual(rows.slice(0, 5).map(x => x.number), ['1-1', '1-2', '2-1', '2-2', '2-3']);
+    await p.evaluate(() => { window.chrome.webview.undo(); window.chrome.webview.undo(); });
+    assert.deepEqual(await p.evaluate(() => window.chrome.webview.read()), before);
+  } finally { await ctx.close(); }
+}
+
 async function boundaries() {
   const file = await open(760, 600, { file: true });
   assert.equal(await file.nav.count(), 0);
@@ -363,7 +398,8 @@ try {
     }
     if (!quick) {
       await checkWord(open);
-  await boundaries();
+  await chapters();
+      await boundaries();
       for (const w of [360, 1000]) await interrupted(w);
     }
   }

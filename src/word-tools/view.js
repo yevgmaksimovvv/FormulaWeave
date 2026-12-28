@@ -97,9 +97,17 @@ export function makeView(editor) {
                 <p id="wt-selected"></p>
                 <div id="wt-placement" hidden></div>
                 <p id="wt-position"></p>
-                <button class="primary" id="wt-number" aria-describedby="wt-position wt-policy" disabled>Добавить номер</button>
+                <button class="primary" id="wt-number" aria-describedby="wt-position wt-sample wt-policy" disabled>Добавить номер</button>
+                <div class="wt-format" role="group" aria-label="Схема нумерации документа">
+                  ${select('mode', 'Нумерация')}
+                  ${select('source', 'Уровень заголовка')}
+                  ${select('separator', 'Разделитель')}
+                  ${select('align', 'В отдельном абзаце')}
+                  <p id="wt-sample" role="status" aria-atomic="true"></p>
+                  <button id="wt-revert" disabled>Вернуть схему документа</button>
+                </div>
                 <div class="wt-renumber">
-                  <button id="wt-update" aria-describedby="wt-stale wt-policy" disabled>${icon('refresh')}Обновить номера</button>
+                  <button id="wt-update" aria-describedby="wt-stale wt-sample wt-policy" disabled>${icon('refresh')}Обновить номера</button>
                   <p id="wt-stale"></p>
                   ${warning}
                 </div>
@@ -122,6 +130,10 @@ export function makeView(editor) {
       </div>
     </div>`;
   const $ = id => panel.querySelector('#wt-' + id);
+  $('mode').replaceChildren(new Option('Сквозная', 'continuous'), new Option('По главам', 'chapter'));
+  $('source').replaceChildren(new Option('Заголовок 1', 'h1'), new Option('Заголовок 2', 'h2'));
+  $('separator').replaceChildren(new Option('Точка', 'dot'), new Option('Дефис', 'dash'));
+  $('align').replaceChildren(new Option('Справа', 'right'), new Option('Слева', 'left'));
   options($('role'), 'Любая роль', roles);
   options($('shape'), 'Любая структура', shapes);
   options($('place'), 'Везде', { main: 'Вне таблиц', table: 'В таблицах' });

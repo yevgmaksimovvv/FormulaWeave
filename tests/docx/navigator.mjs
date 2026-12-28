@@ -27,6 +27,7 @@ export function wordInventory(bytes) {
   const items = main.filter(o => o.kind === 'formula').map(o => {
     const omitted = o.shapes.includes('phantom');
     return {
+      chapter1: o.paragraph < 4 ? 1 : 2, chapter2: 0,
       id: 'm' + o.ordinal, ordinal: o.ordinal, number: o.number, omml: omitted ? null : o.omml, paragraph: o.paragraph,
       section: o.section, sectionId: 's' + doc.sections.find(s => s.id === o.sectionId).paragraph,
       table: o.table || 0, row: o.row || 0, column: o.column || 0, place: o.place,

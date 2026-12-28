@@ -24,7 +24,7 @@ namespace FormulaWeave.Word
                     Console.OutputEncoding = new UTF8Encoding(false);
                     var source = BatchSource.Parse(Console.In.ReadToEnd());
                     Assert(source.FieldRisk == "" && source.NumberRisk == "", "Сканирование недоступно.");
-                    Assert(source.Marks.Count == 0 && source.Candidates == 0, "Чужие поля стали целями ссылок.");
+                    Assert(source.Marks.Count == 0 && source.Sequences.Count == 0, "Чужие поля стали целями ссылок.");
                     Assert(source.Items.Count == 14 && source.Items[13].Omml == null &&
                         source.Items[13].Reason == BatchRules.Restricted, "Пропуск в основной части.");
                     Console.WriteLine(Json.Serialize(new {
