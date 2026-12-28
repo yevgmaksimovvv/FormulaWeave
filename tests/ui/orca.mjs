@@ -98,7 +98,7 @@ try {
   for (let attempt=0;attempt<3;attempt++) {
     // Each attempt begins after the previous live message has cleared.
     await page.waitForFunction(()=>!document.querySelector('#editorAlert').textContent);
-    await pause(1600);
+    await pause(2300);
     await keys('Alt+2');
     await pause(500);
     await keys('Alt+1');
@@ -133,8 +133,9 @@ try {
         await page.locator('#editorAlert').textContent());
     }
     assert.ok(announced,'Orca did not dispatch the missing denominator warning on attempt '+(attempt+1));
-    await keys('4');
-    assert.equal(await formula(),'\\frac{x}{4}');
+    const digit=String(4+attempt);
+    await keys(digit);
+    assert.equal(await formula(),'\\frac{x}{'+digit+'}');
     assert.ok(await warning.isHidden());
     assert.equal(await page.evaluate(()=>document.activeElement.id),'editor');
     console.log('Orca dispatched the missing denominator warning after switching input mode OK',attempt+1);

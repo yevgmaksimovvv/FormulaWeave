@@ -134,6 +134,8 @@ export function createEditor(mountField=mountMathField) {
   alertText.className='sr-only';
   alertText.setAttribute('role','alert');
   alertText.setAttribute('aria-atomic','true');
+  alertText.setAttribute('aria-live','assertive');
+  alertText.setAttribute('aria-relevant','additions text');
   $('warning').after(alertText);
   let alertTimer, pendingAlert='';
   function deliverWarning() {
@@ -142,7 +144,9 @@ export function createEditor(mountField=mountMathField) {
     alertTimer=setTimeout(()=>{
       if(shell.getPanel()==='editor' && !document.querySelector('dialog[open]') &&
           !$('warning').hidden && $('warning').textContent===pendingAlert) {
-        alertText.textContent=pendingAlert;
+        const content=document.createElement('span');
+        content.textContent=pendingAlert;
+        alertText.replaceChildren(content);
       }
     },350);
   }
