@@ -76,3 +76,12 @@ test('после повторного открытия .tex отметка сл�
   assert.ok(changed.some(i=>i.kind==='scope'&&i.fragment.includes('z')));
   assert.ok(changed.every(i=>!i.fragment.includes('x')));
 });
+
+test('Потеря цвета в корне не скрывает изменение начертания в другом слагаемом',()=>{
+  const items=review('\\sqrt{\\textcolor[HTML]{A32754}{q}}+\\mathbf{1}','unicodemath');
+  assert.match(items.find(i=>i.kind==='style').fragment,/q.*A32754/i);
+  const structure=items.find(i=>i.kind==='structure');
+  assert.ok(structure);
+  assert.match(structure.fragment,/1/);
+  assert.doesNotMatch(structure.fragment,/q|sqrt|A32754/i);
+});

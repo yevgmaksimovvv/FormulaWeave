@@ -15,12 +15,19 @@ function sample(node) {
 
 // Находим первое различие внутри соответствующих частей. Не связываем
 // элементы по индексу после изменения длины строки или размера сетки.
-function change(before,after) {
+function change(before,after,ignoresColor) {
   if(before===after || before==null && after==null) return;
-  if(!before || !after || typeof after!=='object' || before.type!==after.type) return true;
+  if(!before || !after || typeof before!=='object' || typeof after!=='object') return true;
+  // Match sameTree in the core. Linear formats report color separately and
+  // a color-only wrapper must not hide a change in a later argument.
+  if(ignoresColor && before.type==='style' && before.color) {
+    if(!before.variant) return change(before.body,after,true);
+    before={...before,color:null};
+  }
+  if(before.type!==after.type) return before.type && after.type ? [before,after] : true;
   if(Array.isArray(after) && (!Array.isArray(before) || before.length!==after.length)) return true;
   for(const key of Object.keys(after)) {
-    const diff=change(before[key],after[key]);
+    const diff=change(before[key],after[key],ignoresColor);
     if(diff) return diff===true && after.type ? [before,after] : diff;
   }
 }
@@ -116,7 +123,7 @@ export function lossReview(draft,output,projection,view) {
     if(items.length>=6 || !result?.warnings.includes(importWarnings.structure)) return;
     try {
       const parsed=parseFormula(result.text,format).tree;
-      const diff=change(draft.tree,parsed);
+      const diff=change(draft.tree,parsed,linear(format));
       if(!diff) return;
       const [before,after]=diff===true ? [draft.tree,parsed] : diff;
       add('structure',sample(before),label+' после повторного разбора получилось «'+brief(describe(after))+'».');
