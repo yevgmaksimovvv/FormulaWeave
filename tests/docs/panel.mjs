@@ -3,12 +3,15 @@ import { chromium } from 'playwright';
 import { panel } from '../../integrations/docs/build.mjs';
 
 const files = panel();
-const html = files['Panel.html']
+const template = files['Panel.html']
   .replace('<?= windowId ?>','00000000-0000-4000-8000-000000000001')
   .replace('<?= documentId ?>','doc-tab')
   .replace('<?= target ?>','paragraph')
-  .replace('<?!= client ?>', () => files['Client.html']);
-assert.ok(!html.includes('<?'));
+  .replace('<?!= client ?>', '<!--client-->');
+// The compiled XML reader contains processing instructions as literal data.
+assert.ok(!template.includes('<?'));
+assert.equal(template.split('<!--client-->').length, 2);
+const html = template.replace('<!--client-->', () => files['Client.html']);
 assert.deepEqual(JSON.parse(files['appsscript.json']).oauthScopes, [
   'https://www.googleapis.com/auth/documents.currentonly',
   'https://www.googleapis.com/auth/script.container.ui',
