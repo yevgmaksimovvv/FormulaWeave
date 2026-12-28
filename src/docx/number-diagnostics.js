@@ -3,13 +3,16 @@
 export function diagnose({ facts, records, readOnly }) {
   const findings = [];
   const names = new Map(), printed = new Map(), sequences = new Map();
+  const byId = new Map(facts.map(f => [f.id, f]));
   const limit = 2048;
   let truncated = false;
   function location(id) {
     const { item } = records.get(id);
+    const fact = byId.get(id);
+    const hint = fact?.number && !fact.uncertain ? ' (' + fact.number + ')' : '';
     return { kind:item.kind, objectId:id,
       location:'Абзац ' + item.paragraph + (item.table ? ', таблица ' + item.table : '') +
-        (item.kind === 'field' ? ' · поле ' + item.field : ' · формула ' + item.ordinal) };
+        (item.kind === 'field' ? ' · поле ' + fact.fieldOrdinal + ' · ' + item.field + hint : ' · формула ' + item.ordinal) };
   }
   function report(code, label, reason, fact, related = []) {
     if (findings.length >= limit) { truncated = true; return; }
@@ -25,11 +28,16 @@ export function diagnose({ facts, records, readOnly }) {
   const numbers = facts.filter(f => f.kind === 'seq');
   for (const f of numbers) {
     group(names, f.name, f);
-    if (f.formulaId) group(printed, f.number, f);
+    if (f.formulaId && f.valid) group(printed, f.number, f);
   }
   for (const f of facts) {
     if (f.kind === 'manual') {
       report('manual', 'Номер введён текстом', 'Запись (' + f.number + ') требует ручной сверки. Пересчёт её не изменит.', f);
+      continue;
+    }
+    if (f.uncertain || (f.kind === 'ref' && !f.valid)) {
+      report('uncertain', 'Поле требует ручной проверки',
+        'Не удалось однозначно определить границы или видимость. Цель по номеру не подбиралась.', f);
       continue;
     }
     if (f.kind === 'ref') {
@@ -52,6 +60,10 @@ export function diagnose({ facts, records, readOnly }) {
         'Сверьте закладку, поле последовательности и соседнюю формулу. Номер останется без изменений.',
         f, f.formulaId ? [f] : []);
       continue;
+    }
+    if (f.encoded && f.encoded !== f.number) {
+      report('instruction', 'Номер не совпадает с кодом поля',
+        'Показано (' + f.number + '), код поля задаёт (' + f.encoded + '). Сверьте номер до пересчёта.', f, [f]);
     }
     const [mode, separator] = f.scheme.split('.');
     const chapter = mode === 'continuous' ? null : mode === 'h1' ? f.chapter1 : f.chapter2;

@@ -76,6 +76,10 @@ function readStory(model, part, index, state) {
     if (story !== 'main') return;
     const p = ctx.p;
     if (p && (ctx.reason || ranges.size || isAlternative(el))) p.unsafe = true;
+    if (p && isWord(el) && ['tab','footnoteReference','endnoteReference','commentReference',
+      'commentRangeStart','commentRangeEnd','lastRenderedPageBreak','ptab','separator','annotationRef',
+      'softHyphen','noBreakHyphen','drawing','pict','object'].includes(el.localName)) p.unsafe = true;
+    if (fields.length && isWord(el, 't') && !fields.at(-1).result) fields.at(-1).nested = true;
     if (isWord(el, 'bookmarkStart') || isWord(el, 'bookmarkEnd')) {
       if (++marks > limits.objects * 4) { overflow = true; return; }
       const raw = attr(el, 'id');
@@ -109,6 +113,7 @@ function readStory(model, part, index, state) {
     const { entries, text } = p;
     const main = isWord(el.parentNode, 'body');
     const clean = main && !p.unsafe && !fields.length && !ranges.size;
+    let fieldOrdinal = 0;
     if (level === 1 || level === 2) {
       const visible = clean && !!p.headingText;
       const known = visible && !entries.length;
@@ -139,6 +144,7 @@ function readStory(model, part, index, state) {
     for (const entry of entries) {
       const f = entry.evidence;
       if (!f) continue;
+      fieldOrdinal++;
       const mark = starts.get(f.start);
       const name = mark?.name ?? null;
       const code = f.instruction.slice(0, 256).replace(/^ +| +$/g, '');
@@ -153,10 +159,14 @@ function readStory(model, part, index, state) {
       const kind = target || name?.startsWith('FWRef') ? 'ref' : 'seq';
       const number = /^\d{1,6}(?:[.-]\d{1,3})?$/.test(f.text) ? f.text : null;
       const before = entry.offset;
-      const wrapped = text[before - 1] === '(' && text[before + f.text.length] === ')';
+      const prefix = text.slice(0, before);
+      const wrapped = (prefix.endsWith(' (') || kind === 'seq' && prefix === '(') &&
+        text[before + f.text.length] === ')' && text.slice(before,before + f.text.length) === f.text;
       let formulaId = null;
       if (kind === 'seq' && clean && wrapped && !level && before + f.text.length + 1 === text.length) {
-        if (entries.length === 2 && formula && /^\s*\[формула\]\s+\($/.test(text.slice(first.offset, before)))
+        // record() added spaces to the placeholder for excerpts. The two
+        // actual Word characters immediately after it must be space and "(".
+        if (entries.length === 2 && formula && prefix.slice(first.offset) === ' [формула]  (')
           formulaId = formula;
         else if (entries.length === 1 && before === 1) formulaId = below;
       }
@@ -164,7 +174,9 @@ function readStory(model, part, index, state) {
         f.instruction.length <= 80 && (kind === 'ref' ? ref && name?.startsWith('FWRef') :
           scheme && formulaId && name?.startsWith('FWEqu') &&
           (seq ? number.includes(seq[5]) : /^\d+$/.test(number)));
-      const fact = { ...base, kind, id: entry.item.id, formulaId, name, number, scheme, target };
+      const encoded = seq && scheme ? seq[4] + seq[5] + seq[3] : null;
+      const fact = { ...base, kind, id: entry.item.id, formulaId, name, number: clean ? number : null,
+        scheme, target, fieldOrdinal, uncertain: !clean, encoded: clean ? encoded : null };
       candidates.push({ fact, mark, end: f.end, p, exact });
     }
   }
@@ -212,7 +224,8 @@ function readStory(model, part, index, state) {
     if (fields.length) fields.at(-1).nested = true;
     fields.push({ item, simple, result: simple, instruction: simple ? attr(el, 'instr') ?? '' : '', text: '' });
     entry.evidence = Object.assign(fields.at(-1), {
-      start: pos - 1, nested: fields.length > 1 || !!attr(el, 'fldLock'),
+      start: pos - 1, nested: fields.length > 1 ||
+        ![null, 'false', 'off', '0'].includes(attr(el, 'fldLock')),
     });
     check(fields.length < 64, 'Слишком глубокая вложенность полей Word.');
   }

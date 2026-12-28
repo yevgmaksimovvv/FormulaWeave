@@ -297,6 +297,45 @@ async function structure() {
   await done('Фрагмент по структуре в колонтитуле Strict');
 }
 
+async function allNumberLocations() {
+  const { page, dw, click, upload, download, done } = await start();
+  const heading = label => p('<w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>'+label+'</w:t></w:r>');
+  function equation(id, chapter, value, mark=true) {
+    const key='FWEqu'+String(id).padStart(32,'0');
+    const code='SEQ FormulaWeaveH1R \\r '+value+' \\# &quot;\''+chapter+'.\'0&quot;';
+    return p(formula(run('x'))+'<w:r><w:t xml:space="preserve"> (</w:t></w:r>'+
+      (mark?'<w:bookmarkStart w:id="'+id+'" w:name="'+key+'"/>':'')+
+      '<w:fldSimple w:instr="'+code+'"><w:r><w:t>'+chapter+'.'+value+'</w:t></w:r></w:fldSimple>'+
+      (mark?'<w:bookmarkEnd w:id="'+id+'"/>':'')+'<w:r><w:t>)</w:t></w:r>');
+  }
+  const link=p('<w:r><w:t>См. (</w:t></w:r><w:bookmarkStart w:id="6" w:name="FWRef'+'b'.repeat(32)+'"/>'+
+    '<w:fldSimple w:instr="REF FWEqu'+'5'.padStart(32,'0')+' \\h"><w:r><w:t>2.2</w:t></w:r></w:fldSimple>'+
+    '<w:bookmarkEnd w:id="6"/><w:r><w:t>)</w:t></w:r>');
+  const original=sample(heading('Метод')+equation(1,1,1)+equation(2,1,3)+equation(3,1,3)+
+    heading('Метод')+equation(4,2,1)+equation(5,2,2,false)+link);
+  await upload(original);
+  await dw('document').waitFor();
+  await idle(page);
+  await click('diagnose');
+  const expected={gap:['o4','o1','o3'],duplicate:['o6','o3','o5'],missing:['o10','o9'],broken:['o11']};
+  const rows=dw('findings').locator('article');
+  assert.equal(await rows.count(),Object.keys(expected).length);
+  for (const [code,ids] of Object.entries(expected)) {
+    const article=dw('findings').locator('[data-code="'+code+'"]');
+    const jumps=article.locator('.dw-source,.dw-target');
+    assert.equal(await jumps.count(),ids.length,code);
+    for(const [i,id] of ids.entries()) {
+      await jumps.nth(i).click();
+      await idle(page);
+      assert.equal(await dw('located').getAttribute('data-id'),id);
+      assert.ok(await dw('located').isVisible());
+    }
+  }
+  assert.equal(await dw('undo').isEnabled(),false);
+  assert.deepEqual(unzipSync((await download()).bytes),unzipSync(original));
+  await done('Две главы, повреждённая закладка, пропуск, повтор и все переходы отчёта');
+}
+
 async function numberReport() {
   const { page, dw, name, click, upload, download, done } = await start();
   const body = [1, 3, 3].map((number, i) => {
@@ -1105,6 +1144,7 @@ try {
   await batch();
   await individual();
   await structure();
+  await allNumberLocations();
   await numberReport();
   await selection();
   await switchFile();

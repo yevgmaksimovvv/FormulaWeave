@@ -96,3 +96,29 @@ test('chapter sequence restarts at 2.1 after 1.1 and 1.2', () => {
   assert.ok(inspect(heading('Первая') + numbered(1, 2, 1), styles).some(f => f.code === 'chapter'));
   assert.ok(inspect(body).some(f => f.code === 'chapter'), 'Missing style cannot establish visibility');
 });
+
+test('Проверка кода, границ и видимости полей без раскрытия скрытого результата', () => {
+  const title = p('<w:pPr><w:outlineLvl w:val="0"/></w:pPr>' + text('Первая'));
+  const wrong = 'SEQ FormulaWeaveH1R \\r 7 \\# "\'2.\'0"';
+  const [notice] = inspect(title + p(math + field(1, name(1), wrong, '1.1')));
+  assert.equal(notice.code, 'instruction');
+  assert.match(notice.reason, /2\.7/);
+  const number = eq(1, 1);
+  for (const extra of ['<w:tab/>','<w:footnoteReference w:id="7"/>','<w:commentReference w:id="1"/>']) {
+    const bad = number.replace(text(1), '<w:r>' + extra + '</w:r>' + text(1));
+    assert.ok(inspect(bad).some(f => f.code==='uncertain'));
+  }
+  assert.ok(inspect(number.replace(text(' ('), text('('))).some(f => f.code==='missing'));
+  for (const flag of ['0','off','false']) {
+    assert.deepEqual(inspect(number.replace('w:fldCharType="begin"', 'w:fldLock="'+flag+'" w:fldCharType="begin"')),[]);
+  }
+  const hidden = ref(3, 814).replace(text(814),'<w:r><w:rPr><w:vanish/></w:rPr><w:t>814</w:t></w:r>');
+  const report = inspect(number + hidden);
+  assert.equal(report[0].code,'uncertain');
+  assert.equal(report[0].targets.length,0);
+  assert.ok(!JSON.stringify(report).includes('814'));
+  const links = inspect(p(field(10, 'FWRef'+'c'.repeat(32),'REF '+name(9)+' \\h',1) +
+    field(11, 'FWRef'+'d'.repeat(32),'REF '+name(9)+' \\h',1)));
+  assert.equal(links.length,2);
+  assert.notEqual(links[0].source.location,links[1].source.location);
+});
