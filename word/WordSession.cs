@@ -284,11 +284,32 @@ namespace FormulaWeave.Word
             return Insert(target, package, null, out normalized);
         }
 
+        // A paste may replace a whole equation without changing selection,
+        // length or Saved. A weak counter is shared by views of that document.
+        private sealed class PasteCounter { internal long Value; }
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, PasteCounter> pastes =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<object, PasteCounter>();
+
+        internal static long PasteVersion(object document)
+        {
+            PasteCounter counter;
+            return pastes.TryGetValue(document, out counter) ? counter.Value : 0;
+        }
+
         public bool InsertDocs(Target target, string package, Func<bool> current)
         {
-            bool normalized;
-            Insert(target, package, current, out normalized);
-            return normalized;
+            var counter = pastes.GetValue(target.Document, _ => new PasteCounter());
+            try
+            {
+                bool normalized;
+                Insert(target, package, current, out normalized);
+                return normalized;
+            }
+            finally
+            {
+                // Invalidate even after an uncertain write, never repeat it.
+                counter.Value++;
+            }
         }
 
         private Target Insert(Target target, string package, Func<bool> current, out bool normalized)

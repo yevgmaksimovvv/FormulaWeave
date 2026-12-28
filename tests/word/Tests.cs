@@ -148,6 +148,39 @@ namespace FormulaWeave.Tests
             Check(app.ActiveDocument.Writes == 0 && app.UndoRecord.Starts == 0, "stale target modified document");
         }
 
+        private static void ObserveExchange()
+        {
+            var exchange = new ExchangeCase(true);
+            var app = exchange.App;
+            var doc = app.ActiveDocument;
+            var owner = new object();
+            var other = new FakeDocument();
+            doc.Saved = false;
+            using (var pane = new EditorBridge(app, owner, doc, app.ActiveWindow, () => true, fixedTarget: true))
+            {
+                Func<int, Dictionary<string, object>> read = id =>
+                    (Dictionary<string, object>)Json.DeserializeObject(pane.Dispatch(owner, OfflineSite.Entry,
+                        OfflineSite.Entry, Json.Serialize(new { version = 1, id = "formulaweave.word." + id,
+                            action = "selection", refresh = true })));
+                var old = read(1);
+                int start = doc.EquationStart, end = doc.EquationEnd, size = doc.Text.Length, changes = 0;
+                Action notify = () => changes++;
+                pane.PollSelection(notify);
+                Check(changes == 0 && exchange.Exchange.Begin(true), "stable panel before paste");
+                exchange.Exchange.Receive(exchange.Response(Fraction("r")));
+                Check(doc.Writes == 1 && doc.EquationStart == start && doc.EquationEnd == end &&
+                    doc.Text.Length == size && !doc.Saved && app.ActiveWindow.Selection.Range.Start == start &&
+                    app.ActiveWindow.Selection.Range.End == end, "same-size paste into a dirty document");
+                pane.PollSelection(notify);
+                pane.PollSelection(notify);
+                Check(changes == 1 && WordSession.PasteVersion(other) == 0, "one notice for affected document");
+                var current = read(2);
+                Check(!Equals(old["equationId"], current["equationId"]) &&
+                    (string)current["omml"] == EquationXml.Extract(doc.Package) && doc.Writes == 1 && doc.Undos == 0,
+                    "panel now sees the new formula, no automatic write or undo");
+            }
+        }
+
         private static void ObserveWithoutWriting()
         {
             var app = new FakeWord();
@@ -660,6 +693,7 @@ namespace FormulaWeave.Tests
                 Session();
                 VisibleSession();
                 ObserveWithoutWriting();
+                ObserveExchange();
                 Protocol();
                 VerifyHistoryBoundary();
                 VerifyWrites();

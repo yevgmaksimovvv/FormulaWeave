@@ -39,17 +39,17 @@ namespace FormulaWeave.Word
         private bool busy, closed;
         private long generation, invocation;
         private bool listening;
-        private Tuple<int, int, int, int, int, bool> observed;
+        private Tuple<int, int, int, int, int, bool, long> observed;
 
         // Only coordinates and cheap document metadata. A tick never reads
         // text, serializes WordOpenXML or grants permission to write.
-        private Tuple<int, int, int, int, int, bool> Position()
+        private Tuple<int, int, int, int, int, bool, long> Position()
         {
             dynamic selection = ((dynamic)window).Selection;
             int story = (int)selection.StoryType, type = (int)selection.Type;
             dynamic range = selection.Range;
             return Tuple.Create(story, type, (int)range.Start, (int)range.End,
-                (int)((dynamic)document).Content.End, (bool)((dynamic)document).Saved);
+                (int)((dynamic)document).Content.End, (bool)((dynamic)document).Saved, WordSession.PasteVersion(document));
         }
 
         internal void PollSelection(Action notify)
@@ -163,7 +163,7 @@ namespace FormulaWeave.Word
                     if (fixedTarget && target != null && target.Writable &&
                         !ReferenceEquals(previous, target) && invocation == generation)
                         observed = Tuple.Create(1, target.SelectionType, target.SelectionStart,
-                            target.SelectionEnd, target.Length, target.Saved);
+                            target.SelectionEnd, target.Length, target.Saved, WordSession.PasteVersion(document));
                 }
                 return closed ? null : response;
             }
