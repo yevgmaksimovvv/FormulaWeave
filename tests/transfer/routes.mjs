@@ -53,6 +53,10 @@ for(const phase of ['edit','reopen','author','readback']) {
   reports[phase]=JSON.parse(await readFile(join(root,phase+'.json'),'utf8'));
   assert.equal(Object.keys(reports[phase]).length,phase==='author' || phase==='readback' ? 14 : 15);
 }
+// A new successful route cannot mask a regression in a previously exact one.
+const common=['Math/fraction','Writer/fraction','Math/subsup','Writer/subsup','Math/sum','Writer/sum','Math/padded'];
+const outbound=new Set(common);
+const inbound=new Set([...common,'Math/styled','Writer/padded']);
 let native=0,exact=0,readable=0;
 for(const [label,result] of Object.entries(reports.reopen)) {
   const [office,id]=label.split('/');
@@ -79,6 +83,7 @@ for(const [label,result] of Object.entries(reports.reopen)) {
     } catch (error) {report.refused=error.name;}
   }
   console.log('Route evidence',JSON.stringify(report));
+  if(report.edit==='edited' && report.sameStarMath && report.sameTree) outbound.delete(label);
 }
 console.log('Receiver attempts',JSON.stringify({total:15,native,readable,exact}));
 // The complete per-route log includes known fidelity differences.
@@ -120,7 +125,10 @@ for (const [label,result] of Object.entries(reports.readback)) {
     } catch(error) {report.refused=error.name;}
   }
   console.log('Independent inbound',JSON.stringify(report));
+  if(report.created==='authored' && report.sameTree && report.edited) inbound.delete(label);
 }
 console.log('Inbound attempts',JSON.stringify({total:14,created,open,matched,edited}));
 assert.deepEqual([created,open],[14,14]);
 assert.ok(matched>=9 && edited>=9,'Fewer inbound structures or subsequent edits matched');
+assert.deepEqual({outbound:[...outbound],inbound:[...inbound]},{outbound:[],inbound:[]},
+  'Previously verified routes must still pass in their original direction');

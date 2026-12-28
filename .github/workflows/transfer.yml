@@ -5,6 +5,10 @@ on:
     paths: &paths
       - '.github/workflows/transfer.yml'
       - 'tests/transfer/**'
+      - 'src/core/**'
+      - 'src/docx/**'
+      - 'src/files/**'
+      - 'bench/cases.mjs'
       - 'docs/transfer-matrix.md'
   push:
     branches: [main]
