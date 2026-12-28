@@ -83,7 +83,9 @@ export function unitEdit({draft,view,losses},source,start,end,value) {
     // removal or substitution must reconstruct the original tree exactly.
     let restored;
     if (selected.trim()) {
-      restored=substitute(structuredClone(probe),parseFormula(selected,format).tree);
+      // Keep boundary thin spaces inside the fragment while parsing LaTeX.
+      const fragment=format==='latex' ? '{'+selected+'}' : selected;
+      restored=substitute(structuredClone(probe),parseFormula(fragment,format).tree);
     } else {
       function withoutMarker(node) {
         if (!node || typeof node!=='object') return node;
