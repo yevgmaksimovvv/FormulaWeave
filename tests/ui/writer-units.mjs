@@ -34,13 +34,20 @@ function evidence(bytes) {
   const characters=runs.map(run=>run.getElementsByTagNameNS(office,'t').item(0)?.textContent ?? '').join('');
   const upright=runs.filter(run=>run.getElementsByTagNameNS(office,'nor').length ||
     run.getElementsByTagNameNS(office,'sty').item(0)?.getAttributeNS(office,'val')==='p').length;
-  let exactTree=false;
+  let exactTree=false, warnings=[], failure;
+  const segments=runs.map(run=>{
+    const chars=run.getElementsByTagNameNS(office,'t').item(0)?.textContent ?? '';
+    const upright=!!(run.getElementsByTagNameNS(office,'nor').length ||
+      run.getElementsByTagNameNS(office,'sty').item(0)?.getAttributeNS(office,'val')==='p');
+    return [chars,upright];
+  });
   try {
     const actual=parseFormula(math.toString(),'omml');
-    exactTree=!actual.warnings.length && JSON.stringify(actual.tree);
-  } catch { /* Report the loss of direct import explicitly. */ }
+    warnings=actual.warnings;
+    exactTree=JSON.stringify(actual.tree);
+  } catch (error) { failure=error.message; }
   return {equations:1,characters,upright,runs:runs.length,
-    powers:math.getElementsByTagNameNS(office,'sSup').length,exactTree};
+    powers:math.getElementsByTagNameNS(office,'sSup').length,segments,exactTree,warnings,failure};
 }
 for (const [i,name] of files.entries()) {
   const bytes=await readFile(join(out,name));
@@ -49,6 +56,11 @@ for (const [i,name] of files.entries()) {
   assert.equal(before.equations,1);
   assert.ok(before.exactTree);
   const same=before.exactTree===after.exactTree;
+  assert.equal(after.equations,1);
+  assert.equal(after.characters,before.characters);
+  assert.equal(after.powers,before.powers);
+  assert.deepEqual(after.segments,before.segments);
+  if (!same) console.log('Reimport differs',units[i],before.exactTree,after.exactTree);
   delete before.exactTree;
   delete after.exactTree;
   assert.deepEqual(await readFile(join(root,name)),Buffer.from(originals[i]));
