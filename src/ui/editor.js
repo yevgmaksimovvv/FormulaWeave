@@ -301,7 +301,8 @@ export function createEditor(mountField=mountMathField) {
           selected='\\left('+selected+'\\right)';
         }
         const substitute = text => text.replace(/#\?/g,'').replace(/#0/g,()=>selected);
-        const marker = latex.indexOf(selected ? '#?' : '#0');
+        const afterBase = start > 0 && (template === 'power' || template === 'index');
+        const marker = selected || afterBase ? latex.indexOf('#?') : latex.search(/#[0?]/);
         let slot = marker === -1 ? -1 : substitute(latex.slice(0,marker)).length;
         let piece=substitute(latex);
         if (/\\[A-Za-z]+$/.test(piece) && /[A-Za-z]/.test(value[end]??'')) piece+=' ';
