@@ -269,7 +269,7 @@ test('выделенное уравнение сразу редактирует�
   webview.select('equation', { omml: omml('x') });
   await controller.ready;
   assert.equal(editor.getDraft().format, 'omml');
-  assert.ok(editor.focused);
+  assert.equal(editor.focused, false);
   assert.equal(apply.textContent, 'Применить в Word');
   editor.edit('\\frac{z+3}{2}');
   const before = editor.getDraft();
@@ -507,4 +507,60 @@ test('При несовместимом хосте исходник доступ
     await apply.click();
     assert.ok(webview.sent.every(message => message.action === 'selection' && message.version === 1));
   }
+});
+
+const settleSelection = () => new Promise(resolve => setImmediate(resolve));
+
+test('Одинаковые дроби различаются по адресу. Черновик возвращается только к исходной цели', async t => {
+  const { editor, controller, webview, apply } = open();
+  t.after(() => controller.dispose());
+  const xml = omml('\\frac{x}{2}');
+  const select = key => webview.select('equation', { omml: xml, equationId: key.repeat(32) });
+  const changed = () => webview.deliver({ action: 'selection.changed' });
+  select('a');
+  await controller.ready;
+  editor.edit('z');
+  const draft = editor.getDraft();
+  changed();
+  assert.ok(apply.disabled);
+  select('b');
+  await settleSelection();
+  await apply.click();
+  assert.ok(apply.disabled);
+  assert.deepEqual(editor.getDraft(), draft);
+  changed();
+  select('a');
+  await settleSelection();
+  assert.equal(apply.disabled, false);
+  assert.equal(editor.focused, false);
+  assert.deepEqual(editor.getDraft(), draft);
+  const writing = apply.click();
+  assert.equal(webview.sent.at(-1).token, 'token.3');
+  changed();
+  await apply.click();
+  webview.select('equation', { omml: omml('z'), equationId: 'c'.repeat(32) });
+  await writing;
+  assert.equal(webview.sent.at(-1).action, 'selection');
+  select('b');
+  await settleSelection();
+  assert.equal(editor.getDraft().source, xml);
+  assert.equal(webview.sent.filter(item => item.action === 'replace').length, 1);
+});
+
+test('Запоздалый ответ не возвращает доступ к устаревшей цели', async t => {
+  const { editor, controller, webview, apply } = open();
+  t.after(() => controller.dispose());
+  const old = webview.sent[0].id;
+  webview.deliver({ action: 'selection.changed' });
+  await controller.ready;
+  webview.reply({ ok: true, kind: 'equation', token: 'old', omml: omml('x') }, old);
+  assert.equal(editor.loads, 0);
+  assert.ok(apply.disabled);
+  webview.select('equation', { omml: omml('z'), equationId: 'a'.repeat(32) });
+  await settleSelection();
+  assert.equal(editor.getDraft().source, omml('z'));
+  assert.equal(editor.focused, false);
+  webview.deliver({ action: 'tools.invalidated' });
+  assert.ok(apply.disabled);
+  assert.equal(editor.notices.at(-1).message, '');
 });

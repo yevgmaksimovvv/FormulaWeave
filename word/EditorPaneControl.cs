@@ -62,6 +62,12 @@ namespace FormulaWeave.Word
             finally { changing = false; }
         }
 
+        internal void PollSelection()
+        {
+            if (!changing && surface != null && !IsDisposed && !Disposing && Visible)
+                surface.PollSelection();
+        }
+
         internal void InvalidateTarget()
         {
             if (surface != null) surface.ResetTools();

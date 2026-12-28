@@ -247,7 +247,9 @@ namespace FormulaWeave.Word
             {
                 if (closed || !IsWindow(new IntPtr(hwnd))) return false;
                 if (task == null && (form == null || form.IsDisposed)) return false;
-                bool now = task == null ? Current() : Eligible();
+                bool now = task == null
+                    ? form.Visible && form.WindowState != FormWindowState.Minimized && Current()
+                    : Eligible();
                 if (active && !now) Invalidate();
                 active = now;
                 if (task != null)
@@ -260,6 +262,13 @@ namespace FormulaWeave.Word
                         Remember();
                     }
                     visible = shown;
+                }
+                if (now && !closed && connected())
+                {
+                    if (task != null && visible && surface != null && !surface.IsDisposed)
+                        surface.PollSelection();
+                    else if (task == null && form != null && !form.IsDisposed)
+                        form.PollSelection();
                 }
                 return true;
             }

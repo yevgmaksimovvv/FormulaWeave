@@ -148,6 +148,65 @@ namespace FormulaWeave.Tests
             Check(app.ActiveDocument.Writes == 0 && app.UndoRecord.Starts == 0, "stale target modified document");
         }
 
+        private static void ObserveWithoutWriting()
+        {
+            var app = new FakeWord();
+            var doc = app.ActiveDocument;
+            var ids = new Bridge(new WordSession(app), trackEquations:true);
+            Func<int, string, Target> capture = (start, letter) => new Target(doc, app.ActiveWindow, start, start + 3,
+                start, start + 3, 32, "equation", Fraction(letter), "same", "face", true);
+            string equation = ids.EquationId(capture(1, "x"));
+            Check(equation != ids.EquationId(capture(9, "x")) && equation != ids.EquationId(capture(1, "z")) &&
+                equation == ids.EquationId(capture(1, "x")), "recognize equal equations by range and content");
+            ids.ChangeAddress("BBBBBBBBBB");
+            Check(equation != ids.EquationId(capture(1, "x")), "do not carry equation identities across addresses");
+            var owner = new object();
+            bool visible = true;
+            int signals = 0;
+            Action notify = () => signals++;
+            using (var pane = new EditorBridge(app, owner, doc, app.ActiveWindow,
+                () => visible, fixedTarget: true))
+            {
+                Func<object, Dictionary<string, object>> send = command =>
+                    (Dictionary<string, object>)Json.DeserializeObject(pane.Dispatch(owner, OfflineSite.Entry,
+                        OfflineSite.Entry, Json.Serialize(command)));
+                var old = send(new { version = 1, id = "formulaweave.word.1", action = "selection" });
+                Check((string)old["kind"] == "caret", "initial caret");
+                int original = app.ActiveWindow.Selection.Range.Start;
+                pane.PollSelection(notify);
+                Check(signals == 0, "no startup echo");
+                doc.Range(4, 4).Select();
+                pane.PollSelection(notify);
+                pane.PollSelection(notify);
+                Check(signals == 1, "one change for a stable destination");
+                doc.Range(original, original).Select();
+                pane.PollSelection(notify);
+                Check(signals == 2, "return to original coordinates");
+                var replay = send(new { version = 1, id = "formulaweave.word.2", action = "insert",
+                    windowId = old["windowId"], documentId = old["documentId"],
+                    token = old["token"], omml = Fraction("x") });
+                Check(!(bool)replay["ok"], "return does not restore old authority");
+                visible = false;
+                pane.ResetTools();
+                pane.PollSelection(notify);
+                Check(signals == 2, "hidden pane silent");
+                visible = true;
+                pane.PollSelection(notify);
+                Check(signals == 3, "revalidate on show");
+                var home = app.ActiveWindow;
+                app.ActiveWindow = new FakeWindow(doc);
+                pane.PollSelection(notify);
+                Check(signals == 3, "foreign window silent");
+                app.ActiveWindow = home;
+                pane.PollSelection(notify);
+                Check(signals == 4, "return to bound window");
+                pane.Dispose();
+                pane.PollSelection(notify);
+                Check(signals == 4 && doc.Writes == 0 && app.UndoRecord.Starts == 0,
+                    "observation and replay never write");
+            }
+        }
+
         private static void VisibleSession()
         {
             var app = new FakeWord();
@@ -570,6 +629,7 @@ namespace FormulaWeave.Tests
                 Xml();
                 Session();
                 VisibleSession();
+                ObserveWithoutWriting();
                 Protocol();
                 VerifyHistoryBoundary();
                 VerifyWrites();

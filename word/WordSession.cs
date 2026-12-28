@@ -84,7 +84,7 @@ namespace FormulaWeave.Word
             this.editorActive = editorActive;
         }
 
-        private static string Digest(string text)
+        internal static string Digest(string text)
         {
             using (var hash = SHA256.Create())
                 return Convert.ToBase64String(hash.ComputeHash(Encoding.Unicode.GetBytes(text ?? "")));
@@ -365,6 +365,23 @@ namespace FormulaWeave.Word
         private readonly IWordSession session;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { RecursionLimit = 4, MaxJsonLength = 2 * 1024 * 1024 };
         private Target current;
+        internal Target Latest { get { return current; } }
+        // Opaque local identities let the panel recognize a return to the
+        // same equation. A fresh single-use token is still required to write.
+        private readonly bool trackEquations;
+        private readonly Dictionary<Tuple<int, int, string, string, string>, string> addresses =
+            new Dictionary<Tuple<int, int, string, string, string>, string>();
+        internal string EquationId(Target target)
+        {
+            var key = Tuple.Create(target.Start, target.End, target.Stamp, target.Appearance, WordSession.Digest(target.Value));
+            string id;
+            if (addresses.TryGetValue(key, out id)) return id;
+            if (addresses.Count >= 128) addresses.Clear();
+            id = Guid.NewGuid().ToString("N");
+            addresses.Add(key, id);
+            return id;
+        }
+
         private long lastRequest;
         private bool addressIssued;
         private string documentId = Guid.NewGuid().ToString("N"), windowId = Guid.NewGuid().ToString("N");
@@ -372,9 +389,10 @@ namespace FormulaWeave.Word
         private readonly Action beforeInsert, rebind;
         private readonly Func<bool> active;
 
-        internal Bridge(IWordSession session, Action beforeInsert = null, Action rebind = null, Func<bool> active = null)
+        internal Bridge(IWordSession session, Action beforeInsert = null, Action rebind = null, Func<bool> active = null, bool trackEquations = false)
         {
             this.session = session;
+            this.trackEquations = trackEquations;
             this.beforeInsert = beforeInsert;
             this.rebind = rebind;
             this.active = active;
@@ -400,6 +418,7 @@ namespace FormulaWeave.Word
         internal void ChangeAddress(string mark)
         {
             Reset();
+            addresses.Clear();
             documentId = Guid.NewGuid().ToString("N") + "." + mark;
             windowId = Guid.NewGuid().ToString("N") + "." + mark;
         }
@@ -437,7 +456,11 @@ namespace FormulaWeave.Word
                 {"ok", true}, {"token", target.Token}, {"kind", target.Kind}
             };
             if (target.Kind == "text") response.Add("text", target.Value);
-            if (target.Kind == "equation") response.Add("omml", target.Value);
+            if (target.Kind == "equation")
+            {
+                response.Add("omml", target.Value);
+                if (trackEquations) response.Add("equationId", EquationId(target));
+            }
             if (target.Kind == "unsupported" && target.Value != null) response.Add("reason", target.Value);
             current = target;
             addressIssued = true;

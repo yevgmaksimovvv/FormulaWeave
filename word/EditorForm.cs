@@ -115,6 +115,12 @@ namespace FormulaWeave.Word
         }
 
         internal void InvalidateTarget() { surface.ResetTools(); }
+
+        internal void PollSelection()
+        {
+            if (focused && Visible && WindowState != FormWindowState.Minimized)
+                surface.PollSelection();
+        }
     }
 
     // One offline editor per lifetime. Never recycle a browser across Word targets.
@@ -163,8 +169,23 @@ namespace FormulaWeave.Word
                 !view.IsDisposed && Object.ReferenceEquals(view.CoreWebView2, core) && core.Source == OfflineSite.Entry;
         }
 
+        private long invalidation;
+
+        internal void PollSelection()
+        {
+            var dispatcher = bridge;
+            if (dispatcher == null || !fixedTarget || IsDisposed || Disposing || !Visible || view.IsDisposed) return;
+            var core = view.CoreWebView2;
+            if (core == null || !CurrentPage(core)) return;
+            dispatcher.PollSelection(delegate {
+                if (bridge == dispatcher && CurrentPage(core))
+                    core.PostWebMessageAsJson("{\"action\":\"selection.changed\"}");
+            });
+        }
+
         internal void ResetTools()
         {
+            invalidation++;
             if (bridge == null) return;
             bridge.ResetTools();
             try
@@ -285,8 +306,10 @@ namespace FormulaWeave.Word
                 var core = view.CoreWebView2;
                 if (bridge == null || core == null || !Object.ReferenceEquals(sender, core) ||
                     e.Source != OfflineSite.Entry || !CurrentPage(core)) return;
-                string result = bridge.Dispatch(sender, e.Source, core.Source, e.WebMessageAsJson);
-                if (result != null && CurrentPage(core))
+                long before = invalidation;
+                var dispatcher = bridge;
+                string result = dispatcher.Dispatch(sender, e.Source, core.Source, e.WebMessageAsJson);
+                if (result != null && bridge == dispatcher && before == invalidation && CurrentPage(core))
                 {
                     core.PostWebMessageAsJson(result);
                     if (bridge != null && Text != bridge.Caption) Text = bridge.Caption;
