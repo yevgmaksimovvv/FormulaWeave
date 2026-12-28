@@ -30,6 +30,8 @@ const commands = new Set([
     'scriptstyle scriptscriptstyle limits nolimits of textbackslash textasciicircum textasciitilde').split(' '),
 ]);
 
+export const isFileCommand = name => commands.has(name);
+
 function checkLinear(text, latex) {
   // A pair of inequalities (a<b>c) is not a tag. Reject document markup,
   // attributes and complete XML fragments even in a file renamed to .txt.
@@ -104,7 +106,7 @@ function inspectXML(text, extension) {
   return presentation ? 'mathml' : 'omml';
 }
 
-export async function readLocalFile(file) {
+export async function readLocalFile(file, preserve = false) {
   const extension = file?.name?.match(/\.[a-z]+$/i)?.[0].toLowerCase();
   if (!extensions.includes(extension)) throw Error('Выберите файл .tex, .mml, .xml или .txt.');
   if (!Number.isSafeInteger(file.size) || file.size < 1) throw Error('Файл пуст. Выберите файл с формулой.');
@@ -119,7 +121,7 @@ export async function readLocalFile(file) {
   if (text.includes('\0')) throw Error(encodingError);
   checkString(text);
   if (!text.trim()) throw Error('Файл пуст. Выберите файл с формулой.');
-  if (extension === '.tex' && isEquation(text)) return {text, extension, bytes:new Uint8Array(bytes)};
+  if (extension === '.tex' && (preserve || isEquation(text))) return {text, extension, bytes:new Uint8Array(bytes)};
   return {text, extension};
 }
 

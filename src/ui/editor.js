@@ -300,12 +300,17 @@ export function createEditor(mountField=mountMathField) {
             !/^(?:[\p{L}\p{N}]|\\[a-zA-Z]+)$/u.test(selected)) {
           selected='\\left('+selected+'\\right)';
         }
-        let piece=latex.replace(/#\?/g,'').replace(/#0/g,()=>selected);
+        const substitute = text => text.replace(/#\?/g,'').replace(/#0/g,()=>selected);
+        const marker = latex.indexOf(selected ? '#?' : '#0');
+        let slot = marker === -1 ? -1 : substitute(latex.slice(0,marker)).length;
+        let piece=substitute(latex);
         if (/\\[A-Za-z]+$/.test(piece) && /[A-Za-z]/.test(value[end]??'')) piece+=' ';
-        if (/\\[A-Za-z]*$/.test(value.slice(0,start)) && /^[A-Za-z]/.test(piece)) piece=' '+piece;
+        if (/\\[A-Za-z]*$/.test(value.slice(0,start)) && /^[A-Za-z]/.test(piece)) {
+          piece=' '+piece;
+          if (slot !== -1) slot++;
+        }
         source.setRangeText(piece,start,end,'end');
-        const slot = piece.indexOf('{}');
-        if (slot !== -1) source.setSelectionRange(start+slot+1,start+slot+1);
+        if (slot !== -1) source.setSelectionRange(start+slot,start+slot);
         commitSource();
         return;
       }
